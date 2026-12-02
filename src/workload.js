@@ -1,0 +1,585 @@
+// 业务层：训练任务 / 推理服务的过程模型，以及"硬件故障 → 业务影响 → 恢复阶梯"的传播。
+// 语义与 ReMAP 的离散事件引擎一致（references/expert-review-2026-10-09/engine.cjs）：
+//   训练进度 step、最近检查点 ckptStep、最近的干净检查点 cleanStep、静默污染 dirty、亚健康掉队（全任务等最慢的 rank）、
+//   弹性恢复后的局部容量损失、恢复阶梯 重执行 → 进程重调度 → 弹性恢复 → CKPT 回滚 → 人工。
+// 不同点：这里是过程仿真——故障打在具体的 AICore / NPU / 节点 / 机柜上，每一级恢复是否成功由机制库的成功率现场抽样，
+// 没有预设结局；关掉某个机制再注入同一故障，会走出不同的路径。
+// 这些方法混入 Sim（见 sim.js 末尾）。
+import { MODE, MECH, tDemo } from './library.js';
+
+export const NODES_PER_SN = 128;          // 16 柜 × 8 节点；一个节点（8 NPU）是训练的一个 DP 域 / 推理的一组副本
+export const CORES_PER_NPU = 16;          // 每个 NPU 的 AICore 数（示意）
+const STEP_RATE = 4;                      // 满速时每仿真秒完成的 step 数
+const CKPT = () => ({ every: 20, block: 0.8, restore: tDemo(600) });
+const CKPT_FAST = () => ({ every: 6, block: 0.1, restore: tDemo(300) });
+const pct = (v) => `${Math.round(v * 100)}%`;
+const pad2 = (n) => String(n).padStart(2, '0');
+
+export const JOB_STATE = {
+  running: '运行中', incident: '故障处理中', checkpoint: '保存检查点（准备倒换）', migrating: '倒换中', scaling: '拉起新副本', down: '中断',
+};
+
+// 单元路径：rack_1_1_3 / n2（节点）/ u5（NPU）/ c7（AICore）；/ o1（上行光模块）；/ l2（L1 互联板）
+export function parseUnit(path) {
+  const [rack, ...rest] = path.split('/');
+  const o = { rack, n: null, u: null, c: null, o: null, l: null, kind: 'rack' };
+  for (const s of rest) {
+    const v = +s.slice(1);
+    if (s[0] === 'n') { o.n = v; o.kind = 'node'; } else if (s[0] === 'u') { o.u = v; o.kind = 'npu'; } else if (s[0] === 'c') { o.c = v; o.kind = 'core'; }
+    else if (s[0] === 'o') { o.o = v; o.kind = 'opt'; } else if (s[0] === 'l') { o.l = v; o.kind = 'l1'; }
+  }
+  return o;
+}
+
+export const workloadMethods = {
+  on(id) { return !!this.mech[id]; },
+  hit(id, ok = true) { const s = (this.mstat[id] ||= { n: 0, ok: 0 }); s.n++; if (ok) s.ok++; },
+
+  initWorkload() {
+    this.unitFaults = []; this.incidents = []; this.ufSeq = 0; this.incSeq = 0;
+    for (const r of this.racks) { r.uf = []; r.linkUp = 4; }
+    for (const sn of this.snList) { sn.iso = new Set(); sn.tk = -99; }
+  },
+
+  newJob(j, i) {
+    const step = 600 + ((i * 977) % 5200);
+    return { ...j, home: j.sn, state: 'running', target: null, from: null, timer: 0, degr: 0, degT: 0, degLogged: false, thr: 1, value: j.base, latency: 120, status: 'ok',
+      step, ckptStep: step, cleanStep: step, ckptClean: true, ckptT: (i * 3.7) % 18, saving: 0, dirty: null, inc: null, speed: 1, width: 1, errRate: 0, lostTotal: 0, ckptFail: false };
+  },
+
+  unitName(path) {
+    const u = parseUnit(path), r = this.comps[u.rack];
+    let s = r ? r.name : u.rack;
+    if (u.n != null) s += ` / 节点 ${u.n + 1}`;
+    if (u.u != null) s += ` / NPU ${u.u + 1}`;
+    if (u.c != null) s += ` / AICore ${u.c + 1}`;
+    if (u.o != null) s += ` / 上行光模块 ${u.o + 1}`;
+    if (u.l != null) s += ` / L1 互联板 ${u.l + 1}`;
+    return s;
+  },
+
+  // ---------------- 注入 / 修复 ----------------
+  // 在计算柜内的某个单元上注入一条故障模式；返回故障记录
+  injectUnit(modeId, path) {
+    const m = MODE[modeId], u = parseUnit(path), r = this.comps[u.rack];
+    if (!m || !r || r.type !== 'rack') return null;
+    const base = r.idx * 8;
+    const uf = { id: ++this.ufSeq, mode: m, path, ...u, rack: r, kind: m.at === 'rack' ? 'rack' : u.kind, t0: this.t, nodes: [], cleared: false, detected: m.type === 'hard', early: false, handled: false, detectAt: null, repairAt: null };
+    if (uf.kind === 'rack') { uf.nodes = Array.from({ length: 8 }, (_, k) => base + k); r.fault = true; }
+    else if (uf.kind === 'l1') uf.nodes = [base + u.l * 2, base + u.l * 2 + 1];
+    else if (uf.kind === 'opt') uf.nodes = [];
+    else uf.nodes = [base + u.n];
+    r.uf.push(uf); this.unitFaults.push(uf);
+    if (this.unitFaults.length > 80) this.unitFaults = this.unitFaults.filter((x) => !x.cleared).concat(this.unitFaults.filter((x) => x.cleared).slice(-30));
+    const name = this.unitName(path);
+    this.beginEpisode(`${name}：${m.name}`, r.pod, m.layer);
+    this.log('fault', path, `${name}：${m.name}`, { mode: m.id });
+    if (m.type === 'slow') {
+      const d = MECH['D-SLOW']; uf.early = this.on('D-SLOW') && this.rand() < d.p;
+      uf.detectAt = this.t + (uf.early ? tDemo(d.real) : tDemo(d.late));
+    } else if (m.type === 'sdc') {
+      const d = MECH['D-SDC']; uf.early = this.on('D-SDC') && this.rand() < d.p;
+      uf.detectAt = this.t + (uf.early ? tDemo(d.real) : tDemo(d.late));
+    }
+    if (uf.kind === 'opt') this.linkChange(r, uf);
+    if (m.persist === 'persistent' && this.on('M-REPAIR')) uf.repairAt = this.t + tDemo(MECH['M-REPAIR'].real) * 0.75;
+    return uf;
+  },
+
+  // 光模块 2+2：工作链路失效 → 倒换到保护链路；可用链路少于 2 条时整柜失联
+  linkChange(r, uf) {
+    const down = r.uf.filter((x) => x.kind === 'opt' && !x.cleared).length;
+    const before = r.linkUp;
+    r.linkUp = Math.max(0, 4 - down);
+    if (uf && !uf.cleared) {
+      if (this.on('N-OPT') && r.linkUp >= 2) {
+        r.tk = this.t; this.hit('N-OPT', true);
+        this.log('action', uf.path, `${r.name} 光模块 2+2 保护倒换：流量切到保护链路，业务不中断（可用链路 ${r.linkUp}/4）`, { mech: 'N-OPT' });
+        if (this.on('M-REPAIR')) uf.repairAt = this.t + tDemo(MECH['M-REPAIR'].real) * 0.75;
+      } else {
+        if (this.on('N-OPT')) this.hit('N-OPT', false);
+        uf.nodes = Array.from({ length: 8 }, (_, k) => r.idx * 8 + k);
+        this.log('impact', uf.path, this.on('N-OPT') ? `${r.name} 保护链路用尽（可用 ${r.linkUp}/4），整柜与互联柜失联` : `${r.name} 未启用 2+2 保护：工作链路失效，整柜与互联柜失联`);
+      }
+    } else if (r.linkUp >= 2 && before < 2) this.log('recover', r.id, `${r.name} 上行链路恢复（可用 ${r.linkUp}/4）`);
+  },
+
+  repairUnit(uf, how = '') {
+    if (uf.cleared) return;
+    uf.cleared = true; uf.clearT = this.t;
+    const r = uf.rack;
+    r.uf = r.uf.filter((x) => x !== uf);
+    if (uf.kind === 'rack' && !r.uf.some((x) => x.kind === 'rack')) r.fault = false;
+    if (uf.kind === 'opt') this.linkChange(r, null);
+    if (how) this.log('recover', uf.path, `${this.unitName(uf.path)} ${how}`, { mech: how.includes('更换') ? 'M-REPAIR' : undefined });
+  },
+
+  // 一台设备（整柜或设施部件）上所有未清除的单元故障
+  unitFaultsAt(rackId) { const r = this.comps[rackId]; return r && r.uf ? r.uf.filter((x) => !x.cleared) : []; },
+
+  stepUnitFaults() {
+    const t = this.t;
+    for (const uf of this.unitFaults) {
+      if (uf.cleared) continue;
+      if (uf.repairAt != null && t >= uf.repairAt) { this.hit('M-REPAIR', true); this.repairUnit(uf, '已现场更换'); continue; }
+      if (!uf.detected && uf.detectAt != null && t >= uf.detectAt) {
+        uf.detected = true;
+        const id = uf.mode.type === 'slow' ? 'D-SLOW' : 'D-SDC', name = this.unitName(uf.path);
+        this.hit(id, uf.early);
+        if (uf.mode.type === 'slow') this.log('action', uf.path, uf.early ? `亚健康检测：各 rank 的 step 耗时对比发现掉队者，定位到 ${name}` : `漏检的亚健康故障被发现（长时间降速后人工排查），定位到 ${name}`, { mech: id });
+        else this.log('action', uf.path, uf.early ? `静默故障在线检测：校验发现计算结果错误，定位到 ${name}` : `漏检的静默故障被发现（训练精度异常），追溯到 ${name}`, { mech: id });
+      }
+    }
+  },
+
+  // ---------------- 恢复阶梯 ----------------
+  stage(j, mech, dur, ok, note = '') {
+    const inc = j.inc, st = { mech, name: mech === 'SNAPSHOT' ? '保存快照并隔离慢节点' : MECH[mech].name, t0: this.t, t1: null, dur, ok: null, note };
+    inc.steps.push(st); inc.cur = st; inc.timer = dur; inc.result = ok;
+    return st;
+  },
+
+  startIncident(j, uf) {
+    const m = uf.mode, name = this.unitName(uf.path);
+    const inc = { id: ++this.incSeq, job: j.id, jobName: j.name, kind: j.kind, uf, mode: m, path: uf.path, where: name, title: `${name}：${m.name}`, t0: this.t, steps: [], lost: 0, end: null, outcome: '', stepAt: Math.floor(j.step) };
+    this.incidents.push(inc); if (this.incidents.length > 40) this.incidents.shift();
+    j.inc = inc; j.state = 'incident'; uf.handled = true;
+    const n = uf.nodes.length * 8;
+    if (j.kind === 'infer') {
+      this.log('impact', j.id, `${j.name}：${name} 上的 ${uf.nodes.length} 组副本失效，发往这些副本的请求出错`);
+      this.stage(j, 'I-LB', tDemo(MECH['I-LB'].real), true);
+    } else if (m.type === 'hard') {
+      const d = MECH['D-HARD'], fast = this.rand() < d.p;
+      this.log('impact', j.id, `${j.name} 暂停：${n > 8 ? `${n} 个 rank ` : uf.kind === 'node' ? '8 个 rank ' : '1 个 rank '}失联，同步训练无法完成当前 step（step ${Math.floor(j.step)}）`);
+      this.stage(j, 'D-HARD', fast ? tDemo(d.real) : tDemo(d.late), true, fast ? '' : '超时兜底');
+    } else if (m.type === 'slow') {
+      this.stage(j, 'SNAPSHOT', tDemo(300), true);
+      this.log('action', j.id, `${j.name}：暂停并保存快照，准备隔离慢节点`, { mech: 'D-SLOW' });
+    } else {
+      // 静默：早检出且有干净 step 恢复 → 只重算被污染的几步；否则回滚到最近的干净检查点
+      if (uf.early && this.on('R-SDC')) this.stage(j, 'R-SDC', tDemo(MECH['R-SDC'].real), this.rand() < MECH['R-SDC'].p);
+      else this.rollbackStage(j, true);
+    }
+  },
+
+  rollbackStage(j, toClean = false) {
+    const pod = this.pods[this.sns[j.sn].pod], c = this.on('C-FAST') ? CKPT_FAST() : CKPT();
+    j.inc.toClean = toClean;
+    if (pod.stoState === 'down') { this.stage(j, 'R-CKPT', 1, false, '存储不可用，无法加载检查点'); return; }
+    this.stage(j, 'R-CKPT', c.restore * (pod.stoState === 'degraded' ? 1.5 : 1), this.rand() < MECH['R-CKPT'].p);
+  },
+
+  // 从第 from 级开始，找下一个适用且启用的恢复动作
+  nextRecovery(j, from) {
+    const inc = j.inc, uf = inc.uf, m = inc.mode, cur = this.sns[j.sn], persistent = m.persist === 'persistent';
+    const skip = this.on('D-CLASSIFY') && persistent;   // 已判定硬件损坏：重试类动作无效，直接跳过
+    if (from <= 0 && this.on('R-REPLAY') && m.replay && !skip) {
+      const ok = !persistent && this.rand() < MECH['R-REPLAY'].p;
+      this.stage(j, 'R-REPLAY', ok ? tDemo(MECH['R-REPLAY'].real) : tDemo(MECH['R-REPLAY'].fail), ok); return;
+    }
+    if (from <= 1 && this.on('R-PROCESS') && m.process && !skip) {
+      this.stage(j, 'R-PROCESS', tDemo(MECH['R-PROCESS'].real), !persistent && this.rand() < MECH['R-PROCESS'].p, persistent ? '硬件已坏，原处重试无效' : ''); return;
+    }
+    if (from <= 2 && this.on('R-ELASTIC') && m.elastic && !uf.cleared) {
+      this.stage(j, 'R-ELASTIC', tDemo(MECH['R-ELASTIC'].real), this.rand() < MECH['R-ELASTIC'].p); return;
+    }
+    const isolated = uf.nodes.every((nd) => cur.iso.has(nd));
+    if (!uf.cleared && !isolated && persistent) {
+      // 硬件坏了又没法就地隔离：只能换到健康的超节点上从检查点重启
+      const tgt = this.on('R-MIGRATE') ? this.findTarget(j, 0) : null;
+      if (tgt) { this.incidentMigrate(j, tgt); return; }
+      this.stage(j, 'R-MANUAL', tDemo(MECH['R-MANUAL'].real), true, this.on('R-MIGRATE') ? '没有可用的热备超节点' : '任务倒换已关闭'); return;
+    }
+    this.rollbackStage(j);
+  },
+
+  incidentMigrate(j, tgt) {
+    const inc = j.inc, c = this.on('C-FAST') ? CKPT_FAST() : CKPT();
+    const st = this.stage(j, 'R-MIGRATE', tDemo(MECH['R-MIGRATE'].real) * 0.6 + c.restore * 0.4, true, `→ 超节点 ${tgt}`);
+    j.from = j.sn; j.sn = tgt; j.state = 'migrating'; j.timer = st.dur; this.sns[tgt].tk = this.t;
+    inc.lost += Math.floor(j.step - j.ckptStep); j.lostTotal += Math.floor(j.step - j.ckptStep);
+    j.step = j.ckptStep;
+    this.log('action', j.id, `调度器：${inc.where} 无法就地隔离，${j.name} 从检查点（step ${Math.floor(j.ckptStep)}）倒换到热备超节点 ${tgt}`, { mech: 'R-MIGRATE' });
+  },
+
+  finishIncident(j, outcome) {
+    const inc = j.inc; if (!inc) return;
+    if (inc.cur && inc.cur.ok == null) { inc.cur.ok = true; inc.cur.t1 = this.t; }
+    inc.end = this.t; inc.outcome = outcome;
+    // 故障单元还留在机柜里（已隔离）：等现场更换
+    if (!inc.uf.cleared && inc.uf.repairAt == null && this.on('M-REPAIR')) inc.uf.repairAt = this.t + tDemo(MECH['M-REPAIR'].real) * 0.75;
+    j.inc = null; if (j.state === 'incident') j.state = 'running';
+    const stop = (inc.end - inc.t0).toFixed(1);
+    this.log('recover', j.id, j.kind === 'infer' ? `${j.name}：${outcome}` : `${j.name} 恢复运行：${outcome}；停顿 ${stop}s${inc.lost ? `，回滚 ${inc.lost} step` : '，未回滚'}`);
+  },
+
+  advanceIncident(j) {
+    const inc = j.inc, st = inc.cur, uf = inc.uf, m = inc.mode, cur = this.sns[j.sn];
+    st.ok = inc.result; st.t1 = this.t;
+    if (st.mech !== 'SNAPSHOT') this.hit(st.mech, st.ok);
+    const isolate = () => { for (const nd of uf.nodes) cur.iso.add(nd); };
+    const applyRollback = () => {
+      const to = inc.toClean ? j.cleanStep : j.ckptStep, lost = Math.max(0, Math.floor(j.step - to));
+      inc.lost += lost; j.lostTotal += lost; j.step = to;
+      if (inc.toClean) { j.ckptStep = to; j.ckptClean = true; j.dirty = null; } else if (j.ckptClean) j.dirty = null;   // 污染的检查点还没写入时，回滚顺带清除污染
+      j.ckptT = 0;
+      return lost;
+    };
+    switch (st.mech) {
+      case 'D-HARD':
+        this.log('action', uf.path, `故障检测：${st.note || '心跳丢失'}，${st.dur.toFixed(1)}s 检出，定位到 ${inc.where}`, { mech: 'D-HARD' });
+        this.nextRecovery(j, 0); break;
+      case 'R-REPLAY':
+        if (st.ok) { this.repairUnit(uf); this.log('action', j.id, `重执行成功：故障未再复现，${j.name} 从当前 step 继续`, { mech: 'R-REPLAY' }); this.finishIncident(j, '重执行成功'); }
+        else { this.log('action', j.id, `重执行失败${m.persist === 'persistent' ? '（硬件已坏）' : ''}，升级到下一级恢复`, { mech: 'R-REPLAY' }); this.nextRecovery(j, 1); }
+        break;
+      case 'R-PROCESS':
+        if (st.ok) { this.repairUnit(uf); this.log('action', j.id, `进程重调度成功：进程重新拉起并加载，${j.name} 继续`, { mech: 'R-PROCESS' }); this.finishIncident(j, '进程重调度成功'); }
+        else { this.log('action', j.id, `进程重调度失败${st.note ? `（${st.note}）` : ''}，升级到下一级恢复`, { mech: 'R-PROCESS' }); this.nextRecovery(j, 2); }
+        break;
+      case 'R-ELASTIC':
+        if (st.ok) {
+          isolate();
+          this.log('action', uf.path, `弹性恢复：隔离 ${uf.nodes.length} 个节点（${uf.nodes.length * 8} 个 rank），重建通信域，任务在 ${NODES_PER_SN - cur.iso.size}/${NODES_PER_SN} 个节点上继续`, { mech: 'R-ELASTIC' });
+          this.rollbackStage(j);
+        } else {
+          this.log('action', j.id, '弹性恢复失败，转人工处理', { mech: 'R-ELASTIC' });
+          this.stage(j, 'R-MANUAL', tDemo(MECH['R-MANUAL'].real), true);
+        }
+        break;
+      case 'R-SDC':
+        if (st.ok) {
+          const lost = Math.max(0, Math.floor(j.step - j.dirty.step)); inc.lost += lost; j.lostTotal += lost; j.step = j.dirty.step; j.dirty = null;
+          if (this.on('R-ELASTIC')) isolate(); else this.repairUnit(uf);
+          this.log('action', j.id, `干净 step 恢复：从内存中的上一个干净 step 重算，只丢 ${lost} step`, { mech: 'R-SDC' });
+          this.finishIncident(j, '干净 step 恢复');
+        } else { this.log('action', j.id, '干净 step 恢复失败，回滚到最近的干净检查点', { mech: 'R-SDC' }); this.rollbackStage(j, true); }
+        break;
+      case 'R-CKPT':
+        if (st.ok) {
+          const lost = applyRollback();
+          if (m.type === 'sdc') { if (this.on('R-ELASTIC')) isolate(); else this.repairUnit(uf); }
+          else if (!uf.cleared && m.persist !== 'persistent') this.repairUnit(uf);
+          this.log('action', j.id, `CKPT 回滚：加载 step ${Math.floor(j.step)} 的检查点，丢失 ${lost} step 的进度${inc.toClean ? '（之后的检查点已被污染，一并作废）' : ''}`, { mech: 'R-CKPT' });
+          this.finishIncident(j, m.type === 'sdc' ? '回滚到干净检查点' : 'CKPT 回滚');
+        } else {
+          this.log('action', j.id, `CKPT 回滚失败${st.note ? `（${st.note}）` : ''}，转人工处理`, { mech: 'R-CKPT' });
+          this.stage(j, 'R-MANUAL', tDemo(MECH['R-MANUAL'].real), true);
+        }
+        break;
+      case 'R-MANUAL':
+        if (this.pods[cur.pod].stoState === 'down') { inc.timer = 2; st.t1 = null; st.ok = null; break; }   // 存储没恢复，人工也加载不了检查点
+        this.repairUnit(uf, '经人工处理恢复'); for (const nd of uf.nodes) cur.iso.delete(nd);
+        applyRollback();
+        this.finishIncident(j, '人工恢复'); break;
+      case 'SNAPSHOT':
+        j.ckptStep = j.step; j.ckptClean = !j.dirty; if (!j.dirty) j.cleanStep = j.step; j.ckptT = 0;
+        if (this.on('R-ELASTIC') && m.elastic) { isolate(); this.hit('R-ELASTIC', true); this.log('action', uf.path, `弹性恢复：隔离慢节点，任务在 ${NODES_PER_SN - cur.iso.size}/${NODES_PER_SN} 个节点上恢复满速`, { mech: 'R-ELASTIC' }); }
+        else { this.repairUnit(uf); this.log('action', j.id, '重启慢节点上的进程，降速消除'); }
+        this.finishIncident(j, '隔离慢节点'); break;
+      case 'I-LB':
+        isolate();
+        this.log('action', j.id, `健康检查摘除失效副本，流量分到其余 ${NODES_PER_SN - cur.iso.size} 组副本`, { mech: 'I-LB' });
+        if (m.persist !== 'persistent') uf.repairAt = this.t + tDemo(60);   // 瞬态：副本原地重启后自动并回
+        this.finishIncident(j, '失效副本已摘除，服务不中断'); break;
+    }
+  },
+
+  // ---------------- 调度：目标超节点 ----------------
+  snCap(sn, kind, actual = false) {
+    if (sn.icUp === 0) return 0;
+    const ok = sn.racks.filter((r) => r.powered && !r.fault && !r.off);
+    if (!ok.length) return 0;
+    const v = (r) => (actual ? r.freq : r.limit);
+    if (kind === 'train') return (ok.length / sn.racks.length) * Math.min(...ok.map(v)); // 同步训练受最慢 Worker 约束
+    return ok.reduce((s, r) => s + v(r), 0) / sn.racks.length;
+  },
+
+  // 空闲、算力明显更好的超节点；同等条件下就近（优先相邻 POD，其次同楼）
+  findTarget(j, cap) {
+    const pods = this.podIds, cur = this.sns[j.sn], ci = pods.indexOf(cur.pod), bld = (p) => (+p <= pods.length / 2 ? 1 : 2);
+    let best = null, bs = -Infinity;
+    for (const s of this.snList) {
+      if (this.busy.has(s.id) || s.id === j.sn || this.pods[s.pod].ctl === 'down') continue;
+      if (s.racks.some((r) => r.uf.length)) continue;
+      const cc = this.snCap(s, j.kind);
+      if (cc <= cap + 0.1) continue;
+      const dist = Math.abs(pods.indexOf(s.pod) - ci) + (bld(s.pod) === bld(cur.pod) ? 0 : 8);
+      const score = Math.round(cc * 20) * 100 - dist * 10 - s.k;
+      if (score > bs) { bs = score; best = s.id; }
+    }
+    if (best) this.busy.add(best);
+    return best;
+  },
+
+  // ---------------- 每步 ----------------
+  stepJobs(dt) {
+    for (const r of this.racks) r.util = 0;
+    for (const sn of this.snList) sn.job = null;
+    this.stepUnitFaults();
+    this.busy = new Set(this.jobs.flatMap((j) => [j.sn, j.target]).filter(Boolean));
+    // 正在迁出任务的 POD：功率封顶时逐个迁出，迁一个就重新评估功率余量（最小迁移）
+    const leaving = new Set();
+    for (const j of this.jobs) {
+      if (j.state === 'checkpoint' || j.state === 'scaling') leaving.add(this.sns[j.sn].pod);
+      else if (j.state === 'migrating' && j.from && j.from !== j.sn) leaving.add(this.sns[j.from].pod);
+    }
+    for (const j of [...this.jobs].sort((a, b) => a.prio - b.prio)) this.stepJob(j, dt, leaving);
+  },
+
+  stepJob(j, dt, leaving) {
+    const train = j.kind === 'train';
+    let cur = this.sns[j.sn], pod = this.pods[cur.pod];
+    const cap = this.snCap(cur, j.kind), thr = train ? 0.9 : 0.8;
+    const ck = this.on('C-FAST') ? CKPT_FAST() : CKPT();
+
+    // 本超节点上的单元故障：谁让 rank 失联、谁在拖慢、谁在等处理
+    let trigger = null, slowF = 1, deadNodes = 0;
+    for (const r of cur.racks) for (const uf of r.uf) {
+      if (uf.cleared) continue;
+      const active = uf.nodes.some((nd) => !cur.iso.has(nd));
+      if (!active) continue;
+      if (uf.mode.type === 'hard') { deadNodes += uf.nodes.length; if (!trigger) trigger = uf; }
+      else if (uf.mode.type === 'slow') { slowF = Math.min(slowF, uf.mode.slow); if (uf.detected && !uf.handled && !trigger) trigger = uf; }
+      else if (uf.mode.type === 'sdc') {
+        if (train && !j.dirty) j.dirty = { step: j.step, uf };
+        if (uf.detected && !uf.handled && !trigger) trigger = uf;
+      }
+    }
+
+    if (j.state === 'running') {
+      if (cap <= 0.01) {
+        j.state = 'down'; j.degr = 0;
+        this.hit('D-HARD', true);
+        this.log('impact', j.id, `中断检测：超节点 ${j.sn} 的全部 rank 失联，${j.name} 中断`, train ? { mech: 'D-HARD', flow: 'done' } : null);
+      } else if (trigger && (trigger.mode.type === 'hard' || trigger.detected)) {
+        if (pod.ctl === 'down') this.edge(`ctl_${j.id}`, true, () => this.log('impact', j.id, `${j.name}：管理面不可用，无法编排恢复动作，等待管理面恢复`));
+        else { this.edges[`ctl_${j.id}`] = false; this.startIncident(j, trigger); }
+      } else {
+        j.degr = cap < thr ? j.degr + dt : 0;
+        if (j.degr > 3) {
+          const capped = pod.capFreq < 0.98 && pod.feeds > 0;
+          if (j.prio >= 2 && this.on('I-PRIO')) {
+            this.edge(`tol_${j.id}`, true, () => { this.hit('I-PRIO'); this.log('action', j.id, `调度策略：${j.name}（P${j.prio} 批处理）容忍降级，原地降频运行，不占用热备超节点`, { mech: 'I-PRIO' }); });
+          } else if (!this.on('R-MIGRATE')) {
+            this.edge(`nomig_${j.id}`, true, () => this.log('impact', j.id, `${j.name} 可用算力 ${pct(cap)} 低于 SLA；任务倒换已关闭，只能原地降级运行`));
+          } else if (pod.ctl === 'down') {
+            this.edge(`ctl_${j.id}`, true, () => this.log('impact', j.id, `${j.name}：管理面不可用，无法发起倒换`));
+          } else if (capped && leaving.has(pod.id)) {
+            this.edge(`wait_${j.id}`, true, () => this.log('action', j.id, `调度器：POD-${pod.id} 已有任务迁出，${j.name} 暂缓倒换，等待功率余量恢复`));
+          } else {
+            const tgt = this.findTarget(j, cap);
+            if (tgt) {
+              j.target = tgt; j.degr = 0; leaving.add(pod.id); this.sns[tgt].tk = this.t;
+              if (train) {
+                j.state = 'checkpoint'; j.timer = 2.5;
+                this.log('action', j.id, `调度器：${j.name}（P${j.prio}）可用算力 ${pct(cap)} 低于 SLA，先保存检查点（step ${Math.floor(j.step)}），再倒换至热备超节点 ${tgt}`, { mech: 'C-CKPT', flow: 'run' });
+              } else {
+                j.state = 'scaling'; j.timer = 3.5;
+                this.log('action', j.id, `调度器：${j.name} 容量不足，在热备超节点 ${tgt} 拉起新副本`, { mech: 'R-MIGRATE' });
+              }
+            }
+          }
+        } else if (j.degr === 0) { for (const k of ['tol_', 'wait_', 'nomig_']) this.edges[k + j.id] = false; }
+      }
+    } else if (j.state === 'incident') {
+      j.inc.timer -= dt;
+      if (cap <= 0.01 && j.inc.cur.mech !== 'R-MANUAL') { j.inc.end = this.t; j.inc.outcome = '超节点整体不可用'; j.inc = null; j.state = 'down'; this.log('impact', j.id, `${j.name} 中断：超节点 ${j.sn} 不可用`); }
+      else if (j.inc.timer <= 0) this.advanceIncident(j);
+    } else if (j.state === 'checkpoint') {
+      j.timer -= dt;
+      if (j.timer <= 0) {
+        j.ckptStep = j.step; j.ckptClean = !j.dirty; if (!j.dirty) j.cleanStep = j.step; j.ckptT = 0;
+        j.from = j.sn; this.busy.delete(j.sn); j.sn = j.target; j.target = null;
+        // 倒换 = 保存检查点 → 在热备超节点上重新拉起 → 加载检查点（ReMAP 的 CKPT 恢复，加载时间同 CKPT 回滚）
+        j.state = 'migrating'; j.timer = ck.restore; this.hit('R-MIGRATE', true); this.hit('C-CKPT', true);
+        this.log('action', j.id, `${j.name} 检查点保存完成（step ${Math.floor(j.step)}）`, { mech: 'C-CKPT', flow: 'done' });
+        this.log('action', j.id, `任务倒换：${j.name} 从超节点 ${j.from} 倒换到热备超节点 ${j.sn}`, { mech: 'R-MIGRATE' });
+        this.log('action', j.id, `CKPT 回滚：${j.name} 在超节点 ${j.sn} 加载 step ${Math.floor(j.step)} 的检查点（倒换前刚保存，不丢进度）`, { mech: 'R-CKPT', flow: 'run' });
+      }
+    } else if (j.state === 'scaling') {
+      j.timer -= dt;
+      if (j.timer <= 0) {
+        j.from = j.sn; this.busy.delete(j.sn); j.sn = j.target; j.target = null; j.state = 'running'; this.hit('R-MIGRATE', true);
+        this.log('recover', j.id, `${j.name} 流量切换至超节点 ${j.sn}（先建后切，业务无中断）`, { mech: 'R-MIGRATE' });
+      }
+    } else if (j.state === 'migrating') {
+      j.timer -= dt;
+      if (j.timer <= 0) {
+        j.state = 'running';
+        if (j.inc) { this.hit('R-MIGRATE', true); this.finishIncident(j, `倒换到热备超节点 ${j.sn}`); }
+        else {
+          if (train) this.hit('R-CKPT', true);
+          this.log('recover', j.id, j.from && j.from !== j.sn ? `${j.name} 在超节点 ${j.sn} 恢复运行${train ? `（检查点加载完成，从 step ${Math.floor(j.step)} 继续）` : ''}，超节点 ${j.from} 退出业务` : `${j.name} 检查点加载完成，从 step ${Math.floor(j.step)} 恢复运行`, train ? { mech: 'R-CKPT', flow: 'done' } : null);
+        }
+      }
+    } else if (j.state === 'down') {
+      // P2 批处理先排队，不和 P0 / P1 抢热备；排队一段时间后热备仍有富余，才以可抢占方式占用
+      j.downT = (j.downT || 0) + dt;
+      const spareLeft = j.prio >= 2 && this.on('I-PRIO') && j.downT > 10 && this.kpi.spare >= 3;
+      const tgt = this.on('R-MIGRATE') && (j.prio < 2 || !this.on('I-PRIO') || spareLeft) ? this.findTarget(j, 0) : null;
+      if (tgt && spareLeft) this.log('action', j.id, `调度策略：${j.name}（P${j.prio}）已排队 ${j.downT.toFixed(0)}s，热备仍有 ${this.kpi.spare} 个空闲，允许占用一个`, { mech: 'I-PRIO' });
+      if (tgt) {
+        j.from = j.sn; this.busy.delete(j.sn); j.sn = tgt; this.sns[tgt].tk = this.t;
+        j.state = 'migrating'; j.timer = train ? ck.restore : 5;
+        const lost = train ? Math.floor(j.step - j.ckptStep) : 0;
+        if (train) { j.lostTotal += lost; j.step = j.ckptStep; }
+        this.log('action', j.id, train
+          ? `任务倒换：调度器把 ${j.name}（P${j.prio}）换到热备超节点 ${tgt} 重新拉起`
+          : `调度器：${j.name}（P${j.prio}）在热备超节点 ${tgt} 重建副本并切换流量`, { mech: 'R-MIGRATE' });
+        if (train) this.log('action', j.id, `CKPT 回滚：${j.name} 在超节点 ${tgt} 加载 step ${Math.floor(j.ckptStep)} 的检查点，丢失 ${lost} step 的进度`, { mech: 'R-CKPT', flow: 'run' });
+      } else if (cap > 0.3) {
+        j.from = j.sn; j.state = 'migrating'; j.timer = train ? ck.restore : 3; this.edges[`queue_${j.id}`] = false;
+        const lost = train ? Math.floor(j.step - j.ckptStep) : 0;
+        if (train) { j.lostTotal += lost; j.step = j.ckptStep; }
+        this.log('action', j.id, train ? `CKPT 回滚：超节点 ${j.sn} 恢复可用，${j.name} 原地加载 step ${Math.floor(j.ckptStep)} 的检查点，丢失 ${lost} step 的进度` : `调度器：超节点 ${j.sn} 恢复可用，${j.name} 原地重启`, train ? { mech: 'R-CKPT', flow: 'run' } : null);
+      } else if (j.prio >= 2 && this.on('I-PRIO')) {
+        this.edge(`queue_${j.id}`, true, () => { this.hit('I-PRIO'); this.log('action', j.id, `调度策略：${j.name}（P${j.prio} 批处理）不抢占热备，排队等待超节点 ${j.sn} 恢复`, { mech: 'I-PRIO' }); });
+      }
+    }
+
+    // 负载、进度与吞吐
+    cur = this.sns[j.sn]; pod = this.pods[cur.pod];
+    const rs = cur.racks, act = this.snCap(cur, j.kind, true);
+    cur.job = j.id;
+    j.width = (NODES_PER_SN - cur.iso.size) / NODES_PER_SN;
+    if (train) {
+      const active = j.state === 'running' || j.state === 'checkpoint';
+      const u = active ? j.util : j.state === 'down' ? 0 : 0.15;
+      for (const r of rs) r.util = u;
+      const ok = rs.filter((r) => r.powered && !r.fault && !r.off);
+      const minF = ok.length ? Math.min(...ok.map((r) => r.freq)) : 0;
+      // 同步训练：每个 step 等最慢的 rank（降频的机柜、亚健康的核、互联带宽）
+      j.speed = minF * slowF * cur.net;
+      j.thr = active ? j.speed * Math.min(j.width, ok.length / rs.length) : 0;
+      if (j.state === 'running') {
+        if (j.saving > 0) {
+          j.saving -= dt;
+          if (j.saving <= 0) {
+            j.ckptStep = j.step; j.ckptClean = !j.dirty; if (!j.dirty) j.cleanStep = j.step;
+            this.rejoin(j, cur);
+          }
+        } else {
+          j.step += STEP_RATE * j.speed * dt; j.ckptT += dt;
+          if (j.ckptT >= ck.every) {
+            if (pod.stoState === 'down') { if (!j.ckptFail) { j.ckptFail = true; this.log('impact', j.id, `${j.name} 检查点保存失败：POD-${pod.id} 存储不可用，故障时将回滚更多进度`); } }
+            else { j.ckptFail = false; j.saving = ck.block * (pod.stoState === 'degraded' ? 3 : 1); j.ckptT = 0; }
+          }
+        }
+      }
+      j.value = j.thr * j.base;
+      j.loss = 1.6 + 6 * Math.exp(-j.step / 4000) + (j.dirty ? Math.min(3, 0.012 * (j.step - j.dirty.step)) : 0);
+    } else {
+      const active = j.state === 'running' || j.state === 'scaling' || j.state === 'incident';
+      const alive = Math.max(0, j.width - (j.state === 'incident' ? 0 : deadNodes / NODES_PER_SN));
+      const capNow = act * alive * (slowF < 1 ? 0.995 : 1);
+      const served = active ? Math.min(j.demand, capNow * 0.97) * (cur.net > 0.9 ? 1 : cur.net) : 0;
+      const u = capNow > 0 ? Math.min(1, served / capNow) : 0;
+      for (const r of rs) r.util = u;
+      if (j.state === 'scaling' && j.target) for (const r of this.sns[j.target].racks) r.util = 0.2;
+      // 失效副本被摘除之前，分到它们的请求会出错
+      j.errRate = j.state === 'incident' && j.inc && j.inc.cur.mech === 'I-LB' ? j.inc.uf.nodes.length / NODES_PER_SN : 0;
+      j.thr = (served / j.demand) * (1 - j.errRate);
+      j.latency = active && capNow > 0 ? 36 / (1 - Math.min(0.96, u)) : 0;
+      j.value = j.thr * j.base;
+      if (j.state === 'running') this.rejoin(j, cur);
+    }
+    j.status = j.state === 'down' ? 'fault' : j.state !== 'running' ? 'active' : j.thr < 0.9 || j.dirty ? 'warn' : 'ok';
+    if (j.state !== 'down') j.downT = 0;
+
+    // 吞吐降级 / 恢复事件
+    if (j.state === 'running' && j.thr < 0.9) {
+      j.degT += dt;
+      if (j.degT > 1 && !j.degLogged) {
+        j.degLogged = true;
+        // 业务监控发现吞吐低于 SLA（每个 POD 只把第一条记为"监控发现"，避免同一原因刷出一排）
+        const seen = (this.ep.sla ||= new Set()), first = !seen.has(pod.id); seen.add(pod.id);
+        if (first) this.hit('D-SLA', true);
+        this.log('impact', j.id, train && slowF < 1 ? `业务监控：${j.name} 每 step 耗时变长，吞吐下降至 ${pct(j.thr)}：有 rank 掉队，全任务在等它` : `业务监控：${j.name} 吞吐下降至 ${pct(j.thr)}（${Math.round(j.value)} ${j.unit}），低于 SLA 90%`, first ? { mech: 'D-SLA' } : null);
+      }
+    } else if (j.state === 'running' && j.thr >= 0.92) {
+      if (j.degLogged) this.log('recover', j.id, `${j.name} 吞吐恢复至 ${pct(j.thr)}`);
+      j.degT = 0; j.degLogged = false;
+    }
+    if (!train) {
+      this.edge(`lat_${j.id}`, j.latency > 160,
+        () => this.log('impact', j.id, `${j.name} 负载重分配到剩余节点，P99 时延升至 ${Math.round(j.latency)}ms`),
+        () => this.log('recover', j.id, `${j.name} P99 时延恢复至 ${Math.round(j.latency)}ms`));
+    }
+  },
+
+  // 被隔离的节点：硬件修好后重新并入（训练在保存检查点之后并入，推理立即并入）
+  rejoin(j, cur) {
+    if (!cur.iso.size) return;
+    const bad = new Set();
+    for (const r of cur.racks) for (const uf of r.uf) if (!uf.cleared) for (const nd of uf.nodes) bad.add(nd);
+    let n = 0;
+    for (const nd of [...cur.iso]) if (!bad.has(nd)) { cur.iso.delete(nd); n++; }
+    if (n) this.log('recover', j.id, `超节点 ${cur.id}：${n} 个节点硬件已恢复，重新并入 ${j.name}（${NODES_PER_SN - cur.iso.size}/${NODES_PER_SN}）`);
+  },
+
+  // ---------------- 机柜内各单元的状态（3D 内部视图与详情面板用）----------------
+  // 返回 8 个节点，每个节点 8 个 NPU：st = ok / standby / off / fault / slow / sdc / iso
+  rackUnits(r) {
+    const sn = this.sns[r.sn], alive = r.powered && !r.fault && !r.off, base = r.idx * 8;
+    const def = !alive ? 'off' : r.limit < 0.97 ? 'warn' : r.util < 0.05 ? 'standby' : 'ok';
+    const nodes = Array.from({ length: 8 }, (_, n) => ({ n, st: def, iso: sn.iso.has(base + n), temp: r.temp + (n - 3.5) * 0.6, freq: alive ? r.freq : 0, util: r.util, npu: Array.from({ length: 8 }, () => ({ st: def, freq: alive ? r.freq : 0, core: null, part: null })) }));
+    for (const uf of r.uf) {
+      if (uf.cleared) continue;
+      const t = uf.mode.type, st = t === 'hard' ? 'fault' : t === 'slow' ? 'slow' : uf.detected ? 'sdc' : def;   // 没检出的静默故障看不出来
+      const mark = (nd, u) => { const x = nd.npu[u]; x.st = st; x.uf = uf; if (t === 'slow') x.freq *= uf.mode.slow; if (t === 'hard') x.freq = 0; x.core = uf.c; x.part = uf.mode.part; };
+      if (uf.kind === 'rack') continue;
+      const ns = uf.kind === 'l1' ? [uf.l * 2, uf.l * 2 + 1] : uf.kind === 'opt' ? (uf.nodes.length ? [0, 1, 2, 3, 4, 5, 6, 7] : []) : [uf.n];
+      for (const n of ns) {
+        const nd = nodes[n];
+        if (uf.kind === 'core' || uf.kind === 'npu') mark(nd, uf.u);
+        else { if (st !== def) nd.st = st; nd.uf = uf; for (let u = 0; u < 8; u++) if (t !== 'sdc') mark(nd, u); }
+        if (st !== def && nd.st === def) nd.st = st === 'fault' ? 'warn' : st;
+      }
+    }
+    for (const nd of nodes) if (nd.iso && nd.st !== 'fault') nd.st = nd.st === 'off' ? 'off' : 'iso';
+    return nodes;
+  },
+
+  // 一个 NPU 的 16 个 AICore：频率、状态
+  npuCores(r, n, u) {
+    const nd = this.rackUnits(r)[n], x = nd.npu[u];
+    const base = r.powered && !r.fault && !r.off ? r.freq : 0;
+    return Array.from({ length: CORES_PER_NPU }, (_, c) => {
+      const hit = x.uf && x.uf.kind === 'core' && x.uf.c === c, t = hit ? x.uf.mode.type : null;
+      const whole = x.uf && x.uf.kind !== 'core' && x.uf.mode.type === 'hard';
+      return { c, freq: whole || t === 'hard' ? 0 : hit && t === 'slow' ? base * x.uf.mode.slow : base, st: whole ? 'off' : t === 'hard' ? 'fault' : t === 'slow' ? 'slow' : t === 'sdc' && x.uf.detected ? 'sdc' : base <= 0 ? 'off' : base < 0.97 ? 'warn' : nd.iso ? 'iso' : 'ok', temp: r.temp + ((c * 7) % 5) * 0.7 - 1.4 + (hit && t === 'slow' ? -6 : 0) };
+    });
+  },
+
+  // 单元（节点 / NPU / AICore / 光模块 / L1 板）的详情
+  describeUnit(path) {
+    const u = parseUnit(path), r = this.comps[u.rack];
+    if (!r || r.type !== 'rack') return null;
+    const sn = this.sns[r.sn], j = this.jobs.find((x) => x.sn === r.sn), rows = [], ufs = r.uf.filter((x) => !x.cleared && x.path.startsWith(path));
+    const nd = u.n != null ? this.rackUnits(r)[u.n] : null;
+    let status = 'ok', at = u.kind;
+    if (u.kind === 'core') {
+      const c = this.npuCores(r, u.n, u.u)[u.c];
+      status = c.st === 'slow' ? 'warn' : c.st === 'sdc' ? 'fault' : c.st === 'iso' ? 'standby' : c.st;
+      rows.push(['所属', `NPU ${u.u + 1} · 节点 ${u.n + 1} · ${r.short}`], ['频率', pct(c.freq)], ['结温', `${c.temp.toFixed(0)} °C`], ['状态', { ok: '正常', warn: '随整柜降频', slow: 'DVFS 异常降频', fault: '挂死', sdc: '已检出计算错误', off: '停止', iso: '所在节点已被隔离' }[c.st]]);
+    } else if (u.kind === 'npu') {
+      const x = nd.npu[u.u], cores = this.npuCores(r, u.n, u.u);
+      status = x.st === 'slow' ? 'warn' : x.st === 'sdc' ? 'fault' : nd.iso ? 'standby' : x.st;
+      rows.push(['所属', `节点 ${u.n + 1} · ${r.short}`], ['AICore', `${cores.filter((c) => c.st === 'ok' || c.st === 'warn').length} / ${CORES_PER_NPU} 正常`], ['最低核频率', pct(Math.min(...cores.map((c) => c.freq)))], ['训练 rank', `#${(r.idx * 8 + u.n) * 8 + u.u}（共 1024）`], ['HBM', x.part === 'hbm' && x.st === 'fault' ? '不可纠正错误' : '正常']);
+    } else if (u.kind === 'node') {
+      status = nd.st === 'slow' || nd.st === 'sdc' ? 'warn' : nd.st === 'iso' ? 'standby' : nd.st;
+      rows.push(['所属', `${r.name}`], ['NPU', `${nd.npu.filter((x) => x.st === 'ok' || x.st === 'warn' || x.st === 'standby').length} / 8 正常`], ['角色', j ? (j.kind === 'train' ? `${j.name} 的 1 个 DP 域（8 rank）` : `${j.name} 的 1 组副本`) : '热备'], ['是否在任务中', nd.iso ? '已被隔离，等待硬件恢复后并入' : '是'], ['频率 / 结温', `${pct(nd.freq)} · ${nd.temp.toFixed(0)} °C`]);
+    } else if (u.kind === 'opt') {
+      const bad = r.uf.some((x) => !x.cleared && x.kind === 'opt' && x.o === u.o);
+      status = bad ? 'fault' : 'ok';
+      rows.push(['所属', r.name], ['状态', bad ? '链路 down' : u.o < 2 ? '工作链路' : '保护链路'], ['本柜可用上行链路', `${r.linkUp} / 4（2+2）`]);
+    } else if (u.kind === 'l1') {
+      const bad = r.uf.some((x) => !x.cleared && x.kind === 'l1' && x.l === u.l);
+      status = bad ? 'fault' : 'ok';
+      rows.push(['所属', r.name], ['状态', bad ? '失效' : '在线'], ['下挂节点', `节点 ${u.l * 2 + 1}、${u.l * 2 + 2}`], ['互联吞吐系数', pct(sn.net)]);
+    }
+    if (ufs.length) rows.push(['当前故障', ufs.map((x) => x.mode.name).join('、')]);
+    return { name: this.unitName(path), status, rows, injectable: true, fault: ufs.length > 0, layer: 'compute', type: 'unit', at, sn: r.sn, path };
+  },
+};

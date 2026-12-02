@@ -1,0 +1,1104 @@
+// 3D 数字孪生场景：露天园区 → 机房楼（2 栋）→ POD（每栋 8 个）→ 超节点（每 POD 4 个）→ 机柜 / 设备内部
+// 本文件是场景核心（渲染、合批、交互、镜头、标注）；园区与建筑见 site.js，设备内部见 interior.js，公共常量见 common.js。
+// 楼层分工参考华为「3D 数据中心」：1F 冷源、2F IT、3F 供电、屋面 锂电 + 冷却塔。
+// 外观模式看到真实楼体；进入某栋楼后外墙隐去、楼层竖向拉开；逐级点击下钻，镜头慢速环绕推进到机柜内部。
+// 同类设备用 InstancedMesh 实例化渲染（1280 个机柜只占几个 draw call），状态用逐实例颜色表达。
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { Line2 } from 'three/addons/lines/Line2.js';
+import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { BUILDINGS, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, SN_PER_POD, UPS_CAP, bldOf } from './sim.js';
+import { PLAN_Y, PLAN_Z, PLAN_MID, PLAN_PITCH, DIR_TOP, DIR_TOP_SIDE, HALF_D, grainTexture, LED_OK, STATUS_COLOR, PITCH, NPB, B_HALF, FLOOR_Y, GAP, podLX, SN_POS, C_SUPPLY, MODE_SHORT, DIR_CAMPUS, DIR_IN, DIR_SN, LEVELS, _m, _a, _one, _c, clamp01, mix, smooth, pctS, gBox, mg, ledStrips, KIND, dotTexture, skyTexture, _e, _q, _qI, _b, _p, _s, _v, UP, _c2, C_RETURN } from './common.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { parseUnit } from './workload.js';
+import { siteMethods } from './site.js';
+import { interiorMethods, INSIDE } from './interior.js';
+
+export { STATUS_COLOR, LEVELS };
+// 机柜电源框面板颜色：[A 路, B 路] × [失电, 正常分担, 独自带全部负载]
+const PSU_COL = [[0x2b2e33, 0xa58b2a, 0xffd94d], [0x2b2e33, 0x7460b8, 0xb9a2ff]];
+
+export class Twin {
+  constructor(container, sim) {
+    this.container = container; this.sim = sim;
+    this.vis = {}; this.visList = []; this.pickables = []; this.podHits = []; this.siteHits = [];
+    this.sys = { power: [], cooling: [], compute: [], business: [], struct: [] };
+    this.batches = new Map(); this.instB = new Map(); this.flowG = new Map(); this.riserG = new Map(); this.kg = {}; this.fanB = [];
+    this.roots = {}; this.podTags = {}; this.snTags = {}; this.tokens = {}; this.bldTags = {}; this.arcs = [];
+    this.viewMode = 'status'; this.time = 0; this.labelAcc = 1; this.selected = null; this.bizOn = true; this.cab = null; this.hov = null;
+    this.view = { level: 'campus', bld: null, pod: null, sn: null, rack: null, node: null, npu: null };
+    this.onSelect = () => {}; this.onView = () => {}; this.onUser = () => {}; this.onTop = () => {};
+    this.top = false;   // 俯视模式
+
+    const r = (this.renderer = new THREE.WebGLRenderer({ antialias: true }));
+    r.setPixelRatio(Math.min(devicePixelRatio, 2));
+    r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
+    r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap; r.shadowMap.autoUpdate = false;
+    container.appendChild(r.domElement);
+    const lr = (this.labelRenderer = new CSS2DRenderer());
+    lr.domElement.className = 'label-layer';
+    container.appendChild(lr.domElement);
+    this.tip = document.createElement('div'); this.tip.id = 'tip'; container.appendChild(this.tip);
+
+    // 白天的露天园区：天空渐变 + 远处薄雾 + 太阳光
+    this.scene = new THREE.Scene();
+    this.scene.background = skyTexture();
+    this.scene.fog = new THREE.Fog(0xdde6ee, 900, 3400);
+    this.camera = new THREE.PerspectiveCamera(38, 1, 1, 5000);
+    this.controls = new OrbitControls(this.camera, r.domElement);
+    this.controls.target.set(0, 2, 8);
+    this.camera.position.copy(DIR_CAMPUS).multiplyScalar(460).add(this.controls.target);
+    this.controls.enableDamping = true; this.controls.dampingFactor = 0.08;
+    this.controls.maxPolarAngle = Math.PI * 0.495; this.controls.minDistance = 0.22; this.controls.maxDistance = 900;
+
+    // 环境反射：让金属机柜、管道有真实的明暗层次
+    const pm = new THREE.PMREMGenerator(r); this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; this.scene.environmentIntensity = 0.42; pm.dispose();
+    this.scene.add(new THREE.HemisphereLight(0xe8f1ff, 0x9c9a8c, 1.5));
+    this.scene.add(new THREE.AmbientLight(0xffffff, 0.35));
+    const sun = new THREE.DirectionalLight(0xfff3df, 3.0);
+    sun.position.set(150, 240, 210); sun.target.position.set(0, 0, 0);
+    sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.08;
+    Object.assign(sun.shadow.camera, { left: -240, right: 240, top: 190, bottom: -190, near: 10, far: 900 });
+    this.scene.add(sun, sun.target);
+
+    this.dot = dotTexture();
+    this.unitCyl = new THREE.CylinderGeometry(1, 1, 1, 8);
+    this.makeMaterials();
+    this.croot = this.mkRoot('c', 0, 0, 0, null);
+    this.buildCampus();
+    for (const b of BUILDINGS) this.buildBuilding(b);
+    this.buildBiz();
+    this.buildInteriors();
+    this.flush(); this.flushInst(); this.flushFlows(); this.flushRisers(); this.buildGauges();
+    for (const b of BUILDINGS) this.applyExplode(this.roots[b.id], 0);
+    this.applyExplode(this.croot, 0);
+
+    // 选中框（蓝）与悬停框（深灰）
+    this.selBox = new THREE.Box3Helper(new THREE.Box3(), 0x1a6fe0);
+    this.hovBox = new THREE.Box3Helper(new THREE.Box3(), 0x20262d);
+    this.hovBox.material.transparent = true; this.hovBox.material.opacity = 0.75;
+    this.selBox.visible = this.hovBox.visible = false; this.scene.add(this.selBox, this.hovBox);
+
+    this.bindPointer();
+    this.resize();
+    new ResizeObserver(() => this.resize()).observe(container);
+  }
+
+  // ---------- 材质 ----------
+  makeMaterials() {
+    const M = (color, o = {}, noCast = false) => {
+      const m = new THREE.MeshStandardMaterial({ color, roughness: 0.8, metalness: 0.08, ...o });
+      m.userData.noCast = noCast; return m;
+    };
+    const glow = (color, k = 0.5) => ({ emissive: color, emissiveIntensity: k });
+    this.m = {
+      // 室外
+      ground: M(0xffffff, { roughness: 1, map: grainTexture(0xa7b08c, 0.18, 90) }, true), field1: M(0xb0b792, { roughness: 1 }, true), field2: M(0x9dab84, { roughness: 1 }, true),
+      pad: M(0xffffff, { roughness: 0.95, map: grainTexture(0xc3c6c8, 0.07, 14, 4) }, true), asphalt: M(0x43474c, { roughness: 0.95 }, true), trench: M(0x5a5f65, { roughness: 0.9 }, true),
+      curb: M(0xd0d2d3, {}, true), line: M(0xf3f0e4, {}, true), grass: M(0x6f9a55, { roughness: 1 }, true), gravel: M(0xa59f94, { roughness: 1 }, true),
+      concrete: M(0xb3b7ba, {}, true), shed: M(0xcfd3d6), shedRoof: M(0x8f979e, {}, true), fence: M(0x8b959f, { metalness: 0.5 }),
+      tree: M(0x4f8a45, { roughness: 1 }), tree2: M(0x62994c, { roughness: 1 }), trunk: M(0x5b4a38),
+      car1: M(0xd4d8dc, { metalness: 0.5, roughness: 0.4 }), car2: M(0x2c3e5c, { metalness: 0.5, roughness: 0.4 }), car3: M(0x8c2f2a, { metalness: 0.5, roughness: 0.4 }),
+      // 楼内
+      slab: M(0x9aa1a8, { roughness: 0.85 }, true), slabEdge: M(0x6d757d, {}, true), roof: M(0xc8ccd0, { roughness: 0.9 }, true), plinth: M(0x7b858f, {}, true),
+      steel: M(0x9aa5ae, { metalness: 0.6, roughness: 0.45 }), dark: M(0x24292f), door: M(0x15181c, { roughness: 0.6 }),
+      white: M(0xeef0f1), light: M(0xc4cace), ceramic: M(0xb7a48b), resin: M(0x8f4630, { roughness: 0.5 }),
+      glass: M(0x4f83ad, { metalness: 0.5, roughness: 0.15, ...glow(0x2a5e8a, 0.25) }),
+      pipeS: M(0x2a8fc0, { metalness: 0.5, roughness: 0.4 }), pipeR: M(0xc56a30, { metalness: 0.5, roughness: 0.4 }), pipeCW: M(0x3f9a72, { metalness: 0.5, roughness: 0.4 }),
+      cabA: M(0xb3a15c, { metalness: 0.45 }), cabB: M(0x8d82b5, { metalness: 0.45 }), cabSrc: M(0x9a9482, { metalness: 0.45 }), cabBat: M(0xb08a5a, { metalness: 0.45 }),
+      fiber: M(0xff9a2e, glow(0xff7a00, 0.35)),
+      // 设备内部
+      tray: M(0x58616c, { metalness: 0.5, roughness: 0.5 }), trayFace: M(0x191d22, { roughness: 0.5 }), copper: M(0xc47a3a, { metalness: 0.8, roughness: 0.35, ...glow(0x6a3008, 0.25) }),
+      pcb: M(0x1f4a35, { roughness: 0.6 }), pumpBody: M(0x3f7896, { metalness: 0.4, roughness: 0.5 }),
+      psuA: M(0x9a8226, { metalness: 0.4 }), psuB: M(0x6650a4, { metalness: 0.4 }),
+      cabGlass: new THREE.MeshStandardMaterial({ color: 0xbfd8ee, transparent: true, opacity: 0.12, roughness: 0.1, metalness: 0.3, depthWrite: false, side: THREE.DoubleSide }),
+      rackFace: M(0xb4bcc3, { metalness: 0.55, roughness: 0.38 }), icFace: M(0x86a3b0, { metalness: 0.55, roughness: 0.38 }), stoFace: M(0xa3abb2, { metalness: 0.55, roughness: 0.4 }), tray2: M(0x8d98a2, { metalness: 0.5, roughness: 0.5 }),
+      cabDoor: new THREE.MeshStandardMaterial({ color: 0x20262e, transparent: true, opacity: 0.5, roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide }),
+      proxy: new THREE.MeshBasicMaterial({ visible: false }),
+      wire: new THREE.LineBasicMaterial({ color: 0x5f6a75, transparent: true, opacity: 0.85 }),
+      lattice: new THREE.MeshBasicMaterial({ color: 0x77828d, wireframe: true }),
+    };
+    this.m.cabGlass.userData.noCast = true; this.m.cabDoor.userData.noCast = true;
+    this.ledMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+    this.riserMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.45, roughness: 0.45 });
+    // 楼体外壳材质每栋楼一套，便于单独淡出
+    this.shellMats = () => ({
+      clad: M(0xe3e6e9, { roughness: 0.6, metalness: 0.25 }), trim: M(0xbfc5cb, { roughness: 0.6, metalness: 0.25 }, true), dark: M(0x59626c, { roughness: 0.7 }),
+      louver: M(0x77808a, { roughness: 0.6, metalness: 0.3 }, true), glass: M(0x4f83ad, { metalness: 0.5, roughness: 0.15, ...glow(0x2a5e8a, 0.3) }),
+    });
+  }
+
+  // 每类设备的几何体与材质（各实例共享）
+  kindGeo(kind) {
+    if (this.kg[kind]) return this.kg[kind];
+    const K = KIND[kind], [w, h, d] = K.size;
+    return (this.kg[kind] = {
+      body: K.body ? K.body() : gBox(w, h, d),
+      led: K.led ? K.led() : ledStrips(w, h, d),
+      deco: (K.deco ? K.deco() : []).map(([mk, geo]) => [geo, this.m[mk]]),
+      bodyMat: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: K.rough ?? 0.6, metalness: K.metal ?? 0.25 }),
+    });
+  }
+
+  // ---------- 静态几何合批：同一父节点 + 同一材质合并为一个网格 ----------
+  add(parent, mat, geo) {
+    let m = this.batches.get(parent); if (!m) this.batches.set(parent, (m = new Map()));
+    let a = m.get(mat); if (!a) m.set(mat, (a = []));
+    a.push(geo.applyMatrix4(_m));
+  }
+
+  box(parent, mat, w, h, d, x, y, z, ry = 0) { // y = 底面标高
+    _m.makeRotationY(ry).setPosition(x, y + h / 2, z);
+    this.add(parent, mat, new THREE.BoxGeometry(w, h, d));
+  }
+
+  cyl(parent, mat, r, h, x, y, z, { rt = r, seg = 12, rx = 0, rz = 0 } = {}) { // 竖直时 y = 底面；横放时 y = 轴心
+    _m.makeRotationFromEuler(_e.set(rx, 0, rz)).setPosition(x, rx || rz ? y : y + h / 2, z);
+    this.add(parent, mat, new THREE.CylinderGeometry(rt, r, h, seg));
+  }
+
+  seg(parent, mat, ax, ay, az, bx, by, bz, r) {
+    _a.set(ax, ay, az); _b.set(bx, by, bz);
+    const len = _a.distanceTo(_b); if (len < 1e-4) return;
+    _q.setFromUnitVectors(UP, _b.clone().sub(_a).normalize());
+    _m.compose(_a.add(_b).multiplyScalar(0.5), _q, _one);
+    this.add(parent, mat, new THREE.CylinderGeometry(r, r, len + r, 6));
+  }
+
+  flush() {
+    for (const [parent, m] of this.batches) for (const [mat, geos] of m) {
+      const mesh = new THREE.Mesh(mg(geos), mat);
+      mesh.castShadow = !mat.userData.noCast; mesh.receiveShadow = true;
+      parent.add(mesh);
+    }
+    this.batches.clear();
+  }
+
+  // ---------- 层级节点：根（园区 / 机房楼）→ 楼层 → 系统 ----------
+  mkRoot(id, x, z, rot, bld) {
+    const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = rot; this.scene.add(g);
+    const dynWrap = new THREE.Group(); g.add(dynWrap);
+    return { id, g, x, z, rot, cos: Math.cos(rot), sin: Math.sin(rot), bld, floors: {}, nodes: {}, dyn: {}, dynWrap, risers: [], flows: [], floorTags: [], gauges: [], e: 0, eT: 0, pl: 0, plT: 0 };
+  }
+
+  floor(root, f) {
+    if (!root.floors[f]) { const fg = (root.floors[f] = new THREE.Group()); fg.position.y = FLOOR_Y[f]; root.g.add(fg); }
+    return root.floors[f];
+  }
+
+  node(root, f, sys) {
+    const key = f + sys;
+    if (!root.nodes[key]) { const n = (root.nodes[key] = new THREE.Group()); this.floor(root, f).add(n); this.sys[sys].push(n); }
+    return root.nodes[key];
+  }
+
+  dynNode(root, sys) {
+    if (!root.dyn[sys]) { const n = (root.dyn[sys] = new THREE.Group()); root.dynWrap.add(n); this.sys[sys].push(n); }
+    return root.dyn[sys];
+  }
+
+  // 根内局部坐标（x, 相对楼面的 y, z, 楼层）→ 世界坐标
+  // 俯视模式（pl = 1）下各楼层平铺：同一高度、沿进深方向错开
+  world(root, x, y, z, f = 0, e = root.e, out = new THREE.Vector3(), pl = e === root.e ? root.pl : 0) {
+    const lz = z + pl * PLAN_Z[f], ly = FLOOR_Y[f] + y + e * GAP * f;
+    return out.set(root.x + x * root.cos + lz * root.sin, ly + (PLAN_Y + y - ly) * pl, root.z - x * root.sin + lz * root.cos);
+  }
+  // 镜头目标用：布局动画结束后的位置
+  wT(root, x, y, z, f = 0) { return this.world(root, x, y, z, f, 1, new THREE.Vector3(), root.plT); }
+
+  dirOf(root, dir) { return dir.clone().applyAxisAngle(UP, root.rot); }
+
+  // ---------- 设备（实例化）----------
+  equip(id, root, f, sys, kind, x, z, y = 0, extra = null) {
+    const K = KIND[kind], [w, h, d] = K.size, comp = this.sim.comps[id];
+    const key = `${root.id}|${f}|${sys}|${kind}`;
+    let b = this.instB.get(key); if (!b) this.instB.set(key, (b = { root, f, sys, kind, items: [] }));
+    const v = { id, kind, comp, root, f, sys, x, y, z, w, h, d, batch: b, idx: b.items.length, pod: comp.pod, auto: K.auto, lift: K.lift ?? 1,
+      ring: Math.max(w, d) * 0.7, last: '', lc: -1, bc: -1, sy: 1, label: null, ...extra };
+    b.items.push(v); this.vis[id] = v; this.visList.push(v);
+    return v;
+  }
+
+  setInst(v) {
+    const b = v.batch;
+    const k = v.sy < 0.01 ? 0.001 : 1;   // 进入设备内部时原外壳整体隐去
+    _m.compose(_p.set(v.x, v.y, v.z), _qI, _s.set(k, v.sy, k));
+    b.body.setMatrixAt(v.idx, _m); b.led.setMatrixAt(v.idx, _m);
+    for (const d of b.deco) d.setMatrixAt(v.idx, _m);
+    b.dirtyM = true;
+  }
+
+  flushInst() {
+    const fanGeo = mg([new THREE.BoxGeometry(3.1, 0.06, 0.5), new THREE.BoxGeometry(0.5, 0.06, 3.1)]);
+    for (const b of this.instB.values()) {
+      const K = KIND[b.kind], n = b.items.length, node = this.node(b.root, b.f, b.sys), G = this.kindGeo(b.kind);
+      const cast = b.f === 3 || !b.root.bld;   // 只有室外设备投射阴影
+      const mk = (geo, mat, c) => { const o = new THREE.InstancedMesh(geo, mat, n); o.castShadow = c; o.receiveShadow = c; node.add(o); return o; };
+      b.body = mk(G.body, G.bodyMat, cast); b.body.receiveShadow = true;
+      b.led = mk(G.led, this.ledMat, false);
+      b.deco = G.deco.map(([geo, mat]) => mk(geo, mat, false));
+      // 机柜底部的 A / B 电源框面板：逐实例着色（哪一路失电、哪一路在带全部负载，从外面就能看出来）
+      if (K.psu) { b.psu = K.psu().map((geo) => mk(geo, (this.psuMat ||= new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.4, roughness: 0.55 })), false)); b.deco.push(...b.psu); }
+      b.body.userData.batch = b; this.pickables.push(b.body);
+      for (const v of b.items) {
+        this.setInst(v); b.body.setColorAt(v.idx, _c.setHex(K.color)); b.led.setColorAt(v.idx, _c.setHex(LED_OK));
+        if (b.psu) { b.psu[0].setColorAt(v.idx, _c.setHex(PSU_COL[0][1])); b.psu[1].setColorAt(v.idx, _c.setHex(PSU_COL[1][1])); }
+      }
+      for (const o of [b.body, b.led, ...b.deco]) { o.instanceMatrix.needsUpdate = true; o.computeBoundingSphere(); }
+      b.dirtyM = false;
+      if (b.kind === 'tower') { b.fan = mk(fanGeo, this.m.steel, false); b.fanA = new Float32Array(n); b.fan.frustumCulled = false; this.fanB.push(b); }
+    }
+  }
+
+  // ---------- 管线 ----------
+  // 路径点 [x, y, z, 楼层]：y 相对所在楼层的楼面。同层管段为静态合批，跨层立管随楼层拉开而伸缩。
+  path(root, sys, pts, r, mat) {
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      if (a[3] === b[3]) this.seg(this.node(root, a[3], sys), mat, a[0], a[1], a[2], b[0], b[1], b[2], r);
+      else {
+        const key = root.id + sys;
+        let g = this.riserG.get(key); if (!g) this.riserG.set(key, (g = { root, sys, list: [] }));
+        g.list.push({ a, b, r, color: mat.color.getHex() });
+      }
+    }
+  }
+
+  // 流动粒子：同一个根 + 同一个系统的所有流合并成一个 Points，开关用顶点 alpha 表达
+  flow(root, sys, pts, { color, spacing = 2.1, speed = 7, state }) {
+    const f = { root, pts, P: pts.map(() => new THREE.Vector3()), cum: [], total: 0, gap: 1, offset: 0, base: color, speed, state, n: 0, start: 0, on: null, hex: -1 };
+    this.layoutFlow(f, 1);
+    f.n = Math.max(2, Math.round(f.total / spacing)); f.gap = f.total / f.n;
+    const key = root.id + sys;
+    let g = this.flowG.get(key); if (!g) this.flowG.set(key, (g = { root, sys, flows: [], n: 0 }));
+    f.start = g.n; g.n += f.n; g.flows.push(f); root.flows.push(f);
+  }
+
+  layoutFlow(f, e, pl = 0) {
+    f.cum = [0];
+    f.pts.forEach((p, i) => {
+      const y = FLOOR_Y[p[3]] + p[1] + e * GAP * p[3];
+      f.P[i].set(p[0], y + (PLAN_Y + p[1] - y) * pl, p[2] + pl * PLAN_Z[p[3]]);
+      if (i) f.cum.push(f.cum[i - 1] + f.P[i].distanceTo(f.P[i - 1]));
+    });
+    f.total = f.cum[f.cum.length - 1];
+    if (f.n) f.gap = f.total / f.n;
+  }
+
+  flushFlows() {
+    for (const g of this.flowG.values()) {
+      const geo = new THREE.BufferGeometry();
+      g.pos = new Float32Array(g.n * 3); g.col = new Float32Array(g.n * 4);   // RGBA：alpha = 0 表示这段管线没有流动
+      geo.setAttribute('position', new THREE.BufferAttribute(g.pos, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(g.col, 4));
+      const mat = new THREE.PointsMaterial({ map: this.dot, size: g.root.bld ? 0.62 : 1.5, vertexColors: true, transparent: true, depthWrite: false });
+      g.points = new THREE.Points(geo, mat); g.points.frustumCulled = false;
+      this.dynNode(g.root, g.sys).add(g.points);
+    }
+  }
+
+  flushRisers() {
+    for (const g of this.riserG.values()) {
+      g.mesh = new THREE.InstancedMesh(this.unitCyl, this.riserMat, g.list.length);
+      g.list.forEach((r, i) => g.mesh.setColorAt(i, _c.setHex(r.color)));
+      g.mesh.frustumCulled = false;
+      this.dynNode(g.root, g.sys).add(g.mesh); g.root.risers.push(g);
+    }
+  }
+
+  line(root, sys, pts, { r = 0.12, mat, color, state, spacing, speed }) {
+    this.path(root, sys, pts, r, mat || this.m.steel);
+    if (color !== undefined) this.flow(root, sys, pts, { color, state, spacing, speed });
+  }
+
+  // 供/回水管成对
+  pipePair(root, pts, { r = 0.16, off = [0, 0.42, 0], supply, ret }) {
+    this.line(root, 'cooling', pts, { r, mat: this.m.pipeS, color: C_SUPPLY, state: supply, speed: 6 });
+    const back = pts.map((p) => [p[0] + off[0], p[1] + off[1], p[2] + off[2], p[3]]).reverse();
+    this.line(root, 'cooling', back, { r, mat: this.m.pipeR, color: C_RETURN, state: ret || supply, speed: 6 });
+  }
+
+  waterColor(t) {
+    return (this._wc ||= new THREE.Color()).setHex(C_SUPPLY).lerp((this._wr ||= new THREE.Color(C_RETURN)), clamp01((t - 25) / 14));
+  }
+
+  tag(parent, cls, html, x, y, z, onclick) {
+    const el = document.createElement('div'); el.className = cls; el.innerHTML = html;
+    if (onclick) el.onclick = onclick;
+    const o = new CSS2DObject(el); o.position.set(x, y, z); parent.add(o);
+    return { el, o };
+  }
+
+  // 悬停说明：不能点选的固定设施（蓄冷罐、储油罐、运维中心…）悬停时也能看到名称；y 为底面标高
+  hint(parent, name, desc, x, y, z, w, h, d, pod = null) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this.m.proxy);
+    mesh.position.set(x, y + h / 2, z); mesh.userData.site = { name, desc, pod }; parent.add(mesh); this.siteHits.push(mesh);
+  }
+
+
+  // ---------- 业务：平时不画框；业务异常、倒换或被选中时，才在超节点上罩一个任务框，倒换时飞向目标超节点 ----------
+  buildBiz() {
+    this.biz = new THREE.Group(); this.scene.add(this.biz); this.sys.business.push(this.biz);
+    const plate = new THREE.BoxGeometry(8.9, 0.08, 4.9), frame = new THREE.EdgesGeometry(new THREE.BoxGeometry(8.9, 3.4, 4.9));
+    for (const j of this.sim.jobs) {
+      const g = new THREE.Group(); g.visible = false;
+      const mat = new THREE.MeshBasicMaterial({ color: STATUS_COLOR.ok, transparent: true, opacity: 0.16, depthWrite: false, toneMapped: false });
+      const top = new THREE.Mesh(plate, mat); top.position.y = 1.7;
+      const lmat = new THREE.LineBasicMaterial({ color: STATUS_COLOR.ok, transparent: true, opacity: 0.9, toneMapped: false });
+      const edges = new THREE.LineSegments(frame, lmat);
+      g.add(top, edges);
+      const id = j.id;
+      const card = this.tag(g, 'sn-tag', '<b></b><span></span>', 0, 3.4, 0, () => {
+        // 点业务标签：选中业务；不在机柜内部时顺带进入它所在的超节点
+        this.onUser(); this.select(id);
+        const sn = this.sim.jobs.find((x) => x.id === id).sn;
+        if (this.view.level !== 'rack' && this.view.sn !== sn) this.focusSn(sn);
+      });
+      card.el.firstChild.textContent = j.name;
+      this.biz.add(g);
+      this.tokens[id] = { g, mat, lmat, el: card.el, card: card.o, meta: card.el.lastChild, init: false };
+    }
+    // 倒换连线：源超节点 → 目标超节点的弧线（最多同时 6 条）；准备阶段虚线，切换阶段实线
+    this.arcMat = [0.5, 1].map((op) => new LineMaterial({ color: STATUS_COLOR.active, linewidth: 3, transparent: true, opacity: op, depthTest: false, dashed: op < 1, dashSize: 2.2, gapSize: 1.6 }));
+    for (let i = 0; i < 6; i++) {
+      const geo = new LineGeometry(); geo.setPositions(new Float32Array(33 * 3));
+      const line = new Line2(geo, this.arcMat[1]); line.visible = false; line.renderOrder = 5; line.frustumCulled = false;
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: STATUS_COLOR.active, depthTest: false, toneMapped: false }));
+      dot.renderOrder = 6; dot.visible = false;
+      this.biz.add(line, dot); this.arcs.push({ line, geo, dot, key: '' });
+    }
+  }
+
+
+  // ---------- 外观 ↔ 剖面：楼层拉开、外墙淡出（每栋楼独立）----------
+  // pl：俯视平铺的程度（0 = 竖向堆叠 / 拉开，1 = 四个楼层平铺）
+  applyExplode(root, e, pl = root.pl) {
+    root.e = e; root.pl = pl;
+    const inside = e > 0.01;
+    const fy = (f) => { const y = FLOOR_Y[f] + e * GAP * f; return y + (PLAN_Y - y) * pl; };
+    for (const f in root.floors) {
+      const g = root.floors[f]; g.position.y = fy(+f); g.position.z = pl * PLAN_Z[f];
+      if (root.bld && f < 3) g.visible = inside;
+    }
+    if (root.bld) root.dynWrap.visible = inside;
+    for (const g of root.risers) {
+      g.list.forEach(({ a, b, r }, i) => {
+        _a.set(a[0], fy(a[3]) + a[1], a[2] + pl * PLAN_Z[a[3]]); _b.set(b[0], fy(b[3]) + b[1], b[2] + pl * PLAN_Z[b[3]]);
+        const len = _a.distanceTo(_b);
+        _q.setFromUnitVectors(UP, _v.subVectors(_b, _a).normalize());
+        _m.compose(_p.addVectors(_a, _b).multiplyScalar(0.5), len > 1e-4 ? _q : _qI, _s.set(r, Math.max(len, 1e-4), r)); g.mesh.setMatrixAt(i, _m);
+      });
+      g.mesh.instanceMatrix.needsUpdate = true;
+    }
+    for (const f of root.flows) this.layoutFlow(f, e, pl);
+    if (root.bld) {
+      const op = Math.max(0, 1 - e * 2.2);
+      root.shell.visible = op > 0.01;
+      for (const mt of [...Object.values(root.sm), root.signMat]) { mt.transparent = op < 1; mt.opacity = op; mt.depthWrite = op > 0.5; }
+      // 俯视时相邻超节点靠得近：标签向两侧错开，避免互相压住
+      for (const p of root.bld.pods) for (const sn of this.sim.pods[p].sns) { const t = this.snTags[sn.id]; if (t) t.o.position.z = t.cz + Math.sign(t.cz) * 3.4 * pl; }
+      for (const tg of root.floorTags) { tg.o.position.set(-B_HALF - 9, fy(tg.f) + 2.4 * (1 - pl), HALF_D * (1 - pl) + pl * PLAN_Z[tg.f]); tg.show = e > 0.6; if (!tg.show) tg.o.visible = false; }
+      this.bldTags[root.id].o.position.y = FLOOR_Y[3] + e * GAP * 3 + 14;
+      const bh = FLOOR_Y[3] + e * GAP * 3 + 7;
+      root.back.visible = e > 0.05 && pl < 0.98; root.back.scale.y = bh; root.back.position.y = bh / 2; root.back.material.opacity = Math.min(0.97, e * 1.4) * (1 - pl);
+      root.planBack.visible = pl > 0.01; root.planBack.material.opacity = Math.min(1, pl * 1.2);
+    }
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  // ---------- 交互：逐级点击下钻；悬停时先告诉用户"这是什么、点一下会进到哪" ----------
+  bindPointer() {
+    const dom = this.renderer.domElement, ray = new THREE.Raycaster(), m = new THREE.Vector2();
+    let down = null;
+    const pick = (e) => {
+      const r = dom.getBoundingClientRect();
+      m.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      ray.setFromCamera(m, this.camera);
+      // 设备内部视图：先看内部零件
+      if (this.cab && this.cab.g.visible) {
+        const pt = ray.intersectObjects(this.partHits.filter((o) => this.isVisible(o)), false)[0];
+        if (pt) return { part: pt.object.userData.part };
+      }
+      const hit = ray.intersectObjects(this.pickables.filter((o) => this.isVisible(o)), false)[0];
+      const ph = ray.intersectObjects(this.podHits.filter((o) => !!o.userData.plan === o.userData.root.pl > 0.5), false)[0], hp = ph && ph.object.userData.pod;
+      const sh = ray.intersectObjects(this.siteHits.filter((o) => this.isVisible(o)), false)[0];
+      let v = null;
+      if (hit) {
+        // 射线先穿过某栋楼再打到楼外设备（例如楼后的柴发）时，算点在这栋楼上
+        const c = hit.object.userData.batch.items[hit.instanceId];
+        if (c && c.sy > 0.5 && (!hp || (c.pod && bldOf(c.pod) === bldOf(hp)) || hit.distance < ph.distance)) v = c;
+      }
+      if (sh && (!v || sh.distance < hit.distance)) {
+        const s = sh.object.userData.site;
+        if (s.pod || !hp || sh.distance < ph.distance) return { site: s, pod: s.pod };
+      }
+      if (v) return { v };
+      return hp ? { pod: hp } : null;
+    };
+    dom.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; this.setHover(null); });
+    dom.addEventListener('pointerup', (e) => {
+      const moved = !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5;
+      down = null;
+      if (moved) { this.onUser(); return; }
+      this.click(pick(e));
+    });
+    dom.addEventListener('wheel', () => { this.tween = null; this.onUser(); }, { passive: true });
+    dom.addEventListener('pointerleave', () => this.setHover(null));
+    let last = 0;
+    dom.addEventListener('pointermove', (e) => {
+      if (e.buttons) { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) this.tween = null; return; }
+      if (performance.now() - last < 60) return;
+      last = performance.now();
+      const a = this.tween ? null : this.resolve(pick(e));
+      const r = dom.getBoundingClientRect();
+      this.tip.style.left = `${Math.min(e.clientX - r.left, r.width - 320)}px`; this.tip.style.top = `${Math.min(e.clientY - r.top, r.height - 96)}px`;
+      this.setHover(a);
+      dom.style.cursor = a && a.act !== 'site' ? 'pointer' : 'grab';
+    });
+  }
+
+  // 点到的东西在当前层级意味着什么：每点一次下钻一级（园区 → 机房楼 → POD → 超节点 → 机柜 / 设备内部）
+  resolve(h) {
+    if (!h) return null;
+    if (h.part) return { act: 'part', part: h.part };
+    const vw = this.view, lv = vw.level, v = h.v || null, pod = v ? v.pod : h.pod;
+    if (!pod) return v ? { act: 'sel', v } : { act: 'site', site: h.site };            // 园区级设备 / 设施
+    if (lv === 'campus') return { act: 'bld', bld: bldOf(pod) };
+    if (lv === 'building' || bldOf(pod) !== vw.bld) return { act: 'pod', pod };
+    const cab = v && (v.kind === 'rack' || v.kind === 'ic');
+    if (pod !== vw.pod && !cab) return { act: 'pod', pod };
+    if (h.site) return { act: 'site', site: h.site };
+    if (!v) return null;
+    if (cab) return lv === 'pod' || v.sn !== vw.sn ? { act: 'sn', sn: v.sn } : { act: 'open', v };
+    // 有内部视图的设备（CDU / UPS）：已选中再点一次，或已在它所属的超节点里，就进入内部
+    if (INSIDE[v.kind] && (this.selected === v.id || (lv !== 'pod' && v.comp.sn && v.comp.sn === vw.sn))) return { act: 'open', v };
+    return { act: 'sel', v };
+  }
+
+  click(h) {
+    const a = this.resolve(h), lv = this.view.level;
+    this.onUser(); this.setHover(null);
+    if (!a) { if (lv !== 'rack') this.select(null); else if (this.npuOpen != null) this.openNpu(null); else if (this.nodeOut != null) this.pullNode(null); return; }
+    if (a.act === 'part') { if (a.part.click) a.part.click(); }
+    else if (a.act === 'sel') this.select(a.v.id);
+    else if (a.act === 'bld') this.building(a.bld);
+    else if (a.act === 'pod') this.focusPod(a.pod);
+    else if (a.act === 'sn') this.focusSn(a.sn);
+    else if (a.act === 'open') this.enter(a.v.id);
+  }
+
+  setHover(a) {
+    this.hov = a;
+    if (!a) { this.tip.classList.remove('on'); this.hovBox.visible = false; return; }
+    this.renderTip();
+  }
+
+  // 悬停提示 + 轮廓框：框住的就是点击后要进入的那一级
+  renderTip() {
+    const a = this.hov; if (!a) return;
+    if (a.act === 'part' && !(this.cab && this.cab.g.visible)) { this.setHover(null); return; }
+    const sim = this.sim, num = (n) => n.toLocaleString('en-US'), mw = (kw) => (kw / 1000).toFixed(1);
+    let title = '', sub = '', hint = '', box = false;
+    if (a.act === 'bld') {
+      const B = BUILDINGS.find((b) => b.id === a.bld), R = this.roots[a.bld];
+      title = B.name; hint = '点击进入';
+      sub = `${B.pods.length} 个 POD · ${num(B.pods.length * SN_PER_POD * RACKS_PER_SN * NPU_PER_RACK)} 张 NPU 卡 · ${mw(B.pods.reduce((s, p) => s + sim.pods[p].power, 0))} MW`;
+      this.hovBox.box.setFromCenterAndSize(this.world(R, 0, 13.4, 0, 0, 0, _a), _s.set(B_HALF * 2 + 15, 27, 26)); box = true;
+    } else if (a.act === 'pod') {
+      const pod = sim.pods[a.pod], R = this.roots[bldOf(a.pod)], top = FLOOR_Y[3] + R.e * GAP * 3 + 5.5;
+      title = pod.name; hint = '点击进入';
+      sub = `${SN_PER_POD} 个超节点 · ${num(SN_PER_POD * RACKS_PER_SN * NPU_PER_RACK)} 张 NPU 卡 · ${mw(pod.power)} MW`;
+      if (R.pl > 0.5) this.hovBox.box.setFromCenterAndSize(this.local(R, podLX(a.pod), PLAN_Y + 2.5, PLAN_MID, _a), _s.set(PITCH - 0.5, 6, 4 * PLAN_PITCH - 3));
+      else this.hovBox.box.setFromCenterAndSize(this.world(R, podLX(a.pod), top / 2 - FLOOR_Y[0], 0, 0, 0, _a), _s.set(PITCH - 0.5, top, 24.8));
+      box = true;
+    } else if (a.act === 'sn') {
+      const sn = sim.sns[a.sn], R = this.roots[bldOf(sn.pod)], j = sim.jobs.find((x) => x.sn === a.sn), [cx, cz] = SN_POS[sn.k];
+      title = sn.name; hint = '点击进入';
+      sub = `${j ? j.name : '热备'} · ${RACKS_PER_SN} 计算柜 + ${ICS_PER_SN} 互联柜 · ${num(RACKS_PER_SN * NPU_PER_RACK)} 张 NPU 卡`;
+      this.hovBox.box.setFromCenterAndSize(this.world(R, podLX(sn.pod) + cx, 1.5, cz, 1, R.e, _a), _s.set(9.1, 3.1, 5.1)); box = true;
+    } else if (a.act === 'open' || a.act === 'sel') {
+      const v = a.v;
+      title = v.comp.name; sub = this.metricOf(v.comp);
+      hint = a.act === 'open' ? '点击查看内部' : INSIDE[v.kind] ? '点击选中，再点一次查看内部' : '点击查看详情';
+      this.hovBox.box.setFromCenterAndSize(this.world(v.root, v.x, v.y + v.h / 2, v.z, v.f, v.root.e, _a), _s.set(v.w + 0.12, v.h + 0.12, v.d + 0.12)); box = true;
+    } else if (a.act === 'site') { title = a.site.name; sub = a.site.desc; }
+    else if (a.act === 'part') { const p = a.part; title = typeof p.name === 'function' ? p.name() : p.name; sub = p.info ? p.info() : ''; hint = p.hint || ''; }
+    const key = `${title}|${sub}|${hint}`;
+    if (key !== this.tipKey) {
+      this.tipKey = key; this.tip.innerHTML = '<b></b><span></span><em></em>';
+      const [b, s, e] = this.tip.children;
+      b.textContent = title; s.textContent = sub; e.textContent = hint; s.style.display = sub ? '' : 'none'; e.style.display = hint ? '' : 'none';
+    }
+    this.tip.classList.add('on');
+    this.hovBox.visible = box;
+  }
+
+  isVisible(o) { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true; }
+
+  select(id) { this.selected = id; this.labelAcc = 1; this.onSelect(id); }
+
+  setLayer(key, on) {
+    if (key === 'business') this.bizOn = on;
+    for (const n of this.sys[key]) n.visible = on;
+  }
+
+  // ---------- 镜头：围绕目标的球坐标插值（方位角走最短弧，距离按对数插值）；跨得远时先拉远再推近 ----------
+  go(target, dist, dir, dur) {
+    const off = this.camera.position.clone().sub(this.controls.target);
+    const s0 = new THREE.Spherical().setFromVector3(off), s1 = dir ? new THREE.Spherical().setFromVector3(dir) : s0.clone();
+    let dth = s1.theta - s0.theta; dth -= Math.round(dth / (2 * Math.PI)) * 2 * Math.PI;
+    const travel = this.controls.target.distanceTo(target);
+    const bump = travel > Math.max(dist, s0.radius) * 1.1 ? Math.min(170, travel * 0.5) : 0;
+    const auto = 1.6 + 0.45 * Math.abs(Math.log(dist / s0.radius)) + 0.5 * Math.abs(dth) + Math.min(1.2, travel / 260);
+    this.tween = { k: 0, dur: Math.max(dur || 0, Math.min(4.4, auto)), t0: this.controls.target.clone(), t1: target, th0: s0.theta, dth, ph0: s0.phi, dph: s1.phi - s0.phi, r0: s0.radius, r1: dist, bump };
+    this.setHover(null);
+    this.homed = true;   // 镜头已经被主动移动过：窗口首次得到尺寸时不要再复位到初始机位
+  }
+
+  // 取景距离：上方留出顶栏，下方留出故障过程条占掉的高度
+  fit(needW, needH) {
+    const k = this.fitK || { w: 1, h: 0.54, k: 0.69 }, H = this.container.clientHeight || 900;
+    return Math.max(needW / k.w, needH / Math.max(k.k * 0.42, k.h - (k.k * (this.insetT || 0)) / H));
+  }
+
+  setView(v) {
+    Object.assign(this.view, v);
+    if (this.view.level !== 'rack') { this.view.node = null; this.view.npu = null; }
+    this.labelAcc = 1; this.labelRenderer.domElement.dataset.lv = this.view.level; this.setHover(null); this.onView(this.view);
+  }
+
+  setActive(b) { for (const B of BUILDINGS) { const R = this.roots[B.id]; R.eT = B.id === b ? 1 : 0; R.plT = this.top && B.id === b ? 1 : 0; } }
+
+  // 楼内局部坐标 → 世界坐标（不含楼层偏移）
+  local(root, x, y, z, out = new THREE.Vector3()) { return out.set(root.x + x * root.cos + z * root.sin, y, root.z - x * root.sin + z * root.cos); }
+
+  // 俯视 / 透视切换。俯视时当前机房楼的四个楼层平铺展开（1F 冷源 / 2F IT / 3F 供电 / 屋面），一眼看到整体布局和跨楼层的管线
+  setTop(on) {
+    if (this.top === on) return;
+    this.top = on; this.onTop(on);
+    const { level, bld, pod, sn } = this.view;
+    if (level === 'campus') this.overview(); else if (level === 'building') this.building(bld); else if (level === 'pod') this.focusPod(pod);
+    else if (sn) this.focusSn(sn); else this.focusPod(pod);
+  }
+
+  // 园区全景
+  overview() {
+    this.closeCabinet(); this.setActive(null);
+    if (this.top) this.go(new THREE.Vector3(0, 0, 3), Math.min(900, this.fit(352, 238)), DIR_TOP);
+    else this.go(new THREE.Vector3(0, 2, 8), Math.min(880, this.fit(372, 206)), DIR_CAMPUS);
+    this.setView({ level: 'campus', bld: null, pod: null, sn: null, rack: null });
+  }
+
+  // 一栋楼的全景（8 个 POD）：透视时是剖面，俯视时是四层平面
+  building(b) {
+    b = b || this.view.bld || '1';
+    const R = this.roots[b];
+    this.closeCabinet(); this.setActive(b);
+    if (this.top) this.go(this.local(R, 0, PLAN_Y, PLAN_MID), Math.min(900, this.fit(B_HALF * 2 + 30, 4 * PLAN_PITCH + 10)), this.dirOf(R, DIR_TOP));
+    else this.go(this.world(R, 0, 22, 0, 0, 0), Math.min(880, this.fit(272, 84)), this.dirOf(R, DIR_IN));
+    this.setView({ level: 'building', bld: b, pod: null, sn: null, rack: null });
+  }
+
+  // 进入某个 POD；shift=true 时视野向楼中部偏半个开间，便于同时看到相邻 POD 的热备超节点
+  focusPod(p, shift = false) {
+    const b = bldOf(p), R = this.roots[b], px = podLX(p);
+    this.closeCabinet(); this.setActive(b);
+    // 俯视：镜头转 90°，四个楼层从左到右排开（1F 冷源 → 2F IT → 3F 供电 → 屋面），正好铺满横向画面
+    if (this.top) this.go(this.local(R, px, PLAN_Y, PLAN_MID), this.fit(4 * PLAN_PITCH + 8, PITCH + 4), this.dirOf(R, DIR_TOP_SIDE));
+    else this.go(this.world(R, px + (shift ? -Math.sign(px) * PITCH * 0.5 : 0), 24, 1, 0, 0), this.fit(shift ? 76 : 58, 66), this.dirOf(R, DIR_IN));
+    this.setView({ level: 'pod', bld: b, pod: p, sn: null, rack: null });
+  }
+
+  // 进入某个超节点（20 个机柜 + CDU）
+  focusSn(id) {
+    const sn = this.sim.sns[id], b = bldOf(sn.pod), R = this.roots[b], [cx, cz] = SN_POS[sn.k];
+    this.closeCabinet(); this.setActive(b);
+    if (this.top) this.go(this.wT(R, podLX(sn.pod) + cx + Math.sign(cx) * 1.6, 1.2, cz, 1), this.fit(15.5, 9.4), this.dirOf(R, DIR_TOP), 2.2);
+    else this.go(this.wT(R, podLX(sn.pod) + cx + Math.sign(cx) * 1.2, 1.2, cz, 1), this.fit(17.5, 11.5), this.dirOf(R, DIR_SN), 2.2);
+    this.setView({ level: 'sn', bld: b, pod: sn.pod, sn: id, rack: null });
+  }
+
+  // 进入设备内部（计算柜 / 互联柜 / CDU / UPS / 存储柜）：外壳隐去，镜头慢慢推到设备跟前。设备内部只有透视视角，俯视模式自动退出
+  enter(id) {
+    if (!this.openInside(id)) return;
+    const v = this.vis[id], R = v.root, k = v.kind;
+    if (this.top) { this.top = false; this.onTop(false); }
+    this.setActive(R.id); this.selected = id; this.onSelect(id);
+    let target, dist, dir;
+    if (k === 'cdu') { target = this.wT(R, v.x, 1.25, v.z, 1); dist = 7.2; dir = new THREE.Vector3(0.5 * v.side, 0.32, 0.8); }
+    else if (k === 'sto') { target = this.wT(R, v.x, 1.32, v.z, 1); dist = 5.6; dir = new THREE.Vector3(0.42, 0.3, 0.86); }
+    else if (k === 'ups') { target = this.wT(R, v.x, 1.4, v.z, 2); dist = Math.max(11, this.fit(12.5, 5)); dir = new THREE.Vector3(0.28 * Math.sign(v.x - podLX(v.pod)), 0.3, 0.92); }
+    else { target = this.wT(R, v.x, 1.32, v.z, 1); dist = 6.3; dir = new THREE.Vector3(0.44 * v.face, 0.3, 0.85 * v.face); }
+    this.cab.exit = dist * 2.6;
+    this.go(target, dist, this.dirOf(R, dir.normalize()), 2.8);
+    this.setView({ level: 'rack', bld: R.id, pod: v.pod, sn: v.sn || v.comp.sn || null, rack: id, node: null });
+  }
+
+  // 返回上一级（节点被抽出时先推回）
+  up() {
+    const { level, bld, pod, sn } = this.view;
+    if (level === 'rack') { if (this.npuOpen != null) this.openNpu(null); else if (this.nodeOut != null) this.pullNode(null); else if (sn) this.focusSn(sn); else this.focusPod(pod); }
+    else if (level === 'sn') this.focusPod(pod); else if (level === 'pod') this.building(bld); else if (level === 'building') this.overview();
+  }
+
+  // 把几个超节点一起放进画面（业务倒换时：源和目标）；已经都在画面里就不动。俯视模式下不自动移动镜头
+  frameSns(ids) {
+    if (this.top) return;
+    const sns = ids.map((id) => this.sim.sns[id]), b = bldOf(sns[0].pod), R = this.roots[b];
+    const xs = sns.filter((s) => bldOf(s.pod) === b).map((s) => podLX(s.pod) + SN_POS[s.k][0]);
+    const lo = Math.min(...xs), hi = Math.max(...xs), mid = (lo + hi) / 2, dist = this.fit(hi - lo + 44, 66);
+    const target = this.world(R, mid, 24, 1, 0, 0), half = (this.dist * (this.fitK ? this.fitK.w : 1)) / 2;
+    const t = this.controls.target, lx = (t.x - R.x) * R.cos - (t.z - R.z) * R.sin;
+    if (this.view.bld === b && R.eT === 1 && this.view.level !== 'campus' && lo > lx - half * 0.8 && hi < lx + half * 0.8 && this.dist > 60) return;
+    this.closeCabinet(); this.setActive(b);
+    this.go(target, dist, this.dirOf(R, DIR_IN));
+    const pods = [...new Set(sns.map((s) => s.pod))];
+    this.setView({ level: pods.length > 3 ? 'building' : 'pod', bld: b, pod: pods.length > 3 ? null : sns[0].pod, sn: null, rack: null });
+  }
+
+  // 定位到某个部件 / 业务所在位置
+  focus(id, deep = false) {
+    id = String(id);
+    if (id.includes('/')) {
+      const u = parseUnit(id), rack = this.sim.comps[u.rack];
+      if (!deep) { this.focusSn(rack.sn); return; }
+      this.enter(u.rack);
+      if (u.n != null) { if (this.nodeOut !== u.n) this.pullNode(u.n); if (u.u != null) this.openNpu(u.u, true); }
+      return;
+    }
+    const job = this.sim.jobs.find((j) => j.id === id);
+    if (job) { this.focusSn(job.sn); return; }
+    const v = this.vis[id]; if (!v) return;
+    if (!v.pod) {
+      this.closeCabinet();
+      this.go(this.world(v.root, v.x, v.h / 2, v.z, 0), 150, this.top ? DIR_TOP : this.view.level === 'campus' ? null : DIR_CAMPUS);
+      if (this.view.level !== 'campus') { this.setActive(null); this.setView({ level: 'campus', bld: null, pod: null, sn: null, rack: null }); }
+      return;
+    }
+    const sn = v.sn || v.comp.sn;
+    if (sn) { this.focusSn(sn); return; }
+    if (this.top) { this.focusPod(v.pod); return; }   // 俯视：POD 四层平面里能同时看到这台设备和它的上下游
+    const R = v.root;
+    this.closeCabinet(); this.setActive(R.id);
+    this.go(this.wT(R, v.x, v.h / 2, v.z, v.f), 52, this.dirOf(R, DIR_IN));
+    this.setView({ level: 'pod', bld: R.id, pod: v.pod, sn: null, rack: null });
+  }
+
+  resize() {
+    const w = this.container.clientWidth, h = this.container.clientHeight;
+    if (!w || !h) return;
+    this.renderer.setSize(w, h); this.labelRenderer.setSize(w, h);
+    for (const mt of this.arcMat) mt.resolution.set(w, h);
+    this.camera.aspect = w / h; this.applyInset();
+    // 取景时四周留一点余量（上方有顶栏）
+    const k = 2 * Math.tan((this.camera.fov * Math.PI) / 360);
+    this.fitK = { w: k * (w / h) * 0.9, h: k * 0.78, k };
+    if (!this.homed) {
+      this.homed = true;
+      this.camera.position.copy(DIR_CAMPUS).multiplyScalar(Math.min(880, this.fit(372, 206))).add(this.controls.target);
+    }
+  }
+
+  // 画面底部被面板（故障过程条）占掉的高度：把画面中心上移一半，主体不被面板挡住
+  setInset(px) { this.insetT = px; }
+  applyInset() {
+    const w = this.container.clientWidth, h = this.container.clientHeight, y = Math.round(this.inset || 0);
+    if (y > 1) this.camera.setViewOffset(w, h, 0, y / 2, w, h); else { this.camera.clearViewOffset(); this.camera.updateProjectionMatrix(); }
+  }
+
+  // ---------- 每帧更新 ----------
+  update(dt) {
+    this.time += dt;
+    const T = this.time;
+
+    for (const b of BUILDINGS) {
+      const R = this.roots[b.id];
+      if (R.e !== R.eT || R.pl !== R.plT) {
+        const to = (v, t, s) => (Math.abs(t - v) <= s ? t : v + Math.sign(t - v) * s);
+        this.applyExplode(R, to(R.e, R.eT, dt / 1.1), to(R.pl, R.plT, dt / 1.4));
+      }
+    }
+    this.updateGauges(T);
+    if (Math.abs((this.insetT || 0) - (this.inset || 0)) > 0.5) {
+      const d = this.insetT - (this.inset || 0);
+      this.inset = (this.inset || 0) + (Math.abs(d) < 2 ? d : d * Math.min(1, dt * 4)); this.applyInset();
+    }
+
+    // 设备内部视图的开合与状态
+    this.updateInside(dt);
+
+    this.updateInst(T, dt);
+    this.updateFlows(dt);
+    this.updateTokens(dt, T);
+
+    // 文本标签（4Hz，状态变化时立即刷新）
+    this.labelAcc += dt;
+    if (this.labelAcc > 0.25) { this.labelAcc = 0; this.updateLabels(); }
+
+    // 选中框
+    const sel = this.selected && this.vis[this.selected], tk = this.selected && this.tokens[this.selected];
+    if (sel && this.isVisible(sel.batch.body) && sel.sy > 0.5) {
+      this.selBox.box.setFromCenterAndSize(this.world(sel.root, sel.x, sel.y + sel.h / 2, sel.z, sel.f, sel.root.e, _v), _s.set(sel.w + 0.1, sel.h + 0.1, sel.d + 0.1));
+      this.selBox.visible = true;
+    } else if (tk && tk.g.visible && this.biz.visible) { this.selBox.box.setFromCenterAndSize(tk.g.position, _s.set(9, 3.5, 5)); this.selBox.visible = true; }
+    else this.selBox.visible = false;
+
+    // 镜头
+    if (this.tween) {
+      const tw = this.tween; tw.k = Math.min(1, tw.k + dt / tw.dur);
+      const k = smooth(tw.k);
+      this.controls.target.lerpVectors(tw.t0, tw.t1, k);
+      const sp = (this._sp ||= new THREE.Spherical());
+      sp.set(tw.r0 * Math.pow(tw.r1 / tw.r0, k) + tw.bump * Math.sin(Math.PI * k), tw.ph0 + tw.dph * k, tw.th0 + tw.dth * k);
+      this.camera.position.setFromSpherical(sp).add(this.controls.target);
+      if (tw.k >= 1) this.tween = null;
+    }
+    this.controls.update();
+    const dist = (this.dist = this.camera.position.distanceTo(this.controls.target));
+    const near = Math.max(0.08, Math.min(3, dist * 0.04));
+    if (Math.abs(near - this.camera.near) > 0.02) { this.camera.near = near; this.camera.updateProjectionMatrix(); }
+
+    if (!this.tween) this.trackView(dist);
+
+    this.renderer.render(this.scene, this.camera);
+    this.labelRenderer.render(this.scene, this.camera);
+  }
+
+  // 手动缩放 / 平移后同步层级：拉远自动返回上一级，POD 级平移时跟随最近的 POD
+  trackView(dist) {
+    const vw = this.view, lv = vw.level;
+    if (lv === 'rack' && dist > ((this.cab && this.cab.exit) || 17)) { this.closeCabinet(); this.setView(vw.sn ? { level: 'sn', rack: null } : { level: 'pod', rack: null }); }
+    else if (lv === 'sn' && dist > 75) this.setView({ level: 'pod', sn: null });
+    else if (lv === 'pod' && dist > 250) this.setView({ level: 'building', pod: null });
+    else if (lv === 'pod') {
+      const R = this.roots[vw.bld], t = this.controls.target;
+      const lx = (t.x - R.x) * R.cos - (t.z - R.z) * R.sin;
+      if (Math.abs(lx - podLX(vw.pod)) > PITCH * 0.75) {
+        const i = Math.max(0, Math.min(NPB - 1, Math.round(lx / PITCH + (NPB - 1) / 2)));
+        if (R.bld.pods[i] !== vw.pod) this.setView({ pod: R.bld.pods[i] });
+      }
+    }
+  }
+
+  // 设备状态 → 逐实例颜色；故障设备加红色扩散光环（远景也能一眼找到）
+  updateInst(T, dt) {
+    const thermal = this.viewMode === 'thermal';
+    const pulse = Math.round((0.5 + 0.5 * Math.sin(T * 9)) * 6) / 6;
+    for (const b of this.instB.values()) {
+      if (b.dirtyM) { b.dirtyM = false; for (const o of [b.body, b.led, ...b.deco]) o.instanceMatrix.needsUpdate = true; }
+      if (b.root.bld && b.f < 3 && b.root.e <= 0.01) continue;
+      const base = KIND[b.kind].color, isRack = b.kind === 'rack';
+      let dirty = false, psuDirty = false;
+      for (const v of b.items) {
+        const st = v.comp.status;
+        let lc, bc;
+        if (isRack && thermal && st !== 'fault') {
+          const k = Math.round(clamp01((v.comp.temp - 40) / 60) * 40) / 40;
+          lc = _c2.setHSL(0.62 * (1 - k), 1, 0.5).getHex(); bc = mix(base, lc, 0.7);
+        } else {
+          lc = st === 'ok' ? LED_OK : STATUS_COLOR[st];
+          bc = st === 'fault' ? mix(base, 0xe5383b, 0.45 + 0.35 * pulse) : st === 'warn' ? mix(base, 0xf5a020, isRack ? 0.17 : 0.3) : st === 'active' ? mix(base, 0x2f8cf0, 0.22) : st === 'off' ? mix(base, 0x000000, 0.45) : base;
+        }
+        if (lc !== v.lc) { v.lc = lc; b.led.setColorAt(v.idx, _c.setHex(lc)); dirty = true; }
+        if (bc !== v.bc) { v.bc = bc; b.body.setColorAt(v.idx, _c.setHex(bc)); dirty = true; }
+        if (st !== v.last) { v.last = st; if (v.el) v.el.dataset.st = st; this.labelAcc = 1; }
+        if (b.psu) {
+          // 0 = 失电，1 = 正常分担，2 = 独自带全部负载
+          const us = this.sim.pods[v.pod].upss, a = us[0].feedOK, bb = us[1].feedOK, on = v.comp.powered && !v.comp.fault;
+          const pk = (on && a ? (bb ? 1 : 2) : 0) * 3 + (on && bb ? (a ? 1 : 2) : 0);
+          if (pk !== v.pk) { v.pk = pk; b.psu[0].setColorAt(v.idx, _c.setHex(PSU_COL[0][(pk / 3) | 0])); b.psu[1].setColorAt(v.idx, _c.setHex(PSU_COL[1][pk % 3])); psuDirty = true; }
+        }
+        if (st === 'fault') {
+          if (!v.beacon) {
+            v.beacon = new THREE.Mesh((this._bg ||= new THREE.TorusGeometry(1, 0.045, 6, 40).rotateX(Math.PI / 2)), new THREE.MeshBasicMaterial({ color: 0xe5383b, transparent: true, depthWrite: false, toneMapped: false }));
+            v.beacon.position.set(v.x, v.y + 0.3, v.z); b.body.parent.add(v.beacon);
+          }
+          const k = (T * 0.8) % 1;
+          v.beacon.visible = true; v.beacon.scale.setScalar(Math.min(v.ring, 9) * (1.1 + k * 1.6)); v.beacon.material.opacity = (1 - k) * 0.85;
+        } else if (v.beacon) v.beacon.visible = false;
+        // 刚接管负载的设备（备机投入、另一路供电接管、主备倒换…）：蓝色光环收拢 10 秒
+        const tk = v.comp.tk, age = tk != null ? this.sim.t - tk : 99;
+        if (age >= 0 && age < 10 && st !== 'fault') {
+          if (!v.halo) {
+            v.halo = new THREE.Mesh((this._bg ||= new THREE.TorusGeometry(1, 0.045, 6, 40).rotateX(Math.PI / 2)), new THREE.MeshBasicMaterial({ color: 0x2f8cf0, transparent: true, depthWrite: false, toneMapped: false }));
+            v.halo.position.set(v.x, v.y + 0.32, v.z); b.body.parent.add(v.halo);
+          }
+          const k = (T * 0.9) % 1;
+          v.halo.visible = true; v.halo.scale.setScalar(Math.min(v.ring, 9) * (2.4 - k * 1.3)); v.halo.material.opacity = (0.25 + 0.75 * k) * Math.min(1, (10 - age) / 2);
+          if (!v.taking) { v.taking = true; this.labelAcc = 1; }
+        } else if (v.halo && v.halo.visible) { v.halo.visible = false; v.taking = false; this.labelAcc = 1; }
+      }
+      if (dirty) { b.led.instanceColor.needsUpdate = true; b.body.instanceColor.needsUpdate = true; }
+      if (psuDirty) for (const o of b.psu) o.instanceColor.needsUpdate = true;
+    }
+    // 冷却塔风机
+    for (const b of this.fanB) {
+      for (const v of b.items) {
+        const md = v.comp.mode, sp = md === 'running' ? 7 : md === 'starting' ? 2 : 0;
+        if (!sp && b.fanInit) continue;
+        b.fanA[v.idx] += dt * sp;
+        _m.makeRotationY(b.fanA[v.idx]).setPosition(v.x, v.y + 4.26, v.z); b.fan.setMatrixAt(v.idx, _m);
+      }
+      b.fanInit = true; b.fan.instanceMatrix.needsUpdate = true;
+    }
+    // 立面状态牌
+    for (const B of BUILDINGS) {
+      const R = this.roots[B.id]; if (R.e > 0.5) continue;
+      B.pods.forEach((p, i) => { const h = this.sim.pods[p].health; R.sign.setColorAt(i, _c.setHex(h === 'fault' ? mix(0xe5383b, 0x7a1515, 1 - pulse) : h === 'ok' ? 0xf3f5f6 : STATUS_COLOR[h])); });
+      R.sign.instanceColor.needsUpdate = true;
+    }
+  }
+
+  // UPS 负载条（顶面 + 正面各一条）：长度 = 负载率（满刻度 150%，白色刻度线 = 100% 额定容量），绿 → 琥珀 → 红
+  buildGauges() {
+    for (const B of BUILDINGS) {
+      const R = this.roots[B.id];
+      const mesh = (R.gaugeMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), R.gauges.length * 2));
+      mesh.frustumCulled = false; this.node(R, 2, 'power').add(mesh);
+      R.gauges.forEach((g, i) => { mesh.setColorAt(i * 2, _c.setHex(0x35c46a)); mesh.setColorAt(i * 2 + 1, _c); });
+    }
+  }
+
+  updateGauges(T) {
+    for (const B of BUILDINGS) {
+      const R = this.roots[B.id], mesh = R.gaugeMesh;
+      if (R.e <= 0.01) continue;
+      let dirty = false;
+      R.gauges.forEach((g, i) => {
+        const k = g.u.feedOK ? g.u.load / UPS_CAP : 0, over = k > 1.0;
+        const key = over ? -1 : Math.round(k * 300) + (g.u.feedOK ? 0 : 1000);
+        if (key === g.key && !over) return;
+        g.key = key; dirty = true;
+        const len = 8.6 * Math.max(0.003, Math.min(1, k / 1.5)), x0 = g.x - 4.3 + len / 2;
+        _m.compose(_p.set(x0, 2.82, g.z), _qI, _s.set(len, 0.03, 0.44)); mesh.setMatrixAt(i * 2, _m);
+        _m.compose(_p.set(x0, 2.37, g.z + 0.94), _qI, _s.set(len, 0.15, 0.02)); mesh.setMatrixAt(i * 2 + 1, _m);
+        if (over) _c.setHex(0xe5383b).multiplyScalar(0.7 + 0.3 * Math.sin(T * 10) ** 2); else _c.setHex(k > 0.8 ? 0xf5a020 : 0x35c46a);
+        mesh.setColorAt(i * 2, _c); mesh.setColorAt(i * 2 + 1, _c);
+      });
+      if (dirty) { mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true; }
+    }
+  }
+
+  updateFlows(dt) {
+    const ON = { on: true, speed: 1 };
+    for (const g of this.flowG.values()) {
+      if (g.root.bld && g.root.e <= 0.01) continue;
+      const pos = g.pos, col = g.col;
+      let cd = false;
+      for (const f of g.flows) {
+        const s = f.state ? f.state() : ON, i0 = f.start * 3, c0 = f.start * 4, c1 = (f.start + f.n) * 4;
+        if (!s.on) { if (f.on !== false) { f.on = false; col.fill(0, c0, c1); cd = true; } continue; }
+        const hex = s.color === undefined ? f.base : s.color.isColor ? s.color.getHex() : s.color;
+        // dens：粒子疏密（电流 / 流量大小），按四分之一档显示
+        const dq = s.dens == null ? 4 : Math.max(1, Math.min(4, Math.round(s.dens * 4)));
+        if (f.on !== true || hex !== f.hex || dq !== f.dq) {
+          f.on = true; f.hex = hex; f.dq = dq; _c.setHex(hex);
+          for (let i = c0, n = 0; i < c1; i += 4, n++) { col[i] = _c.r; col[i + 1] = _c.g; col[i + 2] = _c.b; col[i + 3] = (n & 3) < dq ? 1 : 0; }
+          cd = true;
+        }
+        f.offset = (f.offset + dt * f.speed * (s.speed ?? 1)) % f.gap;
+        let seg = 0;
+        for (let i = 0; i < f.n; i++) {
+          const d = i * f.gap + f.offset;
+          while (seg < f.P.length - 2 && d > f.cum[seg + 1]) seg++;
+          const a = f.P[seg], b = f.P[seg + 1], k = (d - f.cum[seg]) / (f.cum[seg + 1] - f.cum[seg] || 1), o = i0 + i * 3;
+          pos[o] = a.x + (b.x - a.x) * k; pos[o + 1] = a.y + (b.y - a.y) * k; pos[o + 2] = a.z + (b.z - a.z) * k;
+        }
+      }
+      g.points.geometry.attributes.position.needsUpdate = true;
+      if (cd) g.points.geometry.attributes.color.needsUpdate = true;
+    }
+  }
+
+  // 业务任务框：只在业务异常 / 倒换 / 被选中时出现；倒换时飞到目标超节点（可跨 POD、跨楼）
+  updateTokens(dt, T) {
+    const sim = this.sim, ease = 1 - Math.exp(-dt * 1.6);
+    if (this._rc !== sim.resetCount) { this._rc = sim.resetCount; for (const id in this.tokens) this.tokens[id].init = false; }
+    for (const j of sim.jobs) {
+      const tk = this.tokens[j.id], sn = sim.sns[j.sn], R = this.roots[bldOf(sn.pod)], [cx, cz] = SN_POS[sn.k];
+      this.world(R, podLX(sn.pod) + cx, 1.75, cz, 1, R.e, _v);
+      const p = tk.g.position;
+      if (!tk.init) { p.copy(_v); tk.init = true; }
+      const dx = _v.x - p.x, dz = _v.z - p.z, far = Math.hypot(dx, dz);
+      p.x += dx * ease; p.z += dz * ease; p.y = _v.y + Math.min(4, far * 0.2);
+      const moving = far > 0.5, sel = this.selected === j.id;
+      const inHere = this.view.level === 'rack' && j.sn === this.view.sn;   // 已在这个超节点的设备内部：不再罩任务框，避免挡视线
+      tk.g.visible = R.e > 0.3 && !inHere && (j.status !== 'ok' || moving || sel);
+      tk.card.visible = tk.g.visible && (j.state !== 'running' || moving || sel);
+      tk.card.position.y = 3.4 + (sn.k > 2 ? 2.6 : 0); tk.card.position.z = Math.sign(cz) * 3.4 * R.pl * R.cos;
+      const col = STATUS_COLOR[j.status];
+      tk.mat.color.setHex(col); tk.lmat.color.setHex(col);
+      tk.mat.opacity = j.status === 'fault' ? 0.25 + 0.2 * Math.sin(T * 9) : j.status === 'active' ? 0.22 + 0.12 * Math.sin(T * 6) : 0.04;   // 降级运行时只留边框，不给机柜罩上一层颜色
+    }
+    this.updateArcs(T);
+  }
+
+  // 倒换连线：源超节点 → 目标超节点。准备阶段（保存 Checkpoint / 拉起副本）画虚线，切换阶段画实线并有光点沿线移动
+  updateArcs(T) {
+    const sim = this.sim, links = [];
+    for (const j of sim.jobs) {
+      if ((j.state === 'checkpoint' || j.state === 'scaling') && j.target) links.push([j.sn, j.target, 0]);
+      else if (j.state === 'migrating' && j.from && j.from !== j.sn) links.push([j.from, j.sn, 1]);
+    }
+    const end = (id, out) => {
+      const sn = sim.sns[id], R = this.roots[bldOf(sn.pod)], [cx, cz] = SN_POS[sn.k];
+      this.world(R, podLX(sn.pod) + cx, 3.3, cz, 1, R.e, out);
+      if (R.e < 0.5) out.y = 30;   // 楼体未剖开时，连线画在屋面上方
+      return out;
+    };
+    this.arcs.forEach((arc, i) => {
+      const L = links[i];
+      if (!L || !this.bizOn) { arc.line.visible = arc.dot.visible = false; arc.key = ''; return; }
+      const A = end(L[0], _a), B = end(L[1], _b), h = 5 + A.distanceTo(B) * 0.22;
+      const at = (k, out) => out.set(A.x + (B.x - A.x) * k, A.y + (B.y - A.y) * k + 4 * h * k * (1 - k), A.z + (B.z - A.z) * k);
+      const key = `${L[0]}>${L[1]}|${A.y.toFixed(1)}|${B.y.toFixed(1)}`;
+      if (key !== arc.key) {
+        arc.key = key;
+        const pos = new Float32Array(33 * 3);
+        for (let n = 0; n <= 32; n++) { at(n / 32, _v); pos[n * 3] = _v.x; pos[n * 3 + 1] = _v.y; pos[n * 3 + 2] = _v.z; }
+        arc.geo.setPositions(pos); arc.line.computeLineDistances();
+      }
+      arc.line.material = this.arcMat[L[2]]; arc.line.visible = true;
+      arc.dot.visible = L[2] === 1;
+      if (L[2]) { at((T * 0.45) % 1, arc.dot.position); arc.dot.scale.setScalar(Math.max(0.2, (this.dist || 100) * 0.006)); }
+    });
+  }
+
+
+  labelOf(v) {
+    if (!v.label) {
+      const el = document.createElement('div'); el.className = 'lbl'; el.innerHTML = '<b></b><span></span>';
+      el.children[0].textContent = v.comp.short || v.comp.name; el.dataset.st = v.comp.status;
+      const o = new CSS2DObject(el); o.position.set(v.x, v.y + v.h + v.lift, v.z); v.batch.body.parent.add(o);
+      v.label = o; v.el = el; v.metricEl = el.children[1];
+    }
+    return v.label;
+  }
+
+  // 设备的一句话状态（标签和悬停提示共用）
+  metricOf(comp) {
+    const c = this.sim.comps, st = comp.status;
+    switch (comp.type) {
+      case 'ups': return comp.mode === 'fault' ? '故障隔离 0V' : comp.mode === 'dead' ? '输出中断' : `${comp.volt.toFixed(0)}V · 负载 ${Math.round((comp.load / UPS_CAP) * 100)}%${comp.mode === 'battery' ? ' · 锂电放电' : comp.mode === 'unstable' ? ' · 电压波动' : ''}`;
+      case 'bat': { const u = c[comp.ups]; return `SOC ${Math.round(u.soc * 100)}%${u.mode === 'battery' ? ' · 放电' : u.soc < 0.995 ? ' · 回充' : ''}`; }
+      case 'gen': case 'chiller': case 'tower': return MODE_SHORT[comp.mode];
+      case 'mv': return { utility: '市电供电', gen: '柴发供电', none: '失电' }[comp.source];
+      case 'tx': return comp.fault ? '故障跳闸' : comp.live ? '带电' : '失电';
+      case 'utility': return comp.fault ? '失压' : '正常供电';
+      case 'cdu': return `二次侧流量 ${Math.round(comp.flow * 100)}%`;
+      case 'rack': return st === 'fault' ? '整柜故障' : comp.uf && comp.uf.some((x) => !x.cleared && (x.mode.type === 'hard' || x.detected)) ? `柜内故障：${comp.uf.find((x) => !x.cleared).mode.obj}` : !comp.powered ? '失电' : comp.off ? '过温下电' : `频率 ${Math.round(comp.freq * 100)}% · ${comp.temp.toFixed(0)}°C · ${comp.power.toFixed(0)} kW`;
+      case 'ic': return comp.fault ? '离线' : comp.powered ? '在线' : '失电';
+      case 'sto': { const p = this.sim.pods[comp.pod]; return comp.fault ? '离线' : { ok: '在线', degraded: '降级运行 · 重构中', down: '不可用' }[p.stoState]; }
+      case 'mgmt': { const p = this.sim.pods[comp.pod]; return comp.fault ? '离线' : p.mgmts[p.mgmtAct] === comp ? '主用' : '备用'; }
+      case 'pump': return comp.fault ? '故障停转' : `转速 ${Math.round(comp.speed * 200)}%`;
+    }
+    return '';
+  }
+
+  // POD 异常时的一句话原因
+  podText(pod) {
+    const sim = this.sim, t = [];
+    if (pod.feeds === 0) { const q = sim.jobs.filter((j) => j.state === 'down' && sim.sns[j.sn].pod === pod.id).length; return q ? `失电 · ${q} 个批处理排队` : '失电'; }
+    if (pod.feeds === 1) t.push('单路供电');
+    if (pod.upss.some((u) => u.mode === 'battery')) t.push('锂电放电');
+    if (pod.capFreq < 0.98) t.push(`功率封顶 ${pctS(pod.capFreq)}`);
+    if (pod.coolRed !== 'N+1') t.push(`冷却 ${pod.coolRed}`);
+    if (pod.tfws > 25.8) t.push(`供水 ${pod.tfws.toFixed(1)}°C`);
+    if (pod.sns.some((s) => s.temp > 85)) t.push('NPU 过温');
+    return t.join(' · ') || '设备告警';
+  }
+
+  // 超节点标签：承载的业务 + 异常原因
+  snText(sn, j) {
+    const pod = this.sim.pods[sn.pod], n = sn.racks.length;
+    let why = '', st = j ? 'ok' : 'standby';
+    if (pod.feeds === 0) { why = '失电'; st = j ? 'fault' : 'off'; }
+    else if (sn.racks.every((r) => r.off || r.fault)) { why = '过温保护下电'; st = j ? 'fault' : 'off'; }
+    else if (sn.icUp === 0) { why = '互联中断'; st = 'fault'; }
+    else if (sn.temp > 85) { why = `过温 ${sn.temp.toFixed(0)}°C · 降频 ${pctS(sn.freq)}`; st = 'warn'; }
+    else if (sn.freq < 0.97) { why = `降频 ${pctS(sn.freq)}`; st = 'warn'; }
+    else if (sn.healthy < n) { why = `${sn.healthy}/${n} 柜可用`; st = 'warn'; }
+    else if (sn.icUp < sn.ics.length) { why = `互联 ${sn.icUp}/${sn.ics.length}`; st = 'warn'; }
+    else if (sn.cdu.flow < 0.9) { why = `冷却流量 ${pctS(sn.cdu.flow)}`; st = 'warn'; }
+    if (!why && sn.iso.size) why = `${128 - sn.iso.size}/128 节点`;
+    if (!why && j && j.dirty && j.dirty.uf.detected) why = '进度被污染';
+    // 没有进入这个超节点时只标编号和异常原因（业务名靠悬停看）；整个 POD 共同的原因（功率封顶、失电）由 POD 的一条标注统一说明
+    if (!(this.view.level === 'sn' && this.view.sn === sn.id)) {
+      const podWide = pod.feeds === 0 || (pod.capFreq < 0.98 && sn.temp <= 85 && why.startsWith('降频'));
+      return { text: podWide ? '' : why || (j ? '' : '热备'), st: st === 'ok' && sn.iso.size ? 'warn' : st };
+    }
+    const base = j ? j.name : why ? '空闲' : '热备';
+    const live = j && this.view.level === 'sn' && this.view.sn === sn.id ? (j.kind === 'train' ? ` · step ${Math.floor(j.step).toLocaleString('en-US')} · ${Math.round(j.value).toLocaleString('en-US')} ${j.unit}` : ` · ${Math.round(j.value).toLocaleString('en-US')} QPS · P99 ${Math.round(j.latency)}ms`) : '';
+    return { text: (why ? `${base} · ${why}` : base) + live, st: st === 'ok' && sn.iso.size ? 'warn' : st };
+  }
+
+  // 标注原则：平时只标"下一步能点进去的东西"（楼 / POD / 超节点）；设备只在故障、异常或被选中时才标，其余靠悬停
+  updateLabels() {
+    const sim = this.sim, vw = this.view, lv = vw.level, inPod = lv === 'pod' || lv === 'sn';
+    const inside = this.cab && this.cab.g.visible ? this.cab : null;
+    for (const v of this.visList) {
+      const comp = v.comp, st = comp.status;
+      let show = st === 'fault' || v.id === this.selected || v.taking;
+      if (!show && st !== 'ok' && st !== 'standby') {
+        if (!v.pod) show = lv === 'campus';
+        else if (v.kind === 'rack') show = !!(comp.uf && comp.uf.some((x) => !x.cleared && (x.mode.type === 'hard' || x.detected)));   // 柜内有故障的机柜要标出来；整体降级 / 失电由超节点标签汇总
+        else show = false;   // 其余降级 / 动作中的设备不再单独标字：靠颜色、光环和悬停提示
+      }
+      if (show && inside && (inside.v === v || inside.hide.includes(v))) show = false;      // 已经在它内部了
+      if (!show) { if (v.label) v.label.visible = false; continue; }
+      this.labelOf(v).visible = true;
+      // 标注尽量短：故障只写"故障"，接管只写接管后的关键数；完整读数在选中或悬停时才给
+      v.metricEl.textContent = v.id === this.selected || !v.pod ? this.metricOf(comp)
+        : st === 'fault' ? (v.kind === 'rack' ? this.metricOf(comp) : '故障')
+          : v.taking ? (comp.type !== 'ups' ? '接管' : comp.mode === 'battery' ? '锂电放电' : `接管 · 负载 ${Math.round((comp.load / UPS_CAP) * 100)}%`) : this.metricOf(comp);
+      if (v.taking && st !== 'fault') v.el.dataset.st = 'active'; else v.el.dataset.st = st;
+    }
+
+    for (const B of BUILDINGS) {
+      const R = this.roots[B.id], tg = this.bldTags[B.id], mine = vw.bld === B.id, open = R.e > 0.5;
+      const txt = {}, bad = [];
+      let worst = 'ok';
+      for (const p of B.pods) {
+        const pod = sim.pods[p];
+        if (pod.health !== 'ok') { txt[p] = this.podText(pod); bad.push(p); if (worst !== 'fault') worst = pod.health; }
+      }
+      const many = bad.length > 3;   // 园区级故障会让所有 POD 同时告警：合并到楼的标签上
+      for (const p of B.pods) {
+        const pod = sim.pods[p], t = this.podTags[p];
+        const show = lv === 'campus' ? !!txt[p] && !many : lv === 'building' ? mine : lv === 'pod' ? mine && p !== vw.pod && !!txt[p] : false;
+        t.o.visible = show;
+        const nt = this.podNotes[p], ntxt = pod.feeds === 0 ? '整个 POD 失电' : pod.capFreq < 0.98 ? `功率封顶 · NPU 降频至 ${pctS(pod.capFreq)}` : '';
+        nt.o.visible = mine && open && (lv === 'pod' || lv === 'sn') && p === vw.pod && !!ntxt;
+        if (nt.o.visible) { nt.el.firstChild.textContent = ntxt; nt.el.dataset.st = pod.feeds === 0 ? 'fault' : 'warn'; }
+        if (show) { t.el.firstChild.textContent = pod.name; t.el.lastChild.textContent = txt[p] || ''; t.el.dataset.st = pod.health; }
+        for (const sn of pod.sns) {
+          const s = this.snTags[sn.id], j = sn.job && sim.jobs.find((x) => x.id === sn.job), tk = j && this.tokens[j.id];
+          const info = this.snText(sn, j), abn = info.st === 'warn' || info.st === 'fault';   // 空闲且不可用的超节点不单独标，POD 标签已说明
+          const on = mine && open && lv !== 'rack' && lv !== 'campus' && !(this.top && lv === 'building') && ((lv === 'pod' && p === vw.pod) || (lv === 'sn' && sn.id === vw.sn) || abn) && !(tk && tk.card.visible);
+          s.o.visible = on;
+          if (on) { s.el.firstChild.textContent = sn.id; s.el.lastChild.textContent = info.text; s.el.dataset.st = info.st; s.el.classList.toggle('sel', lv === 'sn' && sn.id === vw.sn); }
+        }
+      }
+      tg.o.visible = lv === 'campus';
+      tg.el.firstChild.textContent = B.name;
+      tg.el.lastChild.textContent = many ? `${bad.length} 个 POD ${bad.every((p) => txt[p] === txt[bad[0]]) ? txt[bad[0]] : txt[bad[0]].split(' · ')[0]}` : '';
+      tg.el.dataset.st = many ? worst : 'ok';
+      for (const ft of R.floorTags) ft.o.visible = !!ft.show && mine && (lv === 'building' || lv === 'pod');
+    }
+
+    for (const j of sim.jobs) {
+      const tk = this.tokens[j.id];
+      if (!tk.card.visible) continue;
+      tk.el.dataset.st = j.status; tk.el.classList.toggle('sel', this.selected === j.id);
+      tk.meta.textContent = j.state === 'checkpoint' ? `保存检查点 → ${j.target}` : j.state === 'scaling' ? `扩容 → ${j.target}`
+        : j.state === 'migrating' ? (j.kind === 'train' ? 'CKPT 回滚 · 加载检查点' : j.from && j.from !== j.sn ? `倒换 → ${j.sn}` : '重启中') : j.state === 'down' ? '中断' : j.state === 'incident' && j.inc ? `${j.inc.cur.name}中` : `吞吐 ${Math.round(j.thr * 100)}%`;
+    }
+
+    this.insideAlert();
+    if (this.hov) this.renderTip();
+  }
+}
+
+Object.assign(Twin.prototype, siteMethods, interiorMethods);

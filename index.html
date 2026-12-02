@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AIDC 数字孪生 · 故障注入仿真 Demo</title>
+</head>
+<body>
+  <div id="view"></div>
+
+  <!-- 顶栏：标题 · 层级路径 · 状态 · 三个按需弹出的入口 -->
+  <header id="topbar" class="glass">
+    <b class="brand">AIDC 数字孪生</b>
+    <nav id="crumbs"></nav>
+    <span class="grow"></span>
+    <button id="status" title="打开 / 收起运行指标"><i></i><span></span></button>
+    <button id="btn-top" class="tb" title="俯视 / 透视切换（T）：俯视时各楼层平铺展开，看整体布局">俯视</button>
+    <button id="btn-fault" class="tb">故障注入</button>
+    <button id="btn-mech" class="tb">机制库</button>
+    <button id="btn-job" class="tb">业务</button>
+    <button id="btn-metrics" class="tb">指标</button>
+    <button id="btn-disp" class="tb">显示</button>
+  </header>
+
+  <!-- 当前层级的规模标注 -->
+  <div id="scale"></div>
+
+  <!-- 左侧库抽屉：故障模式库 / 可靠性机制库 / 业务（默认收起） -->
+  <aside id="lib" class="glass">
+    <div class="drawer-head"><b id="lib-title"></b><button class="x" id="lib-close" title="收起">×</button></div>
+    <div class="drawer-body">
+      <div id="tab-fault" class="hidden">
+        <div id="inj-ctx"></div>
+        <div class="inj-rand"><button id="btn-random">按 FIT 加权随机注入一条</button><label><input type="checkbox" id="chk-random"> 持续随机注入</label></div>
+        <div id="fault-list"></div>
+        <p class="hint">对象划分、三类故障和每卡等效 FIT 取自 ReMAP 故障事件库；供电和冷却的设施级条目是本仿真自己的模型。注入后会发生什么，由仿真现场算出，这里不预告。</p>
+      </div>
+      <div id="tab-mech" class="hidden">
+        <div id="mech-list"></div>
+        <p class="hint">带开关的机制可以关掉再注入同一故障，对比结果。成功率和真实耗时取自 ReMAP 机制库；仿真耗时按平方根压缩（真实 4 小时 ≈ 仿真 30 秒）。"触发 / 成功"是本次运行里的实际次数。</p>
+      </div>
+      <div id="tab-job" class="hidden"><div id="job-list"></div></div>
+    </div>
+  </aside>
+
+  <!-- 显示选项（弹出） -->
+  <div id="disp-menu" class="glass pop hidden">
+    <h4>系统图层</h4>
+    <div id="layers" class="chips"></div>
+    <h4>机柜着色</h4>
+    <div class="seg" id="viewmode"><button data-v="status" class="on">运行状态</button><button data-v="thermal">温度云图</button></div>
+    <h4>状态图例</h4>
+    <div class="legend" id="legend"></div>
+    <p class="hint">点击逐级进入：园区 → 机房楼 → POD → 超节点 → 机柜 / 设备内部；Esc 返回上一级。<br>左键拖动旋转，右键拖动平移，滚轮缩放。仿真时间为压缩时间。</p>
+  </div>
+
+  <!-- 运行指标（右侧抽屉，默认收起） -->
+  <aside id="drawer" class="glass">
+    <div class="drawer-head"><b>运行指标</b><button class="x" id="drawer-close" title="收起">×</button></div>
+    <div class="drawer-body">
+      <div id="kpis"></div>
+      <h4>POD 状态 <small>点击进入</small></h4>
+      <div id="podgrid"></div>
+      <div id="impact-wrap" class="hidden"><h4>本次故障影响</h4><div id="impact"></div></div>
+      <h4>园区 <small>最近 90s</small></h4>
+      <div id="charts-global" class="charts"></div>
+      <details id="pod-detail">
+        <summary><span id="pod-title">POD-1</span> 曲线 <small>随当前 POD 切换</small></summary>
+        <div id="charts-pod" class="charts"></div>
+      </details>
+    </div>
+  </aside>
+
+  <!-- 选中设备（有选中时才出现） -->
+  <aside id="inspector" class="glass hidden"></aside>
+
+  <!-- 故障过程（有事件时才出现）：因果链 + 当前事件，可展开全部事件 -->
+  <section id="story" class="glass hidden">
+    <div class="story-head">
+      <span class="story-cap">故障过程</span><b id="story-title"></b>
+      <i class="pill" id="story-state"></i>
+      <span class="grow"></span>
+      <span id="clock"></span>
+      <button id="btn-pause" title="暂停 / 继续（空格）">暂停</button>
+      <div class="seg" id="speed"><button data-v="0.5">0.5×</button><button data-v="1" class="on">1×</button><button data-v="2">2×</button></div>
+      <button id="btn-curve" class="on" title="显示 / 收起过程曲线">曲线</button>
+      <button id="btn-log">全部事件</button>
+      <button id="btn-reset" title="结束并复位">复位</button>
+    </div>
+    <div id="chips"></div>
+    <div id="pcharts" class="hidden"></div>
+    <div id="now"><i></i><span></span></div>
+    <div id="events" class="hidden"></div>
+  </section>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
