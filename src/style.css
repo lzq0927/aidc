@@ -113,31 +113,6 @@ details summary { cursor: pointer; margin: 14px 0 6px; font-size: 11.5px; font-w
 .insp-actions .danger { border-color: rgba(217, 58, 58, 0.5); color: var(--fault); }
 .insp-actions .danger:hover { background: rgba(217, 58, 58, 0.08); }
 
-/* ---------- 故障过程 ---------- */
-#story { bottom: 10px; left: 50%; transform: translateX(-50%); width: min(900px, calc(100vw - 620px)); min-width: 520px; padding: 9px 13px 10px; }
-.story-head { display: flex; align-items: center; gap: 8px; }
-.story-head b { font-size: 13.5px; }
-#clock { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 56px; text-align: right; }
-#steps { list-style: none; display: flex; margin: 10px 0 0; padding: 0; }
-#steps li { flex: 1; position: relative; padding: 13px 8px 0 0; font-size: 11.5px; line-height: 1.35; color: var(--faint); cursor: default; }
-#steps li::before { content: ""; position: absolute; top: 3px; left: 0; right: 0; height: 2px; background: var(--line); }
-#steps li::after { content: ""; position: absolute; top: 0; left: 0; width: 8px; height: 8px; border-radius: 50%; background: #c7cdd3; box-shadow: 0 0 0 2px var(--solid); }
-#steps li.done { color: var(--ink); cursor: pointer; } #steps li.done::before { background: rgba(20, 26, 34, 0.28); }
-#steps li.done[data-p="fault"]::after { background: var(--fault); } #steps li.done[data-p="impact"]::after { background: var(--warn); }
-#steps li.done[data-p="action"]::after { background: var(--active); } #steps li.done[data-p="recover"]::after { background: var(--ok); }
-#steps li.cur { font-weight: 600; } #steps li.cur::after { animation: ring 1.1s infinite; }
-#steps li:last-child::before { right: 8px; }
-@keyframes ring { from { box-shadow: 0 0 0 2px var(--solid), 0 0 0 2px rgba(20, 26, 34, 0.35); } to { box-shadow: 0 0 0 2px var(--solid), 0 0 0 8px rgba(20, 26, 34, 0); } }
-#now { display: flex; align-items: baseline; gap: 8px; margin-top: 9px; min-height: 19px; }
-#now i, .ev i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); transform: translateY(-1px); }
-[data-p="fault"] > i { background: var(--fault) !important; } [data-p="impact"] > i { background: var(--warn) !important; }
-[data-p="action"] > i { background: var(--active) !important; } [data-p="recover"] > i { background: var(--ok) !important; }
-#now span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#events { max-height: 210px; overflow-y: auto; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
-.ev { display: flex; align-items: baseline; gap: 8px; padding: 2px 4px; border-radius: 5px; cursor: pointer; }
-.ev:hover { background: var(--hover); }
-.ev time { color: var(--faint); font-variant-numeric: tabular-nums; width: 52px; flex: none; text-align: right; font-size: 11.5px; }
-.ev[data-p="fault"] span { font-weight: 600; }
 
 /* ---------- 3D 内的标注：只标异常、选中和当前层级的下钻目标 ---------- */
 .lbl, .pod-tag, .bld-tag, .sn-tag, .part-tag { font-size: 11.5px; line-height: 1.4; padding: 2px 8px; border-radius: 7px; white-space: nowrap; color: var(--ink);
@@ -167,7 +142,7 @@ details summary { cursor: pointer; margin: 14px 0 6px; font-size: 11.5px; font-w
 #tip em { display: block; font-style: normal; color: rgba(255, 255, 255, 0.5); font-size: 11px; margin-top: 1px; }
 
 ::-webkit-scrollbar { width: 6px; } ::-webkit-scrollbar-thumb { background: rgba(20, 26, 34, 0.16); border-radius: 3px; }
-@media (max-width: 1100px) { #story { left: 10px; right: 10px; width: auto; transform: none; min-width: 0; } #inspector { bottom: auto; top: 110px; } #scale b { font-size: 16px; } }
+@media (max-width: 1100px) { #scale b { font-size: 16px; } }
 
 /* ---------- 左侧库抽屉：故障模式库 / 机制库 / 业务 ---------- */
 #lib { top: 62px; left: 10px; bottom: 10px; width: 372px; display: flex; flex-direction: column; z-index: 11; transform: translateX(calc(-100% - 24px)); transition: transform 0.28s cubic-bezier(0.3, 0.7, 0.2, 1); }
@@ -210,15 +185,7 @@ body:has(#lib.open) #scale { left: 392px; }
 
 /* 故障过程：实际触发的机制，逐个出现 */
 .story-cap { color: var(--faint); font-size: 11.5px; }
-#chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 5px; margin-top: 9px; min-height: 26px; }
-#chips u, .ladder u { text-decoration: none; color: var(--faint); }
-#chips .none { color: var(--faint); font-size: 11.5px; }
-.chipm { display: inline-flex; align-items: baseline; gap: 6px; padding: 2px 9px; border-radius: 13px; border: 1px solid var(--line); background: var(--solid); }
-.chipm.new { animation: pop 0.35s ease-out; }
-.chipm b { font-weight: 600; font-size: 12px; } .chipm span { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.chipm[data-ok="ok"] { border-color: rgba(47, 158, 91, 0.55); } .chipm[data-ok="ok"] span { color: #1f7a43; }
-.chipm[data-ok="fail"] { border-color: rgba(217, 58, 58, 0.6); background: rgba(217, 58, 58, 0.06); } .chipm[data-ok="fail"] span { color: var(--fault); }
-.chipm[data-ok="run"] { border-color: var(--active); animation: breathe 1.1s infinite alternate; } .chipm[data-ok="run"] span { color: var(--active); }
+.ladder u { text-decoration: none; color: var(--faint); }
 @keyframes pop { from { transform: scale(0.85); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes breathe { from { box-shadow: 0 0 0 0 rgba(43, 127, 217, 0.35); } to { box-shadow: 0 0 0 5px rgba(43, 127, 217, 0); } }
 
@@ -234,45 +201,85 @@ body:has(#lib.open) #scale { left: 392px; }
 .ladder span[data-ok="ok"] { border-color: rgba(47, 158, 91, 0.55); } .ladder span[data-ok="fail"] { border-color: rgba(217, 58, 58, 0.6); color: var(--fault); } .ladder span[data-ok="run"] { border-color: var(--active); color: var(--active); }
 .ladder p { margin: 3px 0 0; color: var(--muted); }
 
-/* 布局：左侧库抽屉、右侧指标抽屉和选中对象卡片打开时，底部过程条自动让位 */
-body { --l: 10px; --r: 10px; }
+/* ---------- 故障过程：右侧一列分步说明，底部是随步骤逐张出现的曲线 ---------- */
+body { --l: 10px; --r: 10px; --b: 10px; }
 body:has(#lib.open) { --l: 392px; }
-body:has(#inspector:not(.hidden)) { --r: 320px; }
-body:has(#drawer.open) { --r: 356px; }
-body:has(#drawer.open):has(#inspector:not(.hidden)) { --r: 666px; }
-#story { left: var(--l); right: var(--r); width: auto; min-width: 0; transform: none; margin: 0 auto; max-width: 900px; }
-#inspector, #lib.open ~ #inspector { left: auto; right: 10px; }
-body:has(#drawer.open) #inspector { right: 356px; }
-#scale, body:has(#lib.open) #scale { left: var(--l); }
-#story-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.story-head { min-width: 0; }
+body:has(#story:not(.hidden)) { --r: 420px; }
+#scale, body:has(#lib.open) #scale { left: var(--l); max-width: min(820px, calc(100vw - var(--l) - var(--r) - 10px)); }
+#inspector, #lib.open ~ #inspector { left: var(--l); right: auto; bottom: var(--b); max-height: calc(100vh - 150px - var(--b)); }
+#drawer { z-index: 14; }
 
-/* 过程曲线：跟故障过程条在一起，四张小图共用一条时间轴 */
-#story { max-width: 1080px; }
-#pcharts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 12px; margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line); }
-#pcharts .chart { margin: 0; min-width: 0; }
-#pcharts .chart-head b { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#pcharts .chart-head .unit { flex: none; margin-left: 6px; }
-#pcharts .chart-legend { font-size: 10.5px; gap: 0 8px; min-height: 16px; }
-#pcharts .chart canvas { height: 84px; }
-#btn-curve.on { background: var(--ink); color: #fff; border-color: var(--ink); }
-.chipm i { font-style: normal; font-size: 10px; font-weight: 600; color: #fff; background: var(--active); border-radius: 8px; min-width: 15px; height: 15px; line-height: 15px; text-align: center; align-self: center; padding: 0 3px; }
-.chipm[data-ok="fail"] i { background: var(--fault); }
-@media (max-width: 1100px) { #pcharts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-/* 监控发现类的机制用紫色区分；处置结果用实心绿色收尾 */
-.chipm[data-cls="detect"] { border-color: rgba(138, 92, 214, 0.6); } .chipm[data-cls="detect"] i { background: #8a5cd6; } .chipm[data-cls="detect"] span { color: #6b3fc0; }
-.chipm.result { background: var(--ok); border-color: var(--ok); cursor: default; } .chipm.result b, .chipm.result span { color: #fff; }
-/* 过程条：按阶段的几个方块（故障 → 监控发现 / 冗余接管 / 降级运行 / 倒换恢复 → 结果） */
-#chips { gap: 6px; align-items: stretch; flex-wrap: nowrap; overflow: hidden; }
-#chips u { align-self: center; }
-.stg { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 4px 11px 5px; border-radius: 9px; border: 1px solid var(--line); background: var(--solid); text-align: left; min-width: 0; max-width: 230px; flex: 0 1 auto; white-space: nowrap; }
-.stg small { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.stg b { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-.stg.new { animation: pop 0.35s ease-out; }
-.stg[data-s="fault"] { border-color: rgba(217, 58, 58, 0.55); } .stg[data-s="fault"] small { color: var(--fault); }
-.stg[data-s="detect"] { border-color: rgba(138, 92, 214, 0.55); } .stg[data-s="detect"] small { color: #6b3fc0; }
-.stg[data-s="protect"], .stg[data-s="recover"] { border-color: rgba(43, 127, 217, 0.55); } .stg[data-s="protect"] small, .stg[data-s="recover"] small { color: #1a5ba6; }
-.stg[data-s="degrade"] { border-color: rgba(217, 134, 19, 0.6); } .stg[data-s="degrade"] small { color: #9a5c00; }
-.stg[data-s="result"] { background: var(--ok); border-color: var(--ok); } .stg[data-s="result"] small, .stg[data-s="result"] b { color: #fff; }
-.stg.cur { box-shadow: 0 0 0 2px rgba(43, 127, 217, 0.25); }
-.stg[data-s="fail"] { border-color: rgba(217, 58, 58, 0.6); background: rgba(217, 58, 58, 0.06); } .stg[data-s="fail"] small, .stg[data-s="fail"] b { color: var(--fault); }
+#story { top: 62px; right: 10px; bottom: 10px; width: 400px; padding: 10px 12px 10px 13px; display: flex; flex-direction: column; }
+.story-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#story-title { display: block; margin: 5px 0 8px; font-size: 14.5px; line-height: 1.35; }
+#clock { color: var(--muted); font-variant-numeric: tabular-nums; }
+.story-ctl { display: flex; align-items: center; gap: 6px; }
+.story-ctl button, .story-ctl .seg button { padding: 2px 8px; }
+#btn-step.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+/* 定格倒计时：每出现一步，仿真停住，这条细线走完再继续 */
+#dwell { height: 2px; margin: 9px 0 0; background: var(--line); border-radius: 2px; overflow: hidden; }
+#dwell i { display: block; height: 100%; width: 100%; background: var(--active); transform-origin: left; transform: scaleX(0); }
+
+#steps { list-style: none; margin: 0; padding: 10px 4px 4px 0; overflow-y: auto; flex: 1; min-height: 0; }
+.step { position: relative; padding: 0 0 9px 31px; cursor: pointer; }
+.step::before { content: ""; position: absolute; left: 10px; top: 24px; bottom: 2px; width: 1.5px; background: var(--line); }
+.step:last-child::before { display: none; }
+.step > i { position: absolute; left: 0; top: 0; width: 21px; height: 21px; border-radius: 50%; font-style: normal; font-size: 11px; font-weight: 600; line-height: 21px; text-align: center; color: #fff; background: var(--active); font-variant-numeric: tabular-nums; }
+.step-head { display: flex; align-items: baseline; gap: 7px; min-height: 21px; }
+.step-head small { font-size: 11px; font-weight: 600; color: #1a5ba6; white-space: nowrap; }
+.step-head b { font-size: 13px; font-weight: 600; flex: 1; min-width: 0; }
+.step p { margin: 3px 0 0; font-size: 12.5px; line-height: 1.55; color: #2a323a; }
+.step p.res { color: #1f7a43; } .step[data-st="fail"] p.res { color: var(--fault); } .step[data-st="run"] p.res { color: #1a5ba6; }
+.step p.par { font-size: 11px; color: var(--faint); }
+.step.cur > i { box-shadow: 0 0 0 4px rgba(43, 127, 217, 0.2); }
+.step:hover .step-head b { text-decoration: underline; text-decoration-color: var(--faint); }
+.step.new { animation: stepin 0.45s ease-out; }
+@keyframes stepin { from { transform: translateY(8px); opacity: 0.25; } to { transform: none; opacity: 1; } }
+.step[data-c="fault"] > i { background: var(--fault); } .step[data-c="fault"] small { color: var(--fault); }
+.step[data-c="detect"] > i { background: #8a5cd6; } .step[data-c="detect"] small { color: #6b3fc0; }
+.step[data-c="degrade"] > i { background: var(--warn); } .step[data-c="degrade"] small { color: #9a5c00; }
+.step[data-c="result"] > i { background: var(--ok); } .step[data-c="result"] small { color: #1f7a43; }
+.step[data-c="fault"].cur > i { box-shadow: 0 0 0 4px rgba(217, 58, 58, 0.2); } .step[data-c="detect"].cur > i { box-shadow: 0 0 0 4px rgba(138, 92, 214, 0.22); }
+.step[data-c="degrade"].cur > i { box-shadow: 0 0 0 4px rgba(217, 134, 19, 0.22); } .step[data-c="result"].cur > i { box-shadow: 0 0 0 4px rgba(47, 158, 91, 0.22); }
+.step[data-st="fail"] > i { background: var(--fault); }
+
+#events { max-height: 34%; overflow-y: auto; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+.ev { display: flex; align-items: baseline; gap: 8px; padding: 2px 4px; border-radius: 5px; cursor: pointer; }
+.ev:hover { background: var(--hover); }
+.ev i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); transform: translateY(-1px); }
+[data-p="fault"] > i { background: var(--fault) !important; } [data-p="impact"] > i { background: var(--warn) !important; }
+[data-p="action"] > i { background: var(--active) !important; } [data-p="recover"] > i { background: var(--ok) !important; }
+.ev time { color: var(--faint); font-variant-numeric: tabular-nums; width: 52px; flex: none; text-align: right; font-size: 11.5px; }
+.ev[data-p="fault"] span { font-weight: 600; }
+
+/* 3D 标注：已隔离 / 已迁出用灰色 */
+[data-st="off"].lbl, [data-st="off"].sn-tag { background: rgba(236, 239, 242, 0.94); box-shadow: 0 2px 8px rgba(22, 32, 48, 0.14), 0 0 0 1.5px #98a0a8; }
+[data-st="off"].lbl b, [data-st="off"].sn-tag b { color: #59626b; } [data-st="off"].lbl span, [data-st="off"].sn-tag span { color: #6b747d; }
+
+
+/* 步骤列表：只展开一步（默认是当前这一步），其余只留标题；展开的那一步下面是它对应的一张曲线 */
+.step-head em { font-style: normal; font-size: 11px; color: #1f7a43; white-space: nowrap; }
+.step[data-st="run"] .step-head em { color: #1a5ba6; } .step[data-st="fail"] .step-head em { color: var(--fault); }
+.step:not(.open) .step-head b { font-weight: 500; color: #3a434c; }
+.step.open { padding-bottom: 15px; }
+.step.open .step-head b { font-size: 14px; }
+.step p.desc { font-size: 13px; }
+.step-chart { margin-top: 9px; padding: 8px 10px 5px; border: 1px solid var(--line); border-radius: 9px; background: rgba(255, 255, 255, 0.66); cursor: default; }
+.step-chart:empty { display: none; }
+.step-chart .chart { margin: 0; }
+.step-chart .chart-head b { font-weight: 600; }
+.step-chart .chart canvas { height: 132px; }
+
+/* 故障过程在 3D 里的源 / 目标超节点标牌 */
+.story-tag { display: grid; grid-template-columns: auto auto; column-gap: 9px; align-items: baseline; padding: 5px 12px 7px; border-radius: 10px; white-space: nowrap; color: var(--ink); font-size: 13px; line-height: 1.35;
+  background: rgba(255, 255, 255, 0.96); box-shadow: 0 4px 14px rgba(22, 32, 48, 0.22), 0 0 0 2px #98a0a8; }
+.story-tag small { grid-column: 1 / -1; font-size: 10.5px; color: var(--muted); letter-spacing: 0.04em; }
+.story-tag b { font-size: 15px; font-weight: 700; }
+.story-tag span { font-variant-numeric: tabular-nums; color: #3a434c; }
+.story-tag i { grid-column: 1 / -1; height: 5px; margin-top: 5px; border-radius: 3px; background: rgba(43, 127, 217, 0.18); overflow: hidden; }
+.story-tag i u { display: block; height: 100%; background: var(--active); text-decoration: none; }
+.story-tag[data-st="warn"] { box-shadow: 0 4px 14px rgba(22, 32, 48, 0.22), 0 0 0 2px var(--warn); } .story-tag[data-st="warn"] span { color: #9a5c00; font-weight: 600; }
+.story-tag[data-st="warn"] i { background: rgba(217, 134, 19, 0.2); } .story-tag[data-st="warn"] i u { background: var(--warn); }
+.story-tag[data-st="active"] { box-shadow: 0 4px 14px rgba(22, 32, 48, 0.22), 0 0 0 2px var(--active); } .story-tag[data-st="active"] span { color: #1a5ba6; font-weight: 600; }
+.story-tag[data-st="ok"] { box-shadow: 0 4px 14px rgba(22, 32, 48, 0.22), 0 0 0 2px var(--ok); } .story-tag[data-st="ok"] span { color: #1f7a43; font-weight: 600; }
+.story-tag[data-st="off"] { background: rgba(236, 239, 242, 0.96); } .story-tag[data-st="off"] b, .story-tag[data-st="off"] span { color: #6b747d; }

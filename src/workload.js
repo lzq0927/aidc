@@ -5,13 +5,18 @@
 // 不同点：这里是过程仿真——故障打在具体的 AICore / NPU / 节点 / 机柜上，每一级恢复是否成功由机制库的成功率现场抽样，
 // 没有预设结局；关掉某个机制再注入同一故障，会走出不同的路径。
 // 这些方法混入 Sim（见 sim.js 末尾）。
-import { MODE, MECH, tDemo } from './library.js';
+import { MODE, MECH, tDemo, fmtReal } from './library.js';
 
 export const NODES_PER_SN = 128;          // 16 柜 × 8 节点；一个节点（8 NPU）是训练的一个 DP 域 / 推理的一组副本
 export const CORES_PER_NPU = 16;          // 每个 NPU 的 AICore 数（示意）
 const STEP_RATE = 4;                      // 满速时每仿真秒完成的 step 数
-const CKPT = () => ({ every: 20, block: 0.8, restore: tDemo(600) });
-const CKPT_FAST = () => ({ every: 6, block: 0.1, restore: tDemo(300) });
+// 检查点参数全部取自机制库（ReMAP）：保存间隔 10 分钟、每次保存阻塞 4 秒、恢复（加载）10 分钟；CKPT 回滚优化后是 2 分钟 / 0.1 秒 / 5 分钟。
+// every / save / restore 按 tDemo 压缩；周期保存的阻塞 block 按真实占比折算（4 秒 / 10 分钟 = 0.66%），不让压缩把保存开销放大
+const ckOf = (every, block, restore) => ({ every: tDemo(every), block: (tDemo(every) * block) / every, save: tDemo(block), restore: tDemo(restore), real: { every, block, restore } });
+const CKPT = () => ckOf(MECH['C-CKPT'].real, MECH['C-CKPT'].block, MECH['R-CKPT'].real);
+const CKPT_FAST = () => ckOf(MECH['C-FAST'].real, MECH['C-FAST'].block, MECH['C-FAST'].restore);
+// 回滚丢掉的 step 数折成真实时间（一个保存间隔内按线性折算）
+const lostText = (lost, ck) => (lost > 0 ? `丢失 ${lost} step（约 ${fmtReal(Math.max(10, Math.round(((lost / STEP_RATE / ck.every) * ck.real.every) / 10) * 10))}的训练进度）` : '不丢进度');
 const pct = (v) => `${Math.round(v * 100)}%`;
 const pad2 = (n) => String(n).padStart(2, '0');
 
@@ -44,7 +49,7 @@ export const workloadMethods = {
   newJob(j, i) {
     const step = 600 + ((i * 977) % 5200);
     return { ...j, home: j.sn, state: 'running', target: null, from: null, timer: 0, degr: 0, degT: 0, degLogged: false, thr: 1, value: j.base, latency: 120, status: 'ok',
-      step, ckptStep: step, cleanStep: step, ckptClean: true, ckptT: (i * 3.7) % 18, saving: 0, dirty: null, inc: null, speed: 1, width: 1, errRate: 0, lostTotal: 0, ckptFail: false };
+      step, ideal: step, total: 0, ckptStep: step, cleanStep: step, ckptClean: true, ckptT: (i * 3.7) % 11, saving: 0, dirty: null, inc: null, speed: 1, width: 1, errRate: 0, lostTotal: 0, ckptFail: false };
   },
 
   unitName(path) {
@@ -154,7 +159,7 @@ export const workloadMethods = {
       this.stage(j, 'D-HARD', fast ? tDemo(d.real) : tDemo(d.late), true, fast ? '' : '超时兜底');
     } else if (m.type === 'slow') {
       this.stage(j, 'SNAPSHOT', tDemo(300), true);
-      this.log('action', j.id, `${j.name}：暂停并保存快照，准备隔离慢节点`, { mech: 'D-SLOW' });
+      this.log('action', j.id, `${j.name}：暂停并保存快照，准备隔离慢节点`);
     } else {
       // 静默：早检出且有干净 step 恢复 → 只重算被污染的几步；否则回滚到最近的干净检查点
       if (uf.early && this.on('R-SDC')) this.stage(j, 'R-SDC', tDemo(MECH['R-SDC'].real), this.rand() < MECH['R-SDC'].p);
@@ -193,13 +198,22 @@ export const workloadMethods = {
     this.rollbackStage(j);
   },
 
+  // 任务换到另一个超节点：原超节点腾空（3D 里变灰），目标超节点接管（高亮）
+  moveJob(j, tgt) {
+    j.from = j.sn; this.busy.delete(j.sn); this.sns[j.sn].out = this.t;
+    j.sn = tgt; j.target = null;
+    const s = this.sns[tgt]; s.out = null; s.tk = this.t;
+  },
+
   incidentMigrate(j, tgt) {
     const inc = j.inc, c = this.on('C-FAST') ? CKPT_FAST() : CKPT();
     const st = this.stage(j, 'R-MIGRATE', tDemo(MECH['R-MIGRATE'].real) * 0.6 + c.restore * 0.4, true, `→ 超节点 ${tgt}`);
-    j.from = j.sn; j.sn = tgt; j.state = 'migrating'; j.timer = st.dur; this.sns[tgt].tk = this.t;
-    inc.lost += Math.floor(j.step - j.ckptStep); j.lostTotal += Math.floor(j.step - j.ckptStep);
+    const lost = Math.floor(j.step - j.ckptStep), from = j.sn;
+    this.moveJob(j, tgt); j.state = 'migrating'; j.timer = j.total = st.dur;
+    inc.lost += lost; j.lostTotal += lost;
     j.step = j.ckptStep;
-    this.log('action', j.id, `调度器：${inc.where} 无法就地隔离，${j.name} 从检查点（step ${Math.floor(j.ckptStep)}）倒换到热备超节点 ${tgt}`, { mech: 'R-MIGRATE' });
+    st.from = from; st.to = tgt;
+    this.log('action', j.id, `任务倒换：${inc.where} 无法就地隔离，${j.name} 换到热备超节点 ${tgt}，从 step ${Math.floor(j.ckptStep)} 的检查点重启，${lostText(lost, c)}`, { mech: 'R-MIGRATE', from, to: tgt });
   },
 
   finishIncident(j, outcome) {
@@ -260,7 +274,7 @@ export const workloadMethods = {
           const lost = applyRollback();
           if (m.type === 'sdc') { if (this.on('R-ELASTIC')) isolate(); else this.repairUnit(uf); }
           else if (!uf.cleared && m.persist !== 'persistent') this.repairUnit(uf);
-          this.log('action', j.id, `CKPT 回滚：加载 step ${Math.floor(j.step)} 的检查点，丢失 ${lost} step 的进度${inc.toClean ? '（之后的检查点已被污染，一并作废）' : ''}`, { mech: 'R-CKPT' });
+          this.log('action', j.id, `CKPT 回滚：加载 step ${Math.floor(j.step)} 的检查点，${lostText(lost, this.on('C-FAST') ? CKPT_FAST() : CKPT())}${inc.toClean ? '（之后的检查点已被污染，一并作废）' : ''}`, { mech: 'R-CKPT' });
           this.finishIncident(j, m.type === 'sdc' ? '回滚到干净检查点' : 'CKPT 回滚');
         } else {
           this.log('action', j.id, `CKPT 回滚失败${st.note ? `（${st.note}）` : ''}，转人工处理`, { mech: 'R-CKPT' });
@@ -357,10 +371,10 @@ export const workloadMethods = {
         else { this.edges[`ctl_${j.id}`] = false; this.startIncident(j, trigger); }
       } else {
         j.degr = cap < thr ? j.degr + dt : 0;
-        if (j.degr > 3) {
+        if (j.degr > tDemo(MECH['D-DEGR'].real)) {
           const capped = pod.capFreq < 0.98 && pod.feeds > 0;
           if (j.prio >= 2 && this.on('I-PRIO')) {
-            this.edge(`tol_${j.id}`, true, () => { this.hit('I-PRIO'); this.log('action', j.id, `调度策略：${j.name}（P${j.prio} 批处理）容忍降级，原地降频运行，不占用热备超节点`, { mech: 'I-PRIO' }); });
+            this.edge(`tol_${j.id}`, true, () => { this.hit('I-PRIO'); this.log('action', j.id, `调度策略：${j.name}（P${j.prio} 批处理）容忍降级，原地降频运行，不占用热备超节点`, { mech: 'I-PRIO', hide: true }); });
           } else if (!this.on('R-MIGRATE')) {
             this.edge(`nomig_${j.id}`, true, () => this.log('impact', j.id, `${j.name} 可用算力 ${pct(cap)} 低于 SLA；任务倒换已关闭，只能原地降级运行`));
           } else if (pod.ctl === 'down') {
@@ -368,19 +382,28 @@ export const workloadMethods = {
           } else if (capped && leaving.has(pod.id)) {
             this.edge(`wait_${j.id}`, true, () => this.log('action', j.id, `调度器：POD-${pod.id} 已有任务迁出，${j.name} 暂缓倒换，等待功率余量恢复`));
           } else {
+            // 集群劣化检测：整个超节点一起变慢（普遍降频 / 机柜不可用），不是个别 rank 掉队，隔离节点解决不了，只能把任务整体迁走
+            this.edge(`degr_${j.id}`, true, () => {
+              const ok = cur.racks.filter((r) => r.powered && !r.fault && !r.off), all = ok.length === cur.racks.length && ok.every((r) => r.limit < 0.97);
+              this.hit('D-DEGR', true);
+              this.log('action', j.id, all
+                ? `集群劣化检测：超节点 ${j.sn} 的 ${(ok.length * 64).toLocaleString('en-US')} 张 NPU 全部降频到 ${pct(cur.freq)}，所有 rank 一起变慢，不是个别节点掉队。判定为集群劣化：隔离节点解决不了，需要把 ${j.name} 迁走`
+                : `集群劣化检测：超节点 ${j.sn} 可用算力只剩 ${pct(cap)}（${ok.length}/${cur.racks.length} 柜可用），不是个别节点的问题。判定为集群劣化：需要把 ${j.name} 迁走`, { mech: 'D-DEGR', sn: j.sn });
+            });
             const tgt = this.findTarget(j, cap);
             if (tgt) {
               j.target = tgt; j.degr = 0; leaving.add(pod.id); this.sns[tgt].tk = this.t;
+              const link = { from: j.sn, to: tgt };
               if (train) {
-                j.state = 'checkpoint'; j.timer = 2.5;
-                this.log('action', j.id, `调度器：${j.name}（P${j.prio}）可用算力 ${pct(cap)} 低于 SLA，先保存检查点（step ${Math.floor(j.step)}），再倒换至热备超节点 ${tgt}`, { mech: 'C-CKPT', flow: 'run' });
+                j.state = 'checkpoint'; j.timer = j.total = ck.save;
+                this.log('action', j.id, `任务倒换：先保存检查点（step ${Math.floor(j.step)}，训练阻塞 ${fmtReal(ck.real.block)}），再把 ${j.name} 从超节点 ${j.sn} 倒换到 POD-${this.sns[tgt].pod} 的热备超节点 ${tgt}`, { mech: 'R-MIGRATE', flow: 'run', ...link });
               } else {
-                j.state = 'scaling'; j.timer = 3.5;
-                this.log('action', j.id, `调度器：${j.name} 容量不足，在热备超节点 ${tgt} 拉起新副本`, { mech: 'R-MIGRATE' });
+                j.state = 'scaling'; j.timer = j.total = 3.5;
+                this.log('action', j.id, `任务倒换：${j.name} 在超节点 ${j.sn} 容量不足，先在热备超节点 ${tgt} 拉起新副本，建好再切流量`, { mech: 'R-MIGRATE', flow: 'run', ...link });
               }
             }
           }
-        } else if (j.degr === 0) { for (const k of ['tol_', 'wait_', 'nomig_']) this.edges[k + j.id] = false; }
+        } else if (j.degr === 0) { for (const k of ['tol_', 'wait_', 'nomig_', 'degr_']) this.edges[k + j.id] = false; }
       }
     } else if (j.state === 'incident') {
       j.inc.timer -= dt;
@@ -390,18 +413,19 @@ export const workloadMethods = {
       j.timer -= dt;
       if (j.timer <= 0) {
         j.ckptStep = j.step; j.ckptClean = !j.dirty; if (!j.dirty) j.cleanStep = j.step; j.ckptT = 0;
-        j.from = j.sn; this.busy.delete(j.sn); j.sn = j.target; j.target = null;
+        this.moveJob(j, j.target);
         // 倒换 = 保存检查点 → 在热备超节点上重新拉起 → 加载检查点（ReMAP 的 CKPT 恢复，加载时间同 CKPT 回滚）
-        j.state = 'migrating'; j.timer = ck.restore; this.hit('R-MIGRATE', true); this.hit('C-CKPT', true);
-        this.log('action', j.id, `${j.name} 检查点保存完成（step ${Math.floor(j.step)}）`, { mech: 'C-CKPT', flow: 'done' });
-        this.log('action', j.id, `任务倒换：${j.name} 从超节点 ${j.from} 倒换到热备超节点 ${j.sn}`, { mech: 'R-MIGRATE' });
-        this.log('action', j.id, `CKPT 回滚：${j.name} 在超节点 ${j.sn} 加载 step ${Math.floor(j.step)} 的检查点（倒换前刚保存，不丢进度）`, { mech: 'R-CKPT', flow: 'run' });
+        j.state = 'migrating'; j.timer = j.total = ck.restore; this.hit('R-MIGRATE', true); this.hit('C-CKPT', true);
+        const link = { from: j.from, to: j.sn };
+        this.log('action', j.id, `检查点保存完成（step ${Math.floor(j.step)}）`, { mech: 'C-CKPT', hide: true });
+        this.log('action', j.id, `倒换完成：检查点已保存，${j.name} 切到超节点 ${j.sn}，超节点 ${j.from} 腾空`, { mech: 'R-MIGRATE', flow: 'done', ...link });
+        this.log('action', j.id, `CKPT 回滚：在超节点 ${j.sn} 加载 step ${Math.floor(j.step)} 的检查点，需 ${fmtReal(ck.real.restore)}，期间训练停顿。检查点是倒换前刚存的，不丢进度`, { mech: 'R-CKPT', flow: 'run', ...link });
       }
     } else if (j.state === 'scaling') {
       j.timer -= dt;
       if (j.timer <= 0) {
-        j.from = j.sn; this.busy.delete(j.sn); j.sn = j.target; j.target = null; j.state = 'running'; this.hit('R-MIGRATE', true);
-        this.log('recover', j.id, `${j.name} 流量切换至超节点 ${j.sn}（先建后切，业务无中断）`, { mech: 'R-MIGRATE' });
+        this.moveJob(j, j.target); j.state = 'running'; this.hit('R-MIGRATE', true);
+        this.log('recover', j.id, `倒换完成：${j.name} 的流量切到超节点 ${j.sn}（先建后切，业务无中断），超节点 ${j.from} 退出业务`, { mech: 'R-MIGRATE', flow: 'done', from: j.from, to: j.sn });
       }
     } else if (j.state === 'migrating') {
       j.timer -= dt;
@@ -409,8 +433,12 @@ export const workloadMethods = {
         j.state = 'running';
         if (j.inc) { this.hit('R-MIGRATE', true); this.finishIncident(j, `倒换到热备超节点 ${j.sn}`); }
         else {
-          if (train) this.hit('R-CKPT', true);
-          this.log('recover', j.id, j.from && j.from !== j.sn ? `${j.name} 在超节点 ${j.sn} 恢复运行${train ? `（检查点加载完成，从 step ${Math.floor(j.step)} 继续）` : ''}，超节点 ${j.from} 退出业务` : `${j.name} 检查点加载完成，从 step ${Math.floor(j.step)} 恢复运行`, train ? { mech: 'R-CKPT', flow: 'done' } : null);
+          const moved = j.from && j.from !== j.sn, link = moved ? { from: j.from, to: j.sn } : null;
+          if (train) {
+            this.hit('R-CKPT', true);
+            this.log('recover', j.id, `检查点加载完成：${j.name} 在超节点 ${j.sn} 从 step ${Math.floor(j.step)} 继续训练`, { mech: 'R-CKPT', flow: 'done', ...link });
+          } else if (moved) this.log('recover', j.id, `倒换完成：${j.name} 由超节点 ${j.sn} 承载，恢复服务；超节点 ${j.from} 腾空`, { mech: 'R-MIGRATE', flow: 'done', ...link });
+          else this.log('recover', j.id, `${j.name} 原地重启完成，恢复服务`);
         }
       }
     } else if (j.state === 'down') {
@@ -418,23 +446,24 @@ export const workloadMethods = {
       j.downT = (j.downT || 0) + dt;
       const spareLeft = j.prio >= 2 && this.on('I-PRIO') && j.downT > 10 && this.kpi.spare >= 3;
       const tgt = this.on('R-MIGRATE') && (j.prio < 2 || !this.on('I-PRIO') || spareLeft) ? this.findTarget(j, 0) : null;
-      if (tgt && spareLeft) this.log('action', j.id, `调度策略：${j.name}（P${j.prio}）已排队 ${j.downT.toFixed(0)}s，热备仍有 ${this.kpi.spare} 个空闲，允许占用一个`, { mech: 'I-PRIO' });
+      if (tgt && spareLeft) this.log('action', j.id, `调度策略：${j.name}（P${j.prio}）已排队 ${j.downT.toFixed(0)}s，热备仍有 ${this.kpi.spare} 个空闲，允许占用一个`, { mech: 'I-PRIO', hide: true });
       if (tgt) {
-        j.from = j.sn; this.busy.delete(j.sn); j.sn = tgt; this.sns[tgt].tk = this.t;
-        j.state = 'migrating'; j.timer = train ? ck.restore : 5;
-        const lost = train ? Math.floor(j.step - j.ckptStep) : 0;
+        this.moveJob(j, tgt);
+        j.state = 'migrating'; j.timer = j.total = train ? ck.restore : 5;
+        const lost = train ? Math.floor(j.step - j.ckptStep) : 0, link = { from: j.from, to: tgt };
         if (train) { j.lostTotal += lost; j.step = j.ckptStep; }
+        // 训练：任务直接在热备超节点上重新拉起（这一步是瞬时的），随后的 CKPT 回滚才花时间；推理：重建副本需要时间，切完流量才算完成
         this.log('action', j.id, train
-          ? `任务倒换：调度器把 ${j.name}（P${j.prio}）换到热备超节点 ${tgt} 重新拉起`
-          : `调度器：${j.name}（P${j.prio}）在热备超节点 ${tgt} 重建副本并切换流量`, { mech: 'R-MIGRATE' });
-        if (train) this.log('action', j.id, `CKPT 回滚：${j.name} 在超节点 ${tgt} 加载 step ${Math.floor(j.ckptStep)} 的检查点，丢失 ${lost} step 的进度`, { mech: 'R-CKPT', flow: 'run' });
+          ? `任务倒换：超节点 ${j.from} 不可用，${j.name}（P${j.prio}）换到 POD-${this.sns[tgt].pod} 的热备超节点 ${tgt} 重新拉起`
+          : `任务倒换：超节点 ${j.from} 不可用，${j.name}（P${j.prio}）在热备超节点 ${tgt} 重建副本并切换流量`, { mech: 'R-MIGRATE', flow: train ? 'done' : 'run', ...link });
+        if (train) this.log('action', j.id, `CKPT 回滚：在超节点 ${tgt} 加载 step ${Math.floor(j.ckptStep)} 的检查点，需 ${fmtReal(ck.real.restore)}；故障前没来得及保存，${lostText(lost, ck)}`, { mech: 'R-CKPT', flow: 'run', ...link });
       } else if (cap > 0.3) {
-        j.from = j.sn; j.state = 'migrating'; j.timer = train ? ck.restore : 3; this.edges[`queue_${j.id}`] = false;
+        j.from = j.sn; j.state = 'migrating'; j.timer = j.total = train ? ck.restore : 3; this.edges[`queue_${j.id}`] = false;
         const lost = train ? Math.floor(j.step - j.ckptStep) : 0;
         if (train) { j.lostTotal += lost; j.step = j.ckptStep; }
-        this.log('action', j.id, train ? `CKPT 回滚：超节点 ${j.sn} 恢复可用，${j.name} 原地加载 step ${Math.floor(j.ckptStep)} 的检查点，丢失 ${lost} step 的进度` : `调度器：超节点 ${j.sn} 恢复可用，${j.name} 原地重启`, train ? { mech: 'R-CKPT', flow: 'run' } : null);
+        this.log('action', j.id, train ? `CKPT 回滚：超节点 ${j.sn} 恢复可用，${j.name} 原地加载 step ${Math.floor(j.ckptStep)} 的检查点，需 ${fmtReal(ck.real.restore)}；${lostText(lost, ck)}` : `调度器：超节点 ${j.sn} 恢复可用，${j.name} 原地重启`, train ? { mech: 'R-CKPT', flow: 'run' } : null);
       } else if (j.prio >= 2 && this.on('I-PRIO')) {
-        this.edge(`queue_${j.id}`, true, () => { this.hit('I-PRIO'); this.log('action', j.id, `调度策略：${j.name}（P${j.prio} 批处理）不抢占热备，排队等待超节点 ${j.sn} 恢复`, { mech: 'I-PRIO' }); });
+        this.edge(`queue_${j.id}`, true, () => { this.hit('I-PRIO'); this.log('action', j.id, `调度策略：${j.name}（P${j.prio} 批处理）不抢占热备，排队等待超节点 ${j.sn} 恢复`, { mech: 'I-PRIO', hide: true }); });
       }
     }
 
@@ -461,12 +490,14 @@ export const workloadMethods = {
           }
         } else {
           j.step += STEP_RATE * j.speed * dt; j.ckptT += dt;
+          if (this.ep.state === 'none') j.ideal = j.step;   // 没有故障时两条线重合；故障期间"不出故障时的进度"按满速继续往前走，作为参照
           if (j.ckptT >= ck.every) {
             if (pod.stoState === 'down') { if (!j.ckptFail) { j.ckptFail = true; this.log('impact', j.id, `${j.name} 检查点保存失败：POD-${pod.id} 存储不可用，故障时将回滚更多进度`); } }
             else { j.ckptFail = false; j.saving = ck.block * (pod.stoState === 'degraded' ? 3 : 1); j.ckptT = 0; }
           }
         }
       }
+      if (this.ep.state !== 'none') j.ideal += STEP_RATE * dt;
       j.value = j.thr * j.base;
       j.loss = 1.6 + 6 * Math.exp(-j.step / 4000) + (j.dirty ? Math.min(3, 0.012 * (j.step - j.dirty.step)) : 0);
     } else {
@@ -492,13 +523,17 @@ export const workloadMethods = {
       j.degT += dt;
       if (j.degT > 1 && !j.degLogged) {
         j.degLogged = true;
-        // 业务监控发现吞吐低于 SLA（每个 POD 只把第一条记为"监控发现"，避免同一原因刷出一排）
+        // 业务监控发现业务变慢（每个 POD 只把第一条记为"监控发现"，避免同一原因刷出一排）
         const seen = (this.ep.sla ||= new Set()), first = !seen.has(pod.id); seen.add(pod.id);
         if (first) this.hit('D-SLA', true);
-        this.log('impact', j.id, train && slowF < 1 ? `业务监控：${j.name} 每 step 耗时变长，吞吐下降至 ${pct(j.thr)}：有 rank 掉队，全任务在等它` : `业务监控：${j.name} 吞吐下降至 ${pct(j.thr)}（${Math.round(j.value)} ${j.unit}），低于 SLA 90%`, first ? { mech: 'D-SLA' } : null);
+        const capped = pod.capFreq < 0.98 && pod.feeds > 0, k = j.speed > 0.05 ? (1 / j.speed).toFixed(1) : '';
+        // 训练：NPU 降频 → 每个 step 的耗时变长 → 训练进度曲线的斜率变平
+        this.log('impact', j.id, train && slowF < 1 ? `训练变慢：${j.name} 每个 step 的耗时变长：有 rank 掉队，同步训练全任务都在等它`
+          : train ? `训练变慢：${capped ? `NPU 被限频到 ${pct(pod.capFreq)}，` : ''}${j.name} 每个 step 的耗时变成原来的 ${k} 倍，训练进度曲线变平`
+            : `服务变慢：${j.name} 处理能力降到 ${pct(j.thr)}，时延上升${capped ? `。NPU 被限频到 ${pct(pod.capFreq)}` : ''}`, first ? { mech: 'D-SLA', title: train ? '训练变慢' : '服务变慢', cls: 'impact', sn: j.sn } : null);
       }
     } else if (j.state === 'running' && j.thr >= 0.92) {
-      if (j.degLogged) this.log('recover', j.id, `${j.name} 吞吐恢复至 ${pct(j.thr)}`);
+      if (j.degLogged) this.log('recover', j.id, train ? `${j.name} 训练速度恢复正常` : `${j.name} 服务恢复正常`);
       j.degT = 0; j.degLogged = false;
     }
     if (!train) {
@@ -577,7 +612,7 @@ export const workloadMethods = {
     } else if (u.kind === 'l1') {
       const bad = r.uf.some((x) => !x.cleared && x.kind === 'l1' && x.l === u.l);
       status = bad ? 'fault' : 'ok';
-      rows.push(['所属', r.name], ['状态', bad ? '失效' : '在线'], ['下挂节点', `节点 ${u.l * 2 + 1}、${u.l * 2 + 2}`], ['互联吞吐系数', pct(sn.net)]);
+      rows.push(['所属', r.name], ['状态', bad ? '失效' : '在线'], ['下挂节点', `节点 ${u.l * 2 + 1}、${u.l * 2 + 2}`], ['互联带宽系数', pct(sn.net)]);
     }
     if (ufs.length) rows.push(['当前故障', ufs.map((x) => x.mode.name).join('、')]);
     return { name: this.unitName(path), status, rows, injectable: true, fault: ufs.length > 0, layer: 'compute', type: 'unit', at, sn: r.sn, path };

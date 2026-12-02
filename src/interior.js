@@ -171,7 +171,7 @@ export const interiorMethods = {
       P(ic, m.tray, gBox(0.7, 0.3, 0.9, 0, y, 0.22)); P(ic, m.trayFace, gBox(0.66, 0.26, 0.012, 0, y + 0.02, 0.676));
       P(ic, m.pipeS, gCylZ(0.014, 0.33, -0.3, y + 0.15, -0.395, 6)); P(ic, m.pipeR, gCylZ(0.014, 0.33, 0.3, y + 0.15, -0.395, 6));
       for (let i = 0; i < 10; i++) lay.ic.push([-0.27 + i * 0.06, y + 0.15, 0.69, 0.55, k]);
-      this.part(ic, 0, y + 0.15, 0.22, 0.72, 0.31, 0.92, { name: `灵衢交换框 ${k + 1}`, info: () => (cur().fault ? '离线' : `在线 · 本超节点互联柜 ${sn().icUp}/${ICS_PER_SN} · 吞吐系数 ${pctS(sn().net)}`) });
+      this.part(ic, 0, y + 0.15, 0.22, 0.72, 0.31, 0.92, { name: `灵衢交换框 ${k + 1}`, info: () => (cur().fault ? '离线' : `在线 · 本超节点互联柜 ${sn().icUp}/${ICS_PER_SN} · 带宽系数 ${pctS(sn().net)}`) });
     }
     P(ic, m.fiber, gBox(0.05, 2.12, 0.05, -0.345, 0.46, 0.71));
     this.cabLayout = lay;

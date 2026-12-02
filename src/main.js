@@ -15,14 +15,9 @@ const pct = (v) => `${Math.round(v * 100)}%`;
 const sim = new Sim();
 const twin = new Twin($('#view'), sim);
 window.sim = sim; window.twin = twin; // 便于调试
-// 调试辅助：按固定步长推进仿真 simSec 秒、画面 max(simSec, viewSec) 秒（浏览器标签页在后台被限速时使用）
-window.ff = (simSec = 0, viewSec = 0) => {
-  const n = Math.round(Math.max(simSec, viewSec) / 0.05), ns = Math.round(simSec / 0.05);
-  for (let i = 0; i < n; i++) { if (i < ns) sim.step(0.05); twin.update(0.05); }
-  refresh();
-};
+// 调试辅助 window.ff 在文件末尾定义（按固定步长推进，浏览器标签页在后台被限速时使用）
 
-let speed = 1, paused = false, selected = null, curPod = '1', follow = true, followKey = '', randomOn = false, randomAcc = 0;
+let speed = 1, paused = false, selected = null, curPod = '1', follow = true, randomOn = false, randomAcc = 0;
 const LV = ['campus', 'building', 'pod', 'sn', 'rack'];
 let view = { ...twin.view };
 
@@ -79,7 +74,7 @@ function updateScale() { const [t, s] = scaleInfo(); $('#scale').innerHTML = `<b
 
 // ---------- 状态 + 指标抽屉 ----------
 const KPIS = [
-  ['it', 'IT 负载', 'MW'], ['pue', 'PUE', ''], ['sla', '业务吞吐达成', '%'], ['pod', 'POD 健康', ''],
+  ['it', 'IT 负载', 'MW'], ['pue', 'PUE', ''], ['sla', '业务正常', ''], ['pod', 'POD 健康', ''],
   ['pred', '供电冗余', ''], ['cred', '冷却冗余', ''], ['spare', '热备超节点', ''], ['alarm', '活动告警', ''],
 ];
 const kpiEls = {};
@@ -91,7 +86,7 @@ function updateKpis() {
   const k = sim.kpi, set = (id, text, st = 'ok') => { kpiEls[id].querySelector('i').textContent = text; kpiEls[id].dataset.st = st; };
   set('it', mw(k.itPower));
   set('pue', k.pue.toFixed(3));
-  set('sla', (k.sla * 100).toFixed(1), k.sla < 0.95 ? 'fault' : k.sla < 0.995 ? 'warn' : 'ok');
+  { const bad = sim.jobs.filter((j) => j.status !== 'ok').length; set('sla', `${sim.jobs.length - bad} / ${sim.jobs.length}`, bad ? (sim.jobs.some((j) => j.status === 'fault') ? 'fault' : 'warn') : 'ok'); }
   set('pod', `${k.podOk} / ${PODS.length}`, k.podOk < PODS.length ? 'warn' : 'ok');
   set('spare', `${k.spare} / ${k.spareAll}`, k.spare === 0 ? 'fault' : k.spare < k.spareAll ? 'warn' : 'ok');
   set('pred', k.powerRed, k.powerSt);
@@ -99,7 +94,7 @@ function updateKpis() {
   set('alarm', String(k.alarms), k.alarms ? 'fault' : 'ok');
   const st = $('#status'), bad = PODS.length - k.podOk;
   st.dataset.st = k.alarms ? 'fault' : bad ? 'warn' : 'ok';
-  st.lastChild.textContent = k.alarms ? `${k.alarms} 项告警 · 业务吞吐 ${(k.sla * 100).toFixed(1)}%` : bad ? `冗余降级 · ${bad} 个 POD` : `运行正常 · ${mw(k.itPower)} MW · PUE ${k.pue.toFixed(2)}`;
+  st.lastChild.textContent = k.alarms ? `${k.alarms} 项告警` : bad ? `冗余降级 · ${bad} 个 POD` : `运行正常 · ${mw(k.itPower)} MW · PUE ${k.pue.toFixed(2)}`;
 }
 
 const podTiles = {};
@@ -185,13 +180,12 @@ function renderCtx() {
 function doInject(m, target) {
   const t = target || targetFor(m);
   if (!t) return;
-  setPaused(false); follow = true; followKey = '';
+  setPaused(false); follow = true; focusKey = '';
   const r = sim.inject(t, m.id);
   if (!r) return;
-  const path = r.path || r.id;
-  twin.select(path);
-  // 镜头：机柜内的故障到所在超节点，设施故障到所在位置
-  if (view.level !== 'rack' || view.rack !== String(path).split('/')[0]) twin.focus(path);
+  const path = String(r.path || r.id);
+  twin.select(path.includes('/') ? path : null);   // 机柜内的单元保持选中（内部视图里能看到是哪一个）；设施设备由过程面板的当前步骤来标
+  if (libTab) openLib(libTab);                      // 收起库抽屉，把画面让给故障过程
   refresh();
 }
 let openMode = null;
@@ -217,11 +211,11 @@ function buildFaultLib() {
   box.appendChild(el('div', 'lib-group', '组合注入<small>同时注入多个故障</small>'));
   for (const p of PRESETS) {
     const b = el('button', 'preset', p.title);
-    b.onclick = () => { sim.runPreset(p); setPaused(false); follow = true; followKey = ''; twin.select(null); if (p.pod) twin.focusPod(p.pod, true); else twin.overview(); refresh(); };
+    b.onclick = () => { sim.runPreset(p); setPaused(false); follow = true; focusKey = ''; twin.select(null); if (libTab) openLib(libTab); if (p.pod) twin.focusPod(p.pod, true); else twin.overview(); refresh(); };
     box.appendChild(b);
   }
 }
-$('#btn-random').onclick = () => { const r = sim.injectRandom(); if (r) { setPaused(false); follow = true; followKey = ''; twin.select(r.path); twin.focus(r.path); } };
+$('#btn-random').onclick = () => { const r = sim.injectRandom(); if (r) { setPaused(false); follow = true; focusKey = ''; twin.select(r.path); if (libTab) openLib(libTab); } };
 $('#chk-random').onchange = (e) => { randomOn = e.target.checked; randomAcc = 0; };
 
 // ---------- 可靠性机制库 ----------
@@ -273,7 +267,7 @@ function updateJobs() {
     const r = jobRows[j.id]; if (!r) continue;
     r.dataset.st = j.status; r.classList.toggle('sel', selected === j.id);
     r.children[2].textContent = `${j.sn} · ${j.inc ? j.inc.cur.name : JOB_STATE[j.state]}`;
-    r.children[3].textContent = j.kind === 'train' ? `step ${num(Math.floor(j.step))} · ${pct(j.thr)}` : `${Math.round(j.value)} QPS · P99 ${Math.round(j.latency)}ms`;
+    r.children[3].textContent = j.kind === 'train' ? `step ${num(Math.floor(j.step))}${j.speed > 0.05 && j.speed < 0.97 ? ` · step 耗时 ×${(1 / j.speed).toFixed(1)}` : ''}` : `P99 ${Math.round(j.latency)}ms`;
   }
 }
 function refreshLib(force) {
@@ -283,19 +277,7 @@ function refreshLib(force) {
 }
 buildFaultLib(); buildMechLib(); buildJobs();
 
-// 业务倒换时镜头跟随：把源和目标超节点一起放进画面
-function director() {
-  if (!follow) return;
-  const ids = new Set();
-  for (const j of sim.jobs) {
-    if ((j.state === 'checkpoint' || j.state === 'scaling') && j.target) { ids.add(j.sn); ids.add(j.target); }
-    else if (j.state === 'migrating' && j.from && j.from !== j.sn) { ids.add(j.from); ids.add(j.sn); }
-  }
-  const key = [...ids].sort().join(',');
-  if (!ids.size || key === followKey) return;
-  followKey = key;
-  twin.frameSns([...ids]);
-}
+
 
 // ---------- 显示选项 ----------
 for (const [key, name] of [['business', '业务'], ['compute', '计算'], ['power', '供电'], ['cooling', '冷却']]) {
@@ -312,17 +294,17 @@ const setPaused = (p) => { paused = p; $('#btn-pause').textContent = p ? '继续
 const togglePause = () => setPaused(!paused);
 $('#btn-pause').onclick = togglePause;
 $('#btn-reset').onclick = () => {
-  follow = true; followKey = '';
-  sim.reset(); setPaused(false); twin.select(null); twin.overview();
+  follow = true; focusKey = '';
+  sim.reset(); setPaused(false); twin.select(null); twin.setStory(null); twin.overview();
   $('#story').classList.add('hidden');
 };
+$('#btn-step').onclick = () => { stepMode = !stepMode; $('#btn-step').classList.toggle('on', stepMode); };
 $('#btn-log').onclick = () => { const h = $('#events').classList.toggle('hidden'); $('#btn-log').textContent = h ? '全部事件' : '收起事件'; if (!h) $('#events').scrollTop = 1e6; };
 $('#legend').innerHTML = Object.entries(STATUS_TEXT).map(([k, v]) => `<span><i style="background:${hex(STATUS_COLOR[k])}"></i>${v}</span>`).join('');
 
 // ---------- 指标曲线：园区总览 + 当前 POD ----------
 const charts = [];
 const mk = (parent, cfg) => { const c = new Chart(typeof parent === 'string' ? $(parent) : parent, cfg); charts.push(c); return c; };
-mk('#charts-global', { title: `业务吞吐达成（${sim.jobs.length} 个业务平均）`, unit: '%', min: 85, max: 100, digits: 1, ref: { v: 90, label: 'SLA 90%' }, series: [{ key: 'sla', label: '平均' }] });
 mk('#charts-global', { title: 'IT 负载', unit: 'MW', min: 0, max: 160, digits: 1, series: [{ key: 'it', label: '总功率' }] });
 
 const group = (title) => $('#charts-pod').appendChild(el('h5', '', title));
@@ -330,9 +312,6 @@ const AB = (prefix) => (p) => ['A', 'B'].map((s) => ({ key: `${prefix}_ups_${p}_
 const SN = (prefix) => (p) => Array.from({ length: SN_PER_POD }, (_, i) => ({ key: `${prefix}_${p}-${i + 1}`, label: `${p}-${i + 1}` }));
 const podCharts = [];
 const addPod = (cfg, series) => podCharts.push({ chart: mk('#charts-pod', { ...cfg, series: series(curPod) }), series });
-group('业务（初始部署在本 POD）');
-addPod({ title: '业务吞吐', unit: '% 基线', min: 0, max: 100, ref: { v: 90, label: 'SLA 90%' } },
-  (p) => sim.jobs.filter((j) => j.home.startsWith(p + '-')).map((j) => ({ key: 'thr_' + j.id, label: j.name })));
 group('计算（按超节点）');
 addPod({ title: 'NPU 频率', unit: '% 额定', min: 0, max: 100 }, SN('freq'));
 addPod({ title: 'NPU 最高结温', unit: '°C', min: 30, max: 90, ref: { v: 85, label: '降频阈值 85°C' } }, SN('temp'));
@@ -353,7 +332,6 @@ function updateImpact() {
   const rows = [
     ['故障点', ep.faults.join('、')],
     ['影响范围', `${ep.pods.size}/${PODS.length} 个 POD · ${ep.sns.size}/${sim.snList.length} 个超节点 · ${ep.jobs.size}/${sim.jobs.length} 个业务`],
-    ['最低业务吞吐', `${(ep.minSla * 100).toFixed(1)}%（全园区平均）`],
     ['业务降级时长', ep.hit ? sec(ep.degr) : '无影响'],
     ['业务恢复用时', !ep.hit ? '—' : ep.svcRec != null ? sec(ep.svcRec) : '恢复中…'],
     ['冗余', ep.redRec != null ? `已恢复，用时 ${sec(ep.redRec)}` : ep.state === 'contained' ? '降级运行，故障件待更换' : '处置中…'],
@@ -362,160 +340,273 @@ function updateImpact() {
   $('#impact').innerHTML = `<table>${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`;
 }
 
-// ---------- 故障过程：只显示实际发生的事 ----------
-// 上面一行是"已经触发的机制"，按发生顺序逐个出现：恢复阶梯的每一级带成功 / 失败，设施的冗余动作带接管对象
-const LADDER = new Set(['D-HARD', 'R-REPLAY', 'R-PROCESS', 'R-ELASTIC', 'R-CKPT', 'R-MANUAL', 'R-SDC', 'I-LB']);
-let shown = 0, shownReset = -1, lastEvent = null, chipKey = '', chipItems = [], chipStages = [], stgEp = -1;
-const stgSeen = new Set();
-const locate = (comp) => { userMoved(); twin.select(comp); twin.focus(comp, true); };
-function renderChips() {
-  const items = [];
-  for (const inc of sim.incidents) for (const s of inc.steps) items.push({ t: s.t0, name: s.name, ok: s.ok, dur: s.t1 != null ? s.t1 - s.t0 : null, note: s.note, comp: inc.path, title: `${inc.jobName} · ${inc.where}`, mech: s.mech });
-  // 调度器发起的恢复（保存检查点 / CKPT 回滚）带 flow 标记：run = 开始，done = 完成
-  const seen = new Map();
-  for (const e of sim.events) {
-    if (!e.mech || !MECH[e.mech] || (LADDER.has(e.mech) && !e.flow)) continue;
-    const k = e.mech + '|' + e.comp, old = seen.get(k);
-    if (old) { if (e.flow === 'done' && old.ok == null) { old.ok = true; old.dur = e.t + sim.t0 - old.t; } continue; }
-    const it = { t: e.t + sim.t0, name: MECH[e.mech].name, ok: e.flow === 'run' ? null : true, dur: null, note: '', comp: e.comp, title: e.msg, mech: e.mech };
-    seen.set(k, it); items.push(it);
-  }
-  items.sort((a, b) => a.t - b.t);
-  chipItems = items;
-  if (stgEp !== sim.ep.start) { stgEp = sim.ep.start; stgSeen.clear(); }
-  // 过程条只显示几个阶段（按实际发生的先后）：故障 → 监控发现 / 冗余接管 / 降级运行 / 倒换恢复 → 业务恢复。每一步的细节在"全部事件"里
-  const ep = sim.ep, done = ep.state === 'contained' || ep.state === 'recovered';
-  const stages = [];
-  for (const it of items) {
-    const cls = MECH[it.mech] ? MECH[it.mech].cls : 'recover';
-    const sid = cls === 'detect' ? 'detect' : cls === 'protect' ? 'protect' : cls === 'contain' && it.mech !== 'I-LB' ? 'degrade' : 'recover';
-    let s = stages.find((x) => x.id === sid); if (!s) stages.push((s = { id: sid, t: it.t, items: [] }));
-    const short = SHORT[it.mech] || it.name, old = s.items.find((x) => x.short === short);
-    if (old) { old.ok = old.ok === false || it.ok === false ? false : old.ok == null || it.ok == null ? null : true; old.it = it; old.n++; } else s.items.push({ short, ok: it.ok, it, n: 1 });
-    s.last = it.t;
-  }
-  chipStages = stages;
-  const key = stages.map((s) => s.id + s.items.map((x) => x.short + x.ok + x.n + (x.it.dur != null)).join()).join('|') + ep.state + ep.faults.length;
-  if (key === chipKey) return;
-  chipKey = key;
-  const box = $('#chips'); box.innerHTML = '';
-  const cur = done ? null : stages.reduce((a, s) => (!a || s.last >= a.last ? s : a), null);
-  const add = (id, cap, body, time, title, comp) => {
-    if (box.children.length) box.appendChild(el('u', '', '→'));
-    const b = el(comp ? 'button' : 'span', 'stg', '<small></small><b></b>');
-    b.dataset.s = id; if (!stgSeen.has(id)) { stgSeen.add(id); b.classList.add('new'); }
-    b.firstChild.textContent = time ? `${cap} · ${time}` : cap; b.lastChild.textContent = body; b.title = title;
-    if (comp) b.onclick = () => locate(comp);
-    box.appendChild(b); return b;
-  };
-  const first = sim.events.find((e) => e.phase === 'fault');
-  add('fault', '故障', ep.faults.length > 1 ? `${ep.faults.length} 处故障` : ep.faults[0] || '', 'T+0', ep.faults.join('\n'), first && first.comp);
-  for (const s of stages) {
-    // 恢复阶梯逐级显示（ReMAP：重执行 → 进程重调度 → 弹性恢复 → CKPT 回滚 → 人工），每一级带成功 / 失败和用时
-    if (s.id === 'recover') {
-      for (const x of s.items.slice(-5)) {
-        const it = x.it, b = add('recover:' + x.short, `恢复 · T+${(it.t - ep.start).toFixed(1)}s${it.dur != null ? ` · 用时 ${it.dur.toFixed(1)}s` : ''}`,
-          x.short + (x.n > 1 ? ` ×${x.n}` : '') + (x.ok === false ? ' ✗' : x.ok == null ? ' …' : ' ✓'), '', `${it.title}${it.note ? `（${it.note}）` : ''}\n点击定位`, it.comp);
-        b.dataset.s = x.ok === false ? 'fail' : 'recover';
-        if (x.ok == null && !done) b.classList.add('cur');
-      }
-      continue;
-    }
-    const list = s.items.slice(-3).map((x) => x.short + (x.ok === false ? ' ✗' : x.ok == null ? ' …' : s.id === 'recover' && LADDER.has(x.it.mech) ? ' ✓' : ''));
-    const b = add(s.id, STAGE_NAME[s.id], (s.items.length > 3 ? '… ' : '') + list.join(s.id === 'recover' ? ' → ' : ' · '), `T+${(s.t - sim.t0 - (ep.start - sim.t0)).toFixed(1)}s`,
-      s.items.map((x) => `T+${(x.it.t - ep.start).toFixed(1)}s ${x.it.title}`).join('\n') + '\n点击定位', s.items[s.items.length - 1].it.comp);
-    if (s === cur) b.classList.add('cur');
-  }
-  if (done) add('result', '结果', ep.hit ? '业务恢复' : '业务无感', ep.hit ? `T+${ep.svcRec.toFixed(1)}s` : '', ep.hit ? '全部业务回到 SLA 以内；故障件保持隔离，等待更换' : '业务全程未受影响', null);
-}
-const STAGE_NAME = { detect: '监控发现', protect: '冗余接管', degrade: '降级运行', recover: '倒换恢复' };
-// 过程条上用的短名
+// ---------- 故障过程：分步说明 ----------
+// 每一步都来自仿真里实际发生的事（故障、被触发的机制、恢复阶梯的每一级），按发生顺序逐个出现，不预告后面会发生什么。
+// "逐步讲解"打开时，每出现一步仿真就定格几秒；3D 镜头和高亮跟着当前这一步走，当前步骤下面显示它对应的那一张曲线。
+// 只讲主线：同一件事的几条记录并成一步（故障 + 保护隔离 + 监控告警；接管 + 过载；保存检查点 + 倒换），带 hide 的记录只进"全部事件"。
+const INC_MECH = new Set(['D-HARD', 'R-REPLAY', 'R-PROCESS', 'R-ELASTIC', 'R-CKPT', 'R-MANUAL', 'R-SDC', 'I-LB', 'R-MIGRATE']);   // 恢复阶梯里的这些步骤由 incident 记录给出，事件里不带 flow 的不重复算
+const CLS_NAME = { fault: '故障', detect: '监控发现', protect: '冗余接管', degrade: '降级运行', impact: '业务影响', recover: '恢复', result: '结果' };
+const CLS_COLOR = { fault: '#d93a3a', detect: '#8a5cd6', protect: '#2b7fd9', degrade: '#d98613', impact: '#d98613', recover: '#2b7fd9', result: '#2f9e5b' };
+const clsOf = (mech) => { const c = MECH[mech] ? MECH[mech].cls : 'recover'; return c === 'detect' ? 'detect' : c === 'protect' ? 'protect' : c === 'contain' && mech !== 'I-LB' ? 'degrade' : 'recover'; };
+// 步骤标题用的短名
 const SHORT = {
   'P-2N': 'UPS 转锂电', 'P-OVL': 'UPS 短时过载', 'P-PSU': '另一路 UPS 接管', 'P-GEN': '柴发启动', 'C-STANDBY': '备机投入', 'C-PUMP': '另一台泵升速', 'C-TES': '蓄冷罐放冷',
   'N-OPT': '光链路保护倒换', 'N-IC': '其余互联柜分担', 'S-EC': '纠删码降级读写', 'M-HA': '管理面主备倒换',
-  'D-FAC': '设施监控告警', 'D-SLA': '业务监控告警', 'D-HARD': '中断检测', 'D-SLOW': '亚健康检测', 'D-SDC': '静默故障检测',
-  'R-REPLAY': '重执行', 'R-PROCESS': '进程重调度', 'R-ELASTIC': '弹性恢复', 'R-MIGRATE': '任务倒换到热备', 'R-SDC': '干净 step 恢复', 'R-CKPT': 'CKPT 回滚', 'R-MANUAL': '人工恢复',
-  'I-PCAP': '功率封顶', 'I-THERM': '过温降频', 'I-PRIO': '按优先级调度', 'I-LB': '摘除失效副本', 'M-REPAIR': '现场更换', 'C-CKPT': '保存检查点', 'SNAPSHOT': '保存快照',
+  'D-FAC': '设施监控告警', 'D-SLA': '业务监控告警', 'D-DEGR': '集群劣化检测', 'D-HARD': '中断检测', 'D-SLOW': '亚健康检测', 'D-SDC': '静默故障检测',
+  'R-REPLAY': '重执行', 'R-PROCESS': '进程重调度', 'R-ELASTIC': '弹性恢复', 'R-MIGRATE': '任务倒换到热备超节点', 'R-SDC': '干净 step 恢复', 'R-CKPT': 'CKPT 回滚', 'R-MANUAL': '人工恢复',
+  'I-PCAP': '功率封顶，NPU 降频', 'I-THERM': '过温降频', 'I-PRIO': '按优先级调度', 'I-LB': '摘除失效副本', 'M-REPAIR': '现场更换', 'C-CKPT': '保存检查点', 'SNAPSHOT': '保存快照并隔离慢节点',
 };
-// ---------- 过程曲线：和故障过程放在一起。横轴是注入后的时间，竖线上的编号对应上面一行已触发的机制 ----------
-let pKey = '', pCharts = [], pSnap = null, curveOn = true;
-function processDefs() {
-  const ep = sim.ep, p = ep.pod || curPod;
-  const home = sim.jobs.filter((j) => j.home.startsWith(p + '-'));
-  const inc = [...sim.incidents].reverse().find((x) => x.t0 >= ep.start - 0.01);
-  const job = (inc && sim.jobs.find((j) => j.id === inc.job)) || home.filter((j) => j.kind === 'train').sort((a, b) => a.prio - b.prio)[0] || home[0];
-  const thr = { title: `业务吞吐 · POD-${p}`, unit: '% 基线', min: 0, max: 100, ref: { v: 90, label: 'SLA 90%' }, series: home.map((j) => ({ key: 'thr_' + j.id, label: j.name })) };
-  const freq = { title: `NPU 频率 · POD-${p}`, unit: '% 额定', min: 0, max: 100, series: SN('freq')(p) };
-  const train = job.kind === 'train';
-  const prog = train
-    ? { title: `训练进度 · ${job.name}`, unit: 'step', auto: true, span: 60, series: [{ key: 'step_' + job.id, label: 'step' }] }
-    : { title: `P99 时延 · ${job.name}`, unit: 'ms', min: 0, max: 300, series: [{ key: 'lat_' + job.id, label: 'P99' }] };
-  if (ep.layer === 'power') return [{ title: `UPS 负载率 · POD-${p}`, unit: '% 额定', min: 0, max: 100, ref: { v: 100, label: '额定容量' }, series: AB('load')(p) }, freq, thr, prog];
-  if (ep.layer === 'cooling') return [{ title: `一次侧供水温度 · POD-${p}`, unit: '°C', min: 20, max: 40, digits: 1, series: [{ key: 'tfws_' + p, label: '供水' }] },
-    { title: 'NPU 最高结温', unit: '°C', min: 30, max: 90, ref: { v: 85, label: '降频阈值 85°C' }, series: SN('temp')(p) }, freq, thr];
-  const second = train ? { title: `loss · ${job.name}`, unit: '', min: 1.5, max: 8, digits: 2, series: [{ key: 'loss_' + job.id, label: 'loss' }] }
-    : { title: `请求错误率 · ${job.name}`, unit: '%', min: 0, max: 5, digits: 1, series: [{ key: 'err_' + job.id, label: '错误率' }] };
-  return [prog, second, thr, freq];
-}
-function updateProcessCharts() {
-  const ep = sim.ep, box = $('#pcharts');
-  const on = curveOn && ep.state !== 'none';
-  box.classList.toggle('hidden', !on);
-  if (!on) return;
-  const defs = processDefs(), key = `${sim.resetCount}|${ep.start}|` + defs.map((d) => d.title + d.series.map((s) => s.key).join()).join('|');
-  if (key !== pKey) {
-    const fresh = !pKey.startsWith(`${sim.resetCount}|${ep.start}|`);
-    pKey = key; box.innerHTML = ''; if (fresh) pSnap = null;
-    pCharts = defs.map((d) => new Chart(box, { ...d, legend: 'short' }));
+// 恢复阶梯每一级在做什么（只说这一级本身，不说结果）
+const INC_TEXT = {
+  'D-HARD': (inc) => `${inc.jobName} 暂停：${inc.where} 上的 rank 失联，同步训练无法完成当前 step。靠心跳丢失和错误日志检出并定位`,
+  'R-REPLAY': () => '原地重执行出错的算子 / 通信：成功就从当前 step 继续，不回滚',
+  'R-PROCESS': () => '重新拉起故障 rank 的进程并重新加载：成功就继续训练，不回滚',
+  'R-ELASTIC': (inc) => `隔离故障资源所在的节点，重建通信域，让 ${inc.jobName} 在剩余节点上继续`,
+  'R-CKPT': () => '从最近的检查点重新加载，再重算检查点之后的进度',
+  'R-MIGRATE': (inc, x) => `${inc.where} 无法就地隔离，${inc.jobName} 换到热备超节点 ${x.to || ''} 从检查点重启`,
+  'R-MANUAL': (inc, x) => `自动恢复没有成功${x.note ? `（${x.note}）` : ''}，转人工诊断处理`,
+  'R-SDC': () => '从内存里的上一个干净 step 恢复，只重算被污染的几步，不回滚到检查点',
+  'I-LB': (inc) => `${inc.jobName}：${inc.where} 上的副本失效，健康检查把它们从负载均衡摘除，流量分到其余副本`,
+  'SNAPSHOT': (inc) => `${inc.jobName} 暂停并保存快照，准备隔离掉队的慢节点`,
+};
+// 这一步所用机制的参数（来源、成功率、真实耗时）
+function parOf(mech) {
+  const m = MECH[mech]; if (!m) return '';
+  const src = m.src || '本仿真模型', F = sim.mech['C-FAST'] ? MECH['C-FAST'] : null, C = MECH['C-CKPT'], R = MECH['R-CKPT'];
+  if (mech === 'R-CKPT') {
+    const load = F ? F.restore : R.real, every = F ? F.real : C.real;
+    return `${F ? `${F.src}（CKPT 回滚优化已打开）` : src}：加载 ${fmtReal(load)}，成功率 ${pct(R.p)}；保存间隔 ${fmtReal(every)}，平均重算 ${fmtReal(every / 2)}`;
   }
-  // 完全恢复几秒后把这段曲线定格，便于对照；再次注入时重新开始
+  if (mech === 'R-MIGRATE') return `${F ? F.src : C.src}：保存检查点阻塞训练 ${F ? F.block : C.block} 秒`;
+  if (mech === 'P-PSU') return '本仿真模型：UPS 短时过载 125% 以内 10 分钟，150% 以内 1 分钟';
+  const a = [];
+  if (m.p != null && m.p < 1) a.push(`${m.cls === 'detect' ? '检出率' : '成功率'} ${pct(m.p)}`);
+  if (m.real != null) a.push(`真实耗时约 ${fmtReal(m.real)}`);
+  return a.length ? `${src}：${a.join('，')}` : '';
+}
+
+const STEP_DWELL = 4.5;   // 每一步出现后至少停留的时间（秒，1× 速度）
+let steps = [], shown = [], stepSig = '', storyKey = '', storyClock = 0, nextReveal = 0, stepMode = true, drawnSig = '', focusKey = '', pSnap = null, openId = null, stepChart = null;
+const shownIds = new Set(), stepSeen = new Set();
+const locate = (comp) => { userMoved(); twin.select(comp); twin.focus(comp, true); };
+// 步骤说明里去掉事件开头和标题重复的短标签（"功率封顶启动：…"）
+const body = (msg) => msg.replace(/^[^：。，；（]{2,10}：/, '');
+
+function buildSteps() {
+  const ep = sim.ep, out = [];
+  if (ep.state === 'none') return out;
+  const T0 = ep.start - 0.01, byKey = new Map(), faults = new Map();
+  for (const e of sim.events) {
+    const t = e.t + sim.t0;
+    if (t < T0 || e.hide) continue;
+    if (e.phase === 'fault') {
+      const m = MODE[e.mode];
+      const s = { id: 'f' + e.id, t, cls: 'fault', stage: '故障', title: e.msg, desc: m ? `${m.symptom}。${m.effect}。` : '', comp: e.comp, st: 'fault', parts: [] };
+      faults.set(e.comp, s); out.push(s);
+      continue;
+    }
+    // 保护隔离、监控告警并到它所属的故障那一步里
+    if (e.join === 'fault' && faults.has(e.comp)) { const f = faults.get(e.comp); f.parts.push(body(e.msg)); f.res = f.parts.join('；'); f.st = 'ok-fault'; continue; }
+    if (e.story) { out.push({ id: 's' + e.id, t, cls: e.cls || 'protect', stage: e.cls === 'recover' ? '恢复' : '保护动作', title: e.story, desc: body(e.msg), comp: e.comp, st: 'ok' }); continue; }
+    if (!e.mech || !MECH[e.mech] || (INC_MECH.has(e.mech) && !e.flow)) continue;
+    const k = e.mech + '|' + e.comp, old = byKey.get(k);
+    // 同一个机制在同一个对象上：run 之后的那条记录是它的结果
+    if (old && old.st === 'run') { if (e.flow !== 'run') { old.st = e.ok === false ? 'fail' : 'ok'; old.t1 = t; old.res = body(e.msg); } continue; }
+    if (old && e.flow !== 'run') continue;
+    const cls = e.cls || clsOf(e.mech);
+    const s = { id: 'e' + e.id, t, cls, stage: CLS_NAME[cls], title: e.title || SHORT[e.mech] || MECH[e.mech].name, desc: body(e.msg), comp: e.comp, mech: e.mech, st: e.flow === 'run' ? 'run' : e.ok === false ? 'fail' : 'ok', from: e.from, to: e.to, sn: e.sn };
+    byKey.set(k, s); out.push(s);
+  }
+  // 恢复阶梯：每一级一步，带成功 / 失败
+  for (const inc of sim.incidents) {
+    if (inc.t0 < T0) continue;
+    inc.steps.forEach((x, k) => {
+      const cls = x.mech === 'SNAPSHOT' ? 'recover' : clsOf(x.mech), em = x.mech === 'SNAPSHOT' ? 'R-ELASTIC' : x.mech;
+      const ev = x.t1 != null ? sim.events.find((e) => e.mech === em && Math.abs(e.t + sim.t0 - x.t1) < 0.08 && (e.comp === inc.job || e.comp === inc.path)) : null;
+      out.push({
+        id: `i${inc.id}.${k}`, t: x.t0, t1: x.t1, cls, stage: CLS_NAME[cls], title: SHORT[x.mech] || x.name, desc: (INC_TEXT[x.mech] || (() => x.name))(inc, x),
+        res: x.ok == null ? '' : ev ? body(ev.msg) : x.ok ? '完成' : `失败${x.note ? `：${x.note}` : ''}`, comp: x.mech === 'D-HARD' || x.mech === 'R-ELASTIC' || x.mech === 'I-LB' ? inc.path : inc.job,
+        mech: x.mech === 'SNAPSHOT' ? null : x.mech, st: x.ok == null ? 'run' : x.ok ? 'ok' : 'fail', job: inc.job, from: x.from, to: x.to,
+      });
+    });
+  }
+  out.sort((a, b) => a.t - b.t);
+  if (ep.state === 'contained' || ep.state === 'recovered') {
+    const t = ep.start + (ep.hit && ep.svcRec != null ? ep.svcRec : ep.conRec ?? ep.redRec ?? 0);
+    // 这次故障里被处理的那个业务（倒换 / 回滚 / 恢复阶梯的对象）
+    const hero = [...out].reverse().map((s) => sim.jobs.find((j) => j.id === (s.job || s.comp))).find(Boolean);
+    out.push({
+      id: 'result', t, cls: 'result', stage: '结果', title: ep.hit ? '业务恢复' : '业务无感', st: 'ok', comp: null, job: hero ? hero.id : null,
+      desc: (ep.hit ? (hero ? `${hero.name} 在超节点 ${hero.sn} 正常运行${hero.kind === 'train' ? '，训练速度恢复' : ''}。` : '全部业务回到 SLA 以内。') : '业务全程没有受影响。')
+        + (ep.state === 'recovered' ? '故障已消除，冗余恢复。' : '故障件保持隔离，系统在降级冗余下运行，等待更换。'),
+    });
+  }
+  return out;
+}
+
+// 每一步对应哪张曲线：讲供电的看 UPS，讲降频的看 NPU 频率，讲训练变慢、倒换、回滚和恢复的看训练进度
+function chartIdOf(s) {
+  const p = sim.ep.pod || curPod, base = String(s.comp ?? '').split('/')[0], c = sim.comps[base];
+  const job = sim.jobs.find((j) => j.id === (s.job || base)), pp = (c && c.pod) || p;
+  const prog = (j) => (j ? (j.kind === 'train' ? 'step:' : 'lat:') + j.id : null);
+  if (s.cls === 'result') return prog(job);
+  if (s.mech === 'D-DEGR' && s.sn) return 'freq:' + s.sn;
+  if (job) return prog(job);
+  if (s.cls === 'fault') {
+    if (!c) return null;
+    if (['ups', 'tx', 'utility', 'gen', 'mv'].includes(c.type)) return 'volt:' + pp;
+    if (c.type === 'chiller' || c.type === 'tower') return 'tfws:' + pp;
+    if (c.type === 'cdu' || c.type === 'pump') return 'flow:' + c.sn;
+    if (c.type === 'rack') return prog(sim.jobs.find((x) => x.sn === c.sn || x.from === c.sn));
+    return null;
+  }
+  switch (s.mech) {
+    case 'P-PSU': case 'P-OVL': return 'load:' + pp;
+    case 'P-2N': return 'soc:' + pp;
+    case 'P-GEN': return 'volt:' + p;
+    case 'I-PCAP': return 'freq:' + c.sn;
+    case 'C-STANDBY': case 'C-TES': return 'tfws:' + pp;
+    case 'C-PUMP': return 'flow:' + c.sn;
+  }
+  if (c && c.type === 'rack') return prog(sim.jobs.find((x) => x.sn === c.sn || x.from === c.sn));
+  return null;
+}
+function chartDef(id) {
+  const [kind, key] = id.split(':'), job = sim.jobs.find((j) => j.id === key);
+  switch (kind) {
+    case 'volt': return { title: `UPS 输出电压 · POD-${key}`, unit: 'V', min: 0, max: 400, series: AB('v')(key) };
+    case 'load': return { title: `UPS 负载率 · POD-${key}`, unit: '% 额定', min: 0, max: 100, ref: { v: 100, label: '额定容量' }, series: AB('load')(key) };
+    case 'soc': return { title: `锂电 SOC · POD-${key}`, unit: '%', min: 0, max: 100, series: AB('soc')(key) };
+    case 'freq': return { title: `NPU 频率 · 超节点 ${key}`, unit: '% 额定', min: 0, max: 100, series: [{ key: 'freq_' + key, label: 'NPU 频率' }] };
+    case 'tfws': return { title: `一次侧供水温度 · POD-${key}`, unit: '°C', min: 20, max: 40, digits: 1, series: [{ key: 'tfws_' + key, label: '供水' }] };
+    case 'flow': return { title: `CDU 二次侧流量 · 超节点 ${key}`, unit: '%', min: 0, max: 100, series: [{ key: 'flow_' + key, label: '流量' }] };
+    // 训练进度：实线是实际的 step，虚线是不出故障时本该到的 step。降频后每个 step 变慢，实线的斜率变平；停顿时实线走平
+    case 'step': return job && { title: `训练进度 · ${job.name}`, unit: 'step', auto: true, span: 60, series: [{ key: 'ideal_' + job.id, label: '不出故障时', color: '#98a0a8', dash: true }, { key: 'step_' + job.id, label: '实际进度', color: '#2b7fd9' }] };
+    case 'lat': return job && { title: `P99 时延 · ${job.name}`, unit: 'ms', min: 0, max: 300, series: [{ key: 'lat_' + job.id, label: 'P99' }] };
+  }
+  return null;
+}
+
+// 仿真有新事件时重建步骤表；换了一次故障就清空面板
+function syncSteps(force = false) {
+  const sig = `${sim.resetCount}|${sim.events.length}|${sim.ep.state}|${sim.ep.start}|${sim.incidents.reduce((n, i) => n + i.steps.length, 0)}`;
+  if (!force && sig === stepSig) return false;
+  stepSig = sig;
+  const key = `${sim.resetCount}|${sim.ep.start}`;
+  if (key !== storyKey) {
+    storyKey = key; shown = []; shownIds.clear(); stepSeen.clear(); focusKey = ''; drawnSig = ''; nextReveal = 0; pSnap = null; openId = null; stepChart = null;
+    twin.setStory(null);
+  }
+  steps = buildSteps();
+  for (const s of steps) s.chart = chartIdOf(s);
+  const last = steps[steps.length - 1];
+  if (last && last.cls === 'result' && !last.chart && steps.length > 1) last.chart = steps[0].chart;   // 业务无感的故障：结果沿用故障那一步的曲线
+  if (shownIds.has('result') && !steps.some((s) => s.id === 'result')) { shownIds.delete('result'); shown = shown.filter((x) => x !== 'result'); }
+  return true;
+}
+const pendingStep = () => steps.find((s) => !shownIds.has(s.id));
+// 这一步在 3D 里对应什么：当前对象，以及倒换的源 / 目标超节点和业务（一旦出现就一直带着）
+function storyOf(s) {
+  const prev = twin.story || {}, job = sim.jobs.find((j) => j.id === (s.job || s.comp));
+  return { id: s.cls === 'result' ? null : s.comp, from: s.from || prev.from, to: s.to || prev.to, job: s.from && s.to && job ? job.id : prev.job };
+}
+
+// 镜头跟到这一步的位置。同一处的连续几步不重复移动；用户自己动过镜头后不再跟（点步骤可以手动定位）
+function focusStep(s, force = false) {
+  const comp = String(s.comp ?? ''), base = comp.split('/')[0], c = sim.comps[base], job = sim.jobs.find((j) => j.id === comp);
+  let key = '', go = null;
+  if (s.from && s.to) { key = `mig|${s.from}>${s.to}`; go = () => twin.frameSns([s.from, s.to]); }
+  else if (job) { const sn = s.sn || job.sn; key = `sn|${sn}`; go = () => twin.focusSn(sn); }
+  else if (c && c.type === 'rack') {
+    if (view.level === 'rack' && view.rack === base) return;   // 已经在这个机柜内部
+    key = `sn|${c.sn}`; go = () => twin.focusSn(c.sn);
+  } else if (c) { key = c.sn ? `sn|${c.sn}` : c.pod ? `fac|${c.pod}|${['ups', 'tx'].includes(c.type) ? 'power' : c.type}` : `campus|${c.type}`; go = () => twin.focus(comp); }
+  if (!go || (!force && (!follow || key === focusKey))) return;
+  focusKey = key; go();
+}
+function revealStep() {
+  const s = pendingStep(); if (!s) return;
+  shown.push(s.id); shownIds.add(s.id); openId = null;
+  nextReveal = storyClock + STEP_DWELL;
+  twin.setStory(storyOf(s));
+  focusStep(s);
+  uiAcc = 1;
+}
+
+// 步骤列表：展开的只有一步（默认是当前这一步，点别的步骤可以回看），展开的那一步下面是它对应的曲线；其余各步只留标题和结果
+function renderSteps(list) {
+  const cur = list[list.length - 1], open = list.find((s) => s.id === openId) || cur;
+  const sig = list.map((s) => `${s.id}${s.st}${s.res || ''}`).join('|') + '#' + (open ? open.id : '');
+  if (sig === drawnSig) return open;
+  const grew = list.some((s) => !stepSeen.has(s.id));
+  drawnSig = sig;
+  const box = $('#steps'); box.innerHTML = '';
+  list.forEach((s, i) => {
+    const li = el('li', 'step' + (s === cur ? ' cur' : '') + (s === open ? ' open' : ''), '<i></i><div class="step-head"><small></small><b></b><em></em></div>');
+    li.dataset.c = s.cls; li.dataset.st = s.st;
+    li.firstChild.textContent = i + 1;
+    const [sm, b, em] = li.children[1].children;
+    sm.textContent = s.stage; b.textContent = s.title; em.textContent = s.st === 'run' ? '进行中' : s.st === 'fail' ? '✗ 失败' : s.st === 'ok' && s.cls !== 'result' && s.res ? '✓' : '';
+    if (s === open) {
+      const add = (cls, text) => { const p = el('p', cls); p.textContent = text; li.appendChild(p); };
+      if (s.desc) add('desc', s.desc);
+      if (s.res) add('res', `${s.st === 'fail' ? '✗' : '✓'} ${s.res}`);
+      const par = s.cls === 'impact' ? '' : parOf(s.mech);
+      if (par) add('par', par);
+      li.appendChild(el('div', 'step-chart'));
+    }
+    if (!stepSeen.has(s.id)) { stepSeen.add(s.id); if (!document.hidden) li.classList.add('new'); }
+    li.title = s === open ? '点击定位到这一步的位置' : '点击展开这一步，并定位到它的位置';
+    li.onclick = () => { userMoved(); openId = s.id; drawnSig = ''; if (s.comp != null) { twin.setStory(storyOf(s)); focusStep(s, true); } uiAcc = 1; };
+    box.appendChild(li);
+  });
+  if (grew) box.scrollTop = box.scrollHeight;
+  return open;
+}
+
+// 曲线：只显示展开那一步对应的一张。横轴是注入后的时间，曲线上的圆点编号是用到这张曲线的步骤
+function renderStepChart(list, open) {
+  const ep = sim.ep, host = $('#steps .step-chart');
+  if (!open || !open.chart || !host) { stepChart = null; return; }
+  if (!stepChart || stepChart.id !== open.chart) {
+    const def = chartDef(open.chart);
+    if (!def) { stepChart = null; return; }
+    stepChart = { id: open.chart, chart: new Chart(host, { ...def, legend: 'short' }) }; pSnap = null;
+  } else if (stepChart.chart.el.parentNode !== host) host.appendChild(stepChart.chart.el);
+  // 处置完成几秒后把这段曲线定格，便于对照；再次注入时重新开始
   let hist = sim.hist, end = sim.t;
   const done = ep.state === 'recovered' || ep.state === 'contained', doneT = ep.state === 'recovered' && ep.conRec == null ? ep.redRec : ep.conRec ?? ep.redRec;
-  if (done) {
-    if (!pSnap && sim.t > ep.start + doneT + 6) pSnap = { end: sim.t, t: hist.t.slice(), data: Object.fromEntries(pCharts.flatMap((c) => c.series.map((s) => [s.key, (hist.data[s.key] || []).slice()]))) };
+  if (done && !pendingStep()) {
+    if (!pSnap && sim.t > ep.start + doneT + 6) pSnap = { end: sim.t, t: hist.t.slice(), data: Object.fromEntries(Object.entries(hist.data).filter(([k]) => /^(v|load|soc)_ups_/.test(k) || /^(freq|flow|tfws|thr|step|ideal|lat)_/.test(k)).map(([k, v]) => [k, v.slice()])) };
     if (pSnap) { hist = pSnap; end = pSnap.end; }
   } else pSnap = null;
-  const t1 = Math.max(ep.start + 20, end + 1.5), t0 = Math.max(ep.start - 4, t1 - 86, hist.t[0] || 0);
-  const marks = [];
-  for (const e of sim.events) if (e.phase === 'fault') marks.push({ t: e.t + sim.t0, label: '故障', color: '#d93a3a' });
-  // 竖线只留三类：故障、监控发现、业务恢复
-  const det = chipStages.find((s) => s.id === 'detect');
-  if (det) marks.push({ t: det.t, label: '发现', color: '#8a5cd6' });
-  if (done && ep.hit && ep.svcRec != null) marks.push({ t: ep.start + ep.svcRec, label: '恢复', color: '#2f9e5b' });
-  for (const c of pCharts) c.draw(hist, { t0, t1, zero: ep.start, marks });
+  const t1 = Math.max(ep.start + 10, end + 1), t0 = Math.max(ep.start - 4, t1 - 86, hist.t[0] || 0);
+  const pins = list.map((s, i) => ({ s, n: i + 1 })).filter((x) => x.s.chart === open.chart).map((x) => ({ t: x.s.t, n: x.n, color: CLS_COLOR[x.s.cls], cur: x.s === open }));
+  stepChart.chart.draw(hist, { t0, t1, zero: ep.start, pins });
 }
-$('#btn-curve').onclick = () => { curveOn = !curveOn; $('#btn-curve').classList.toggle('on', curveOn); updateProcessCharts(); };
 
+let evShown = 0, evReset = -1;
 function updateStory() {
   const box = $('#events');
-  if (shownReset !== sim.resetCount || sim.events.length < shown) { shownReset = sim.resetCount; shown = 0; lastEvent = null; box.innerHTML = ''; chipKey = ''; chipItems = []; chipStages = []; stgSeen.clear(); stgEp = -1; }
-  for (; shown < sim.events.length; shown++) {
-    const e = sim.events[shown];
+  if (evReset !== sim.resetCount || sim.events.length < evShown) { evReset = sim.resetCount; evShown = 0; box.innerHTML = ''; }
+  for (; evShown < sim.events.length; evShown++) {
+    const e = sim.events[evShown];
     const row = el('div', 'ev', `<time>T+${e.t.toFixed(1)}s</time><i></i><span></span>`); row.dataset.p = e.phase;
     row.lastChild.textContent = e.msg; row.title = '点击定位到相关设备';
     row.onclick = () => locate(e.comp);
     box.appendChild(row);
-    if (e.phase !== 'info') lastEvent = e;
     if (!box.classList.contains('hidden')) box.scrollTop = box.scrollHeight;
   }
   if (!sim.events.length) { $('#story').classList.add('hidden'); return; }
   $('#story').classList.remove('hidden');
+  syncSteps();
   const ep = sim.ep, hurt = ep.hit && ep.svcRec == null;
   $('#story-title').textContent = ep.faults.length ? (ep.faults.length > 1 ? `${ep.faults.length} 个故障：${ep.faults[ep.faults.length - 1]} 等` : ep.faults[0]) : '等待注入';
   const pill = $('#story-state');
   const [st, text] = ep.state === 'none' ? ['standby', '即将注入'] : ep.state === 'recovered' ? ['ok', '已完全恢复'] : ep.state === 'contained' ? ['ok', ep.hit ? '业务已恢复 · 故障件已隔离' : '业务无感 · 故障件已隔离'] : hurt ? ['fault', '业务受影响'] : ['warn', ep.hit ? '业务已恢复 · 冗余未恢复' : '业务无感 · 冗余降级'];
   pill.dataset.st = st; pill.textContent = text;
-  $('#clock').textContent = `T+${sim.clock.toFixed(1)}s`;
-  renderChips();
-  updateProcessCharts();
-  const now = $('#now');
-  if (ep.state === 'recovered' || ep.state === 'contained') {
-    now.dataset.p = 'recover';
-    now.lastChild.textContent = `实测结果：${ep.hit ? `业务降级 ${sec(ep.degr)} 后恢复，最低吞吐 ${(ep.minSla * 100).toFixed(1)}%（全园区平均）` : '业务全程无感'}；`
-      + (ep.state === 'recovered' ? `冗余已恢复，用时 ${sec(ep.redRec)}` : '故障件已隔离，系统在降级冗余下运行，等待更换（不计入本次处置）');
-  } else if (lastEvent) { now.dataset.p = lastEvent.phase; now.lastChild.textContent = lastEvent.msg; }
-  else { now.dataset.p = 'info'; now.lastChild.textContent = ''; }
-  now.lastChild.title = now.lastChild.textContent;
+  const byId = new Map(steps.map((s) => [s.id, s])), list = shown.map((id) => byId.get(id)).filter(Boolean);
+  renderStepChart(list, renderSteps(list));
 }
 
 // ---------- 选中对象（设备 / 机柜内单元 / 业务）----------
@@ -601,24 +692,43 @@ function renderInspector(rebuild) {
 
 // ---------- 主循环 ----------
 function refresh() {
-  updateKpis(); updateNav(); updateStory(); updateScale(); renderInspector(false); director(); refreshLib(false);
-  twin.setInset($('#story').classList.contains('hidden') ? 0 : $('#story').offsetHeight + 10);
+  updateKpis(); updateNav(); updateStory(); updateScale(); renderInspector(false); refreshLib(false);
+  // 右侧的过程面板和底部的曲线占掉一部分画面：3D 的画面中心相应移开
+  twin.setInset(0, $('#story').classList.contains('hidden') ? 0 : $('#story').offsetWidth + 10);
   const open = $('#drawer').classList.contains('open');
   if (open) updateImpact();
   for (const c of charts) if (open || jobCharts.includes(c)) c.draw(sim.hist);
 }
 twin.onView(twin.view);
 let last = performance.now(), acc = 0, uiAcc = 1;
-function frame(now) {
-  const real = Math.min(0.1, (now - last) / 1000); last = now;
+const dwellBar = $('#dwell i');
+// 推进一小段时间：有还没讲到的步骤时仿真定格，等上一步停留够了再讲下一步；没有时仿真正常往前走
+function tick(real) {
   if (!paused) {
-    acc += real * speed;
-    for (let n = 0; acc >= 0.05 && n < 24; n++) { sim.step(0.05); acc -= 0.05; }
-    if (randomOn) { randomAcc += real * speed; if (randomAcc > 9) { randomAcc = 0; sim.injectRandom(); } }
+    storyClock += real * speed;
+    syncSteps();
+    if (!stepMode) while (pendingStep()) revealStep();
+    else if (pendingStep() && storyClock >= nextReveal) revealStep();
+    if (!pendingStep()) {
+      acc += real * speed;
+      for (let n = 0; acc >= 0.05 && n < 24; n++) {
+        sim.step(0.05); acc -= 0.05;
+        if (stepMode && syncSteps() && pendingStep()) { acc = 0; break; }
+      }
+      if (randomOn) { randomAcc += real * speed; if (randomAcc > 9) { randomAcc = 0; sim.injectRandom(); } }
+    }
+    const k = stepMode && pendingStep() ? Math.max(0, Math.min(1, (nextReveal - storyClock) / STEP_DWELL)) : 0;
+    if (k !== tick.k) { tick.k = k; dwellBar.style.transform = `scaleX(${k.toFixed(3)})`; }
   }
   twin.update(real);
+}
+function frame(now) {
+  const real = Math.min(0.1, (now - last) / 1000); last = now;
+  tick(real);
   uiAcc += real;
   if (uiAcc > 0.2) { uiAcc = 0; refresh(); }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+// 调试辅助：按固定步长推进 sec 秒（浏览器标签页在后台被限速时使用）。和正常运行走同一条路径，逐步讲解的定格也照常生效
+window.ff = (sec = 0) => { for (let i = 0, n = Math.round(sec / 0.05); i < n; i++) tick(0.05); refresh(); };

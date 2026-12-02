@@ -80,6 +80,17 @@ export class Twin {
     this.hovBox = new THREE.Box3Helper(new THREE.Box3(), 0x20262d);
     this.hovBox.material.transparent = true; this.hovBox.material.opacity = 0.75;
     this.selBox.visible = this.hovBox.visible = false; this.scene.add(this.selBox, this.hovBox);
+    // 故障过程当前讲到的这一步：设备上的蓝色圆环；任务倒换时源超节点（灰框）和目标超节点（蓝框）
+    this.story = null;
+    this.storyRing = new THREE.Mesh(new THREE.TorusGeometry(1, 0.022, 8, 64).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x2f8cf0, transparent: true, depthWrite: false, toneMapped: false }));
+    this.storyRing.visible = false; this.scene.add(this.storyRing);
+    this.storyBox = [0x7b848d, 0x2f8cf0].map((c) => { const b = new THREE.Box3Helper(new THREE.Box3(), c); b.visible = false; this.scene.add(b); return b; });
+    // 源 / 目标超节点各罩一个半透明的体块，上方一块大标牌：角色、编号、当前状态和进度
+    this.storyFill = [0x8a929b, 0x2f8cf0].map((c) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(9.3, 3.3, 5.3), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.1, depthWrite: false, toneMapped: false }));
+      m.visible = false; m.renderOrder = 4; this.scene.add(m); return m;
+    });
+    this.storyTags = ['源超节点', '目标超节点'].map((cap) => { const t = this.tag(this.scene, 'story-tag', `<small>${cap}</small><b></b><span></span><i><u></u></i>`, 0, 0, 0); t.o.visible = false; return t; });
 
     this.bindPointer();
     this.resize();
@@ -361,7 +372,7 @@ export class Twin {
       this.tokens[id] = { g, mat, lmat, el: card.el, card: card.o, meta: card.el.lastChild, init: false };
     }
     // 倒换连线：源超节点 → 目标超节点的弧线（最多同时 6 条）；准备阶段虚线，切换阶段实线
-    this.arcMat = [0.5, 1].map((op) => new LineMaterial({ color: STATUS_COLOR.active, linewidth: 3, transparent: true, opacity: op, depthTest: false, dashed: op < 1, dashSize: 2.2, gapSize: 1.6 }));
+    this.arcMat = [0.5, 1].map((op) => new LineMaterial({ color: STATUS_COLOR.active, linewidth: 5, transparent: true, opacity: op, depthTest: false, dashed: op < 1, dashSize: 2.2, gapSize: 1.6 }));
     for (let i = 0; i < 6; i++) {
       const geo = new LineGeometry(); geo.setPositions(new Float32Array(33 * 3));
       const line = new Line2(geo, this.arcMat[1]); line.visible = false; line.renderOrder = 5; line.frustumCulled = false;
@@ -539,6 +550,9 @@ export class Twin {
 
   select(id) { this.selected = id; this.labelAcc = 1; this.onSelect(id); }
 
+  // 故障过程当前这一步对应的对象：{ id: 设备 / 机柜内单元 / 业务, from, to: 倒换的源和目标超节点 }
+  setStory(s) { this.story = s || null; this.labelAcc = 1; }
+
   setLayer(key, on) {
     if (key === 'business') this.bizOn = on;
     for (const n of this.sys[key]) n.visible = on;
@@ -559,8 +573,8 @@ export class Twin {
 
   // 取景距离：上方留出顶栏，下方留出故障过程条占掉的高度
   fit(needW, needH) {
-    const k = this.fitK || { w: 1, h: 0.54, k: 0.69 }, H = this.container.clientHeight || 900;
-    return Math.max(needW / k.w, needH / Math.max(k.k * 0.42, k.h - (k.k * (this.insetT || 0)) / H));
+    const k = this.fitK || { w: 1, h: 0.54, k: 0.69 }, H = this.container.clientHeight || 900, W = this.container.clientWidth || 1600;
+    return Math.max(needW / (k.w * Math.max(0.5, 1 - (this.insetRT || 0) / W)), needH / Math.max(k.k * 0.42, k.h - (k.k * (this.insetT || 0)) / H));
   }
 
   setView(v) {
@@ -645,15 +659,18 @@ export class Twin {
 
   // 把几个超节点一起放进画面（业务倒换时：源和目标）；已经都在画面里就不动。俯视模式下不自动移动镜头
   frameSns(ids) {
-    if (this.top) return;
     const sns = ids.map((id) => this.sim.sns[id]), b = bldOf(sns[0].pod), R = this.roots[b];
-    const xs = sns.filter((s) => bldOf(s.pod) === b).map((s) => podLX(s.pod) + SN_POS[s.k][0]);
-    const lo = Math.min(...xs), hi = Math.max(...xs), mid = (lo + hi) / 2, dist = this.fit(hi - lo + 44, 66);
-    const target = this.world(R, mid, 24, 1, 0, 0), half = (this.dist * (this.fitK ? this.fitK.w : 1)) / 2;
-    const t = this.controls.target, lx = (t.x - R.x) * R.cos - (t.z - R.z) * R.sin;
-    if (this.view.bld === b && R.eT === 1 && this.view.level !== 'campus' && lo > lx - half * 0.8 && hi < lx + half * 0.8 && this.dist > 60) return;
+    // 俯视：同一个 POD 就看这个 POD 的平面，跨 POD 看整栋楼的平面
+    if (this.top) {
+      const same = sns.every((s) => s.pod === sns[0].pod);
+      if (same ? !(this.view.level === 'pod' && this.view.pod === sns[0].pod) : !(this.view.level === 'building' && this.view.bld === b)) { if (same) this.focusPod(sns[0].pod); else this.building(b); }
+      return;
+    }
+    // 透视：镜头压到 IT 机房这一层，只框住这几个超节点，源和目标各占画面一侧
+    const here = sns.filter((s) => bldOf(s.pod) === b), xs = here.map((s) => podLX(s.pod) + SN_POS[s.k][0]), zs = here.map((s) => SN_POS[s.k][1]);
+    const lo = Math.min(...xs), hi = Math.max(...xs), mid = (lo + hi) / 2, zmid = (Math.min(...zs) + Math.max(...zs)) / 2, dist = this.fit(hi - lo + 36, 22);
     this.closeCabinet(); this.setActive(b);
-    this.go(target, dist, this.dirOf(R, DIR_IN));
+    this.go(this.wT(R, mid, 1.6, zmid, 1), dist, this.dirOf(R, DIR_SN), 2.4);
     const pods = [...new Set(sns.map((s) => s.pod))];
     this.setView({ level: pods.length > 3 ? 'building' : 'pod', bld: b, pod: pods.length > 3 ? null : sns[0].pod, sn: null, rack: null });
   }
@@ -702,10 +719,11 @@ export class Twin {
   }
 
   // 画面底部被面板（故障过程条）占掉的高度：把画面中心上移一半，主体不被面板挡住
-  setInset(px) { this.insetT = px; }
+  // right：右侧被故障过程面板占掉的宽度，画面中心相应左移
+  setInset(px, right = 0) { this.insetT = px; this.insetRT = right; }
   applyInset() {
-    const w = this.container.clientWidth, h = this.container.clientHeight, y = Math.round(this.inset || 0);
-    if (y > 1) this.camera.setViewOffset(w, h, 0, y / 2, w, h); else { this.camera.clearViewOffset(); this.camera.updateProjectionMatrix(); }
+    const w = this.container.clientWidth, h = this.container.clientHeight, y = Math.round(this.inset || 0), x = Math.round(this.insetR || 0);
+    if (y > 1 || x > 1) this.camera.setViewOffset(w, h, x / 2, y / 2, w, h); else { this.camera.clearViewOffset(); this.camera.updateProjectionMatrix(); }
   }
 
   // ---------- 每帧更新 ----------
@@ -721,9 +739,10 @@ export class Twin {
       }
     }
     this.updateGauges(T);
-    if (Math.abs((this.insetT || 0) - (this.inset || 0)) > 0.5) {
-      const d = this.insetT - (this.inset || 0);
-      this.inset = (this.inset || 0) + (Math.abs(d) < 2 ? d : d * Math.min(1, dt * 4)); this.applyInset();
+    if (Math.abs((this.insetT || 0) - (this.inset || 0)) > 0.5 || Math.abs((this.insetRT || 0) - (this.insetR || 0)) > 0.5) {
+      const d = (this.insetT || 0) - (this.inset || 0), dr = (this.insetRT || 0) - (this.insetR || 0);
+      this.inset = (this.inset || 0) + (Math.abs(d) < 2 ? d : d * Math.min(1, dt * 4));
+      this.insetR = (this.insetR || 0) + (Math.abs(dr) < 2 ? dr : dr * Math.min(1, dt * 4)); this.applyInset();
     }
 
     // 设备内部视图的开合与状态
@@ -784,17 +803,36 @@ export class Twin {
 
   // 设备状态 → 逐实例颜色；故障设备加红色扩散光环（远景也能一眼找到）
   updateInst(T, dt) {
-    const thermal = this.viewMode === 'thermal';
+    const thermal = this.viewMode === 'thermal', sim = this.sim;
     const pulse = Math.round((0.5 + 0.5 * Math.sin(T * 9)) * 6) / 6;
+    // 正在接管业务的超节点（倒换目标）：机柜染蓝。任务迁走后腾空的超节点：机柜变灰
+    const takeSn = new Set();
+    for (const j of sim.jobs) {
+      if ((j.state === 'checkpoint' || j.state === 'scaling') && j.target) takeSn.add(j.target);
+      else if (j.state === 'migrating' && j.from && j.from !== j.sn) takeSn.add(j.sn);
+    }
+    // 目标超节点加载检查点的进度：机柜一个个点亮
+    const loadK = new Map();
+    for (const j of sim.jobs) if (j.state === 'migrating' && j.from && j.from !== j.sn && j.total > 0) loadK.set(j.sn, 1 - j.timer / j.total);
+    const hot = this.story && this.story.from;   // 故障过程正在讲的源超节点：降频着色加重
     for (const b of this.instB.values()) {
       if (b.dirtyM) { b.dirtyM = false; for (const o of [b.body, b.led, ...b.deco]) o.instanceMatrix.needsUpdate = true; }
       if (b.root.bld && b.f < 3 && b.root.e <= 0.01) continue;
       const base = KIND[b.kind].color, isRack = b.kind === 'rack';
       let dirty = false, psuDirty = false;
       for (const v of b.items) {
-        const st = v.comp.status;
+        const st = v.comp.status, iso = st === 'fault' && v.comp.isolated;
+        const tk = v.comp.tk, age = tk != null ? sim.t - tk : 99, taking = st !== 'fault' && ((age >= 0 && age < 10) || v.comp.takeover);
+        const snO = isRack || b.kind === 'ic' ? sim.sns[v.comp.sn] : null;
         let lc, bc;
-        if (isRack && thermal && st !== 'fault') {
+        if (iso) { lc = 0x596370; bc = mix(base, 0x7f868d, 0.8); }                                  // 已隔离的故障设备：变灰，不再闪红
+        else if (snO && snO.out != null && !snO.job && (st === 'standby' || st === 'ok' || st === 'warn')) { lc = 0x596370; bc = mix(base, 0xaab1b8, 0.55); }   // 任务已迁走：变灰
+        else if (snO && takeSn.has(snO.id) && st !== 'fault' && st !== 'off') {   // 倒换目标：染蓝；加载检查点时按进度逐柜点亮
+          const k = loadK.get(snO.id), lit = k == null || !isRack ? null : v.comp.idx < k * 16;
+          lc = lit ? STATUS_COLOR.ok : STATUS_COLOR.active; bc = mix(base, 0x2f8cf0, lit == null ? 0.3 : lit ? 0.62 : 0.14);
+        } else if (isRack && snO && snO.id === hot && st === 'warn' && !thermal) { lc = STATUS_COLOR.warn; bc = mix(base, 0xf5a020, 0.42); }
+        else if (taking && !isRack) { lc = STATUS_COLOR.active; bc = mix(base, 0x2f8cf0, 0.3); }      // 接管负载的设备：高亮
+        else if (isRack && thermal && st !== 'fault') {
           const k = Math.round(clamp01((v.comp.temp - 40) / 60) * 40) / 40;
           lc = _c2.setHSL(0.62 * (1 - k), 1, 0.5).getHex(); bc = mix(base, lc, 0.7);
         } else {
@@ -810,7 +848,7 @@ export class Twin {
           const pk = (on && a ? (bb ? 1 : 2) : 0) * 3 + (on && bb ? (a ? 1 : 2) : 0);
           if (pk !== v.pk) { v.pk = pk; b.psu[0].setColorAt(v.idx, _c.setHex(PSU_COL[0][(pk / 3) | 0])); b.psu[1].setColorAt(v.idx, _c.setHex(PSU_COL[1][pk % 3])); psuDirty = true; }
         }
-        if (st === 'fault') {
+        if (st === 'fault' && !iso) {
           if (!v.beacon) {
             v.beacon = new THREE.Mesh((this._bg ||= new THREE.TorusGeometry(1, 0.045, 6, 40).rotateX(Math.PI / 2)), new THREE.MeshBasicMaterial({ color: 0xe5383b, transparent: true, depthWrite: false, toneMapped: false }));
             v.beacon.position.set(v.x, v.y + 0.3, v.z); b.body.parent.add(v.beacon);
@@ -818,8 +856,8 @@ export class Twin {
           const k = (T * 0.8) % 1;
           v.beacon.visible = true; v.beacon.scale.setScalar(Math.min(v.ring, 9) * (1.1 + k * 1.6)); v.beacon.material.opacity = (1 - k) * 0.85;
         } else if (v.beacon) v.beacon.visible = false;
-        // 刚接管负载的设备（备机投入、另一路供电接管、主备倒换…）：蓝色光环收拢 10 秒
-        const tk = v.comp.tk, age = tk != null ? this.sim.t - tk : 99;
+        // 刚接管负载的设备（备机投入、另一路供电接管、主备倒换…）：蓝色光环收拢 10 秒；独自带负载期间一直保持高亮和标注
+        if (taking !== !!v.taking && !(age >= 0 && age < 10)) { v.taking = taking; this.labelAcc = 1; }
         if (age >= 0 && age < 10 && st !== 'fault') {
           if (!v.halo) {
             v.halo = new THREE.Mesh((this._bg ||= new THREE.TorusGeometry(1, 0.045, 6, 40).rotateX(Math.PI / 2)), new THREE.MeshBasicMaterial({ color: 0x2f8cf0, transparent: true, depthWrite: false, toneMapped: false }));
@@ -828,11 +866,29 @@ export class Twin {
           const k = (T * 0.9) % 1;
           v.halo.visible = true; v.halo.scale.setScalar(Math.min(v.ring, 9) * (2.4 - k * 1.3)); v.halo.material.opacity = (0.25 + 0.75 * k) * Math.min(1, (10 - age) / 2);
           if (!v.taking) { v.taking = true; this.labelAcc = 1; }
-        } else if (v.halo && v.halo.visible) { v.halo.visible = false; v.taking = false; this.labelAcc = 1; }
+        } else if (v.halo && v.halo.visible) { v.halo.visible = false; v.taking = taking; this.labelAcc = 1; }
       }
       if (dirty) { b.led.instanceColor.needsUpdate = true; b.body.instanceColor.needsUpdate = true; }
       if (psuDirty) for (const o of b.psu) o.instanceColor.needsUpdate = true;
     }
+    // 故障过程当前这一步的对象：设备上套一个呼吸的圆环；倒换时给源 / 目标超节点画框
+    const sid = this.story && this.story.id != null ? String(this.story.id).split('/')[0] : null, sv = sid && this.vis[sid], ring = this.storyRing;
+    if (sv && this.isVisible(sv.batch.body) && sv.sy > 0.5 && !(sv.comp.status === 'fault' && !sv.comp.isolated)) {
+      const par = sv.batch.body.parent; if (ring.parent !== par) par.add(ring);
+      ring.position.set(sv.x, sv.y + 0.36, sv.z);
+      ring.scale.setScalar(Math.min(sv.ring, 9) * (1.02 + 0.06 * Math.sin(T * 4)));
+      ring.material.color.setHex(sv.comp.isolated ? 0x6b747d : 0x2f8cf0); ring.material.opacity = 0.75 + 0.25 * Math.sin(T * 4);
+      ring.visible = true;
+    } else ring.visible = false;
+    [this.story && this.story.from, this.story && this.story.to].forEach((id, i) => {
+      const box = this.storyBox[i], fill = this.storyFill[i], tag = this.storyTags[i], sn = id && sim.sns[id], R = sn && this.roots[bldOf(sn.pod)];
+      if (!sn || R.e < 0.5) { box.visible = fill.visible = false; tag.o.visible = false; return; }
+      const [cx, cz] = SN_POS[sn.k];
+      box.box.setFromCenterAndSize(this.world(R, podLX(sn.pod) + cx, 1.5, cz, 1, R.e, _a), _s.set(9.3, 3.3, 5.3)); box.visible = true;
+      fill.position.copy(_a); fill.rotation.y = R.rot || 0; fill.visible = true;
+      fill.material.opacity = i === 1 && takeSn.has(sn.id) ? 0.1 + 0.06 * Math.sin(T * 5) : 0.09;
+      tag.o.position.set(_a.x, _a.y + 3.0, _a.z);
+    });
     // 冷却塔风机
     for (const b of this.fanB) {
       for (const v of b.items) {
@@ -925,8 +981,8 @@ export class Twin {
       p.x += dx * ease; p.z += dz * ease; p.y = _v.y + Math.min(4, far * 0.2);
       const moving = far > 0.5, sel = this.selected === j.id;
       const inHere = this.view.level === 'rack' && j.sn === this.view.sn;   // 已在这个超节点的设备内部：不再罩任务框，避免挡视线
-      tk.g.visible = R.e > 0.3 && !inHere && (j.status !== 'ok' || moving || sel);
-      tk.card.visible = tk.g.visible && (j.state !== 'running' || moving || sel);
+      tk.g.visible = R.e > 0.3 && !inHere && (j.status !== 'ok' || moving || sel || (this.story && this.story.id === j.id));
+      tk.card.visible = tk.g.visible && (j.state !== 'running' || moving || sel) && !(this.story && this.story.job === j.id && this.story.from);   // 故障过程在讲这个业务的倒换时，用源 / 目标两块标牌代替
       tk.card.position.y = 3.4 + (sn.k > 2 ? 2.6 : 0); tk.card.position.z = Math.sign(cz) * 3.4 * R.pl * R.cos;
       const col = STATUS_COLOR[j.status];
       tk.mat.color.setHex(col); tk.lmat.color.setHex(col);
@@ -951,7 +1007,7 @@ export class Twin {
     this.arcs.forEach((arc, i) => {
       const L = links[i];
       if (!L || !this.bizOn) { arc.line.visible = arc.dot.visible = false; arc.key = ''; return; }
-      const A = end(L[0], _a), B = end(L[1], _b), h = 5 + A.distanceTo(B) * 0.22;
+      const A = end(L[0], _a), B = end(L[1], _b), h = 3.5 + A.distanceTo(B) * 0.07;
       const at = (k, out) => out.set(A.x + (B.x - A.x) * k, A.y + (B.y - A.y) * k + 4 * h * k * (1 - k), A.z + (B.z - A.z) * k);
       const key = `${L[0]}>${L[1]}|${A.y.toFixed(1)}|${B.y.toFixed(1)}`;
       if (key !== arc.key) {
@@ -1022,6 +1078,7 @@ export class Twin {
     else if (sn.healthy < n) { why = `${sn.healthy}/${n} 柜可用`; st = 'warn'; }
     else if (sn.icUp < sn.ics.length) { why = `互联 ${sn.icUp}/${sn.ics.length}`; st = 'warn'; }
     else if (sn.cdu.flow < 0.9) { why = `冷却流量 ${pctS(sn.cdu.flow)}`; st = 'warn'; }
+    if (!j && !why && sn.out != null) return { text: '已迁出 · 空闲', st: 'off' };   // 任务倒换走以后腾空的超节点
     if (!why && sn.iso.size) why = `${128 - sn.iso.size}/128 节点`;
     if (!why && j && j.dirty && j.dirty.uf.detected) why = '进度被污染';
     // 没有进入这个超节点时只标编号和异常原因（业务名靠悬停看）；整个 POD 共同的原因（功率封顶、失电）由 POD 的一条标注统一说明
@@ -1030,7 +1087,7 @@ export class Twin {
       return { text: podWide ? '' : why || (j ? '' : '热备'), st: st === 'ok' && sn.iso.size ? 'warn' : st };
     }
     const base = j ? j.name : why ? '空闲' : '热备';
-    const live = j && this.view.level === 'sn' && this.view.sn === sn.id ? (j.kind === 'train' ? ` · step ${Math.floor(j.step).toLocaleString('en-US')} · ${Math.round(j.value).toLocaleString('en-US')} ${j.unit}` : ` · ${Math.round(j.value).toLocaleString('en-US')} QPS · P99 ${Math.round(j.latency)}ms`) : '';
+    const live = j && this.view.level === 'sn' && this.view.sn === sn.id ? (j.kind === 'train' ? ` · step ${Math.floor(j.step).toLocaleString('en-US')}` : ` · P99 ${Math.round(j.latency)}ms`) : '';
     return { text: (why ? `${base} · ${why}` : base) + live, st: st === 'ok' && sn.iso.size ? 'warn' : st };
   }
 
@@ -1051,9 +1108,9 @@ export class Twin {
       this.labelOf(v).visible = true;
       // 标注尽量短：故障只写"故障"，接管只写接管后的关键数；完整读数在选中或悬停时才给
       v.metricEl.textContent = v.id === this.selected || !v.pod ? this.metricOf(comp)
-        : st === 'fault' ? (v.kind === 'rack' ? this.metricOf(comp) : '故障')
+        : st === 'fault' ? (v.kind === 'rack' ? this.metricOf(comp) : comp.isolated ? '已隔离' : '故障')
           : v.taking ? (comp.type !== 'ups' ? '接管' : comp.mode === 'battery' ? '锂电放电' : `接管 · 负载 ${Math.round((comp.load / UPS_CAP) * 100)}%`) : this.metricOf(comp);
-      if (v.taking && st !== 'fault') v.el.dataset.st = 'active'; else v.el.dataset.st = st;
+      if (v.taking && st !== 'fault') v.el.dataset.st = 'active'; else v.el.dataset.st = st === 'fault' && comp.isolated ? 'off' : st;
     }
 
     for (const B of BUILDINGS) {
@@ -1075,8 +1132,11 @@ export class Twin {
         if (show) { t.el.firstChild.textContent = pod.name; t.el.lastChild.textContent = txt[p] || ''; t.el.dataset.st = pod.health; }
         for (const sn of pod.sns) {
           const s = this.snTags[sn.id], j = sn.job && sim.jobs.find((x) => x.id === sn.job), tk = j && this.tokens[j.id];
-          const info = this.snText(sn, j), abn = info.st === 'warn' || info.st === 'fault';   // 空闲且不可用的超节点不单独标，POD 标签已说明
-          const on = mine && open && lv !== 'rack' && lv !== 'campus' && !(this.top && lv === 'building') && ((lv === 'pod' && p === vw.pod) || (lv === 'sn' && sn.id === vw.sn) || abn) && !(tk && tk.card.visible);
+          const info = this.snText(sn, j), abn = info.st === 'warn' || info.st === 'fault' || (!j && sn.out != null);   // 空闲且不可用的超节点不单独标，POD 标签已说明
+          // 倒换的目标超节点：标出它接管了哪个业务
+          const inStory = this.story && this.story.job && (this.story.from === sn.id || this.story.to === sn.id);   // 这两个超节点由故障过程的大标牌来标
+          const on = mine && open && lv !== 'rack' && lv !== 'campus' && !(this.top && lv === 'building') && ((lv === 'pod' && p === vw.pod) || (lv === 'sn' && sn.id === vw.sn) || abn) && !(tk && tk.card.visible) && !inStory
+            && !(this.story && this.story.job && !info.text);   // 讲倒换时，其余超节点不再标编号，画面只留源和目标
           s.o.visible = on;
           if (on) { s.el.firstChild.textContent = sn.id; s.el.lastChild.textContent = info.text; s.el.dataset.st = info.st; s.el.classList.toggle('sel', lv === 'sn' && sn.id === vw.sn); }
         }
@@ -1093,9 +1153,28 @@ export class Twin {
       if (!tk.card.visible) continue;
       tk.el.dataset.st = j.status; tk.el.classList.toggle('sel', this.selected === j.id);
       tk.meta.textContent = j.state === 'checkpoint' ? `保存检查点 → ${j.target}` : j.state === 'scaling' ? `扩容 → ${j.target}`
-        : j.state === 'migrating' ? (j.kind === 'train' ? 'CKPT 回滚 · 加载检查点' : j.from && j.from !== j.sn ? `倒换 → ${j.sn}` : '重启中') : j.state === 'down' ? '中断' : j.state === 'incident' && j.inc ? `${j.inc.cur.name}中` : `吞吐 ${Math.round(j.thr * 100)}%`;
+        : j.state === 'migrating' ? (j.kind === 'train' ? 'CKPT 回滚 · 加载检查点' : j.from && j.from !== j.sn ? `倒换 → ${j.sn}` : '重启中') : j.state === 'down' ? '中断' : j.state === 'incident' && j.inc ? `${j.inc.cur.name}中` : j.kind === 'train' ? (j.speed > 0.05 && j.speed < 0.97 ? `step 耗时 ×${(1 / j.speed).toFixed(1)}` : '') : `P99 ${Math.round(j.latency)}ms`;
     }
 
+    // 故障过程的源 / 目标超节点标牌：角色、编号、当前在做什么；保存 / 加载检查点时带进度条
+    const sty = this.story, sj = sty && sty.job ? sim.jobs.find((x) => x.id === sty.job) : null;
+    [sty && sty.from, sty && sty.to].forEach((id, i) => {
+      const t = this.storyTags[i], sn = id && sim.sns[id];
+      if (!sn || !sj || lv === 'rack' || lv === 'campus' || this.roots[bldOf(sn.pod)].e < 0.5) { t.o.visible = false; return; }
+      t.o.visible = true;
+      const moved = sj.sn === sty.to, k = sj.total > 0 ? Math.max(0, Math.min(1, 1 - sj.timer / sj.total)) : 0;
+      let text, state, prog = -1;
+      if (i === 0) {
+        if (moved) { state = 'off'; text = '任务已迁出'; }
+        else if (sj.state === 'checkpoint') { state = 'warn'; text = '保存检查点'; prog = k; }
+        else { state = 'warn'; const slow = sj.kind === 'train' ? (sj.speed > 0.05 && sj.speed < 0.97 ? `step 耗时 ×${(1 / sj.speed).toFixed(1)}` : '训练变慢') : `P99 ${Math.round(sj.latency)}ms`; text = sn.freq < 0.97 ? `NPU 降频 ${pctS(sn.freq)} · ${slow}` : slow; }
+      } else if (!moved) { state = 'standby'; text = sj.state === 'checkpoint' || sj.state === 'scaling' ? '热备 · 准备接管' : '热备'; }
+      else if (sj.state === 'migrating') { state = 'active'; prog = k; text = `${sj.kind === 'train' ? '加载检查点' : '重建副本'} ${Math.round(k * 100)}%`; }
+      else { state = 'ok'; text = `${sj.name} 运行中`; }
+      t.el.children[1].textContent = sn.id; t.el.children[2].textContent = text; t.el.dataset.st = state;
+      t.el.lastChild.style.display = prog >= 0 ? '' : 'none';
+      if (prog >= 0) t.el.lastChild.firstChild.style.width = `${Math.round(prog * 100)}%`;
+    });
     this.insideAlert();
     if (this.hov) this.renderTip();
   }

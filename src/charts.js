@@ -21,14 +21,15 @@ export class Chart {
       const item = document.createElement('span');
       // 紧凑图例：名字太长时只留色块和当前值，名字放到悬停提示里
       const short = this.legend2 === 'short' && s.label.length > 6 && series.length > 1;
-      item.innerHTML = `<i style="background:${s.color || SERIES_COLORS[i]}"></i>${short ? '' : s.label + ' '}<em></em>`;
+      item.innerHTML = `<i style="background:${s.dash ? `repeating-linear-gradient(90deg, ${s.color || SERIES_COLORS[i]} 0 3px, transparent 3px 5px)` : s.color || SERIES_COLORS[i]}"></i>${short ? '' : s.label + ' '}<em></em>`;
       item.title = s.label;
       this.legend.appendChild(item);
       return item.querySelector('em');
     });
   }
 
-  // range = { t0, t1, zero, marks: [{ t, label, color }] }：按时间画一段过程（横轴 T+秒，竖线标出事件）；不传则画整个滚动窗口
+  // range = { t0, t1, zero, marks: [{ t, label, color }], pins: [{ t, n, color, cur }] }：按时间画一段过程（横轴 T+秒）；不传则画整个滚动窗口
+  // marks 是带文字的竖线；pins 是曲线上方带步骤编号的小圆点（只有 cur 那一个带一条浅竖线），用来把曲线和步骤对上
   draw(hist, range = null) {
     const cv = this.canvas, dpr = Math.min(devicePixelRatio || 1, 2);
     const w = cv.clientWidth, h = cv.clientHeight;
@@ -51,7 +52,7 @@ export class Chart {
     let gmin = this.auto ? lo : this.min, gmax = this.auto ? hi : this.max;
     if (range && !this.auto) { gmin = Math.min(gmin, lo); gmax = Math.max(gmax, Math.ceil(hi / 10) * 10); hi = Math.max(hi, gmax); }
     const pad = (hi - lo) * 0.06; lo -= pad; hi += pad;
-    const L = 30, R = 4, T = range ? 13 : 4, B = range ? 13 : 4;
+    const L = 30, R = 4, T = range ? (range.pins ? 17 : 13) : 4, B = range ? 13 : 4;
     const X = range
       ? (i) => L + ((ht[i] - range.t0) / (range.t1 - range.t0)) * (w - L - R)
       : (i, n) => L + ((this.window - n + i) / (this.window - 1)) * (w - L - R);
@@ -63,7 +64,7 @@ export class Chart {
       g.font = '9px system-ui'; g.textBaseline = 'alphabetic'; g.textAlign = 'center'; g.fillStyle = 'rgba(96,106,118,0.9)';
       for (let s = 0; range.zero + s < range.t1; s += stepT) { const x = xt(range.zero + s); if (x > L + 6) g.fillText(s ? `+${s}s` : '注入', x, h - 2); }
       const used = [[], []];
-      for (const mk of range.marks) {
+      for (const mk of range.marks || []) {
         if (mk.t < range.t0 || mk.t > range.t1) continue;
         const x = xt(mk.t), half = mk.label.length > 1 ? 10 : 5;
         g.strokeStyle = mk.color; g.globalAlpha = 0.5; g.lineWidth = 1;
@@ -93,11 +94,30 @@ export class Chart {
     }
     this.series.forEach((s, i) => {
       const d = hist.data[s.key]; if (!d || !d.length) return;
-      g.strokeStyle = s.color || SERIES_COLORS[i]; g.lineWidth = 1.5; g.lineJoin = 'round';
+      g.strokeStyle = s.color || SERIES_COLORS[i]; g.lineWidth = s.dash ? 1.2 : 1.8; g.lineJoin = 'round';
+      g.setLineDash(s.dash ? [4, 3] : []);
       g.beginPath();
       for (let k = k0; k < d.length; k++) { const x = X(k, d.length), y = Yv(d[k]); k > k0 ? g.lineTo(x, y) : g.moveTo(x, y); }
-      g.stroke();
+      g.stroke(); g.setLineDash([]);
       this.vals[i].textContent = d[d.length - 1].toFixed(this.digits);
     });
+    if (range && range.pins) {
+      const xt = (t) => L + ((t - range.t0) / (range.t1 - range.t0)) * (w - L - R);
+      const rows = [[], []];
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      for (const p of range.pins) {
+        if (p.t < range.t0 || p.t > range.t1) continue;
+        const x = Math.max(L + 7, Math.min(w - R - 7, xt(p.t)));
+        if (p.cur) { g.strokeStyle = p.color; g.globalAlpha = 0.55; g.lineWidth = 1; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x, T); g.lineTo(x, h - B); g.stroke(); g.setLineDash([]); g.globalAlpha = 1; }
+        // 挨得太近的编号放到第二行
+        const row = rows[0].some((ux) => Math.abs(ux - x) < 14) ? 1 : 0;
+        if (row && rows[1].some((ux) => Math.abs(ux - x) < 14)) continue;
+        rows[row].push(x);
+        const y = 7 + row * 14, r = p.cur ? 6.5 : 5.5;
+        g.fillStyle = '#fff'; g.beginPath(); g.arc(x, y, r + 1.5, 0, Math.PI * 2); g.fill();
+        g.fillStyle = p.color; g.globalAlpha = p.cur ? 1 : 0.8; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); g.globalAlpha = 1;
+        g.fillStyle = '#fff'; g.font = '600 9px system-ui'; g.fillText(String(p.n), x, y + 0.5);
+      }
+    }
   }
 }

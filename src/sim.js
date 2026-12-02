@@ -6,7 +6,7 @@
 // 这是因果模型而不是脚本动画：故障注入任意部件后，影响沿 供电→机柜→NPU→业务 或 冷却→温度→NPU→业务 自动传播。
 // 时间为压缩时间（真实世界的分钟级过程被压缩到秒级）。
 
-import { FAULT_MODES, MODE, MODE_OF_TYPE, MECHANISMS, MECH, tDemo } from './library.js';
+import { FAULT_MODES, MODE, MODE_OF_TYPE, MECHANISMS, MECH, tDemo, fmtReal } from './library.js';
 import { workloadMethods, parseUnit, JOB_STATE, NODES_PER_SN } from './workload.js';
 
 const UNIT_AT = ['core', 'npu', 'node', 'opt', 'l1', 'rack', 'job'];   // 注入位置在计算柜内部的故障模式
@@ -29,7 +29,7 @@ const RACK_IDLE = 35;        // kW，计算柜空载功耗
 const RACK_DYN = 105;        // kW，满频满载动态功耗（峰值 140kW 液冷机柜）
 const IC_POWER = 20;         // kW，互联柜功耗
 export const UPS_CAP = 7200; // kW，单路 UPS 系统容量（3×2.4MW 电力模块；POD 峰值约 9.3MW，单路不足以承载峰值 → 需功率封顶）
-const UPS_UNSTABLE = 4;      // s，UPS 故障后电压波动持续时间（随后保护隔离）
+const UPS_UNSTABLE = 0.5;    // s，UPS 故障后电压波动持续时间（随后保护隔离）
 const BAT_AUTONOMY = 70;     // s，锂电满载后备时间（压缩时间）
 const BAT_RECHARGE = 60;
 const GEN_START = 8;         // s，柴发启动时间
@@ -58,6 +58,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rnd = (a) => (Math.random() * 2 - 1) * a;
 const pct = (v) => `${Math.round(v * 100)}%`;
 const pad2 = (n) => String(n).padStart(2, '0');
+const num = (n) => n.toLocaleString('en-US');
 
 const FAULT_DESC = {
   utility: '市电中断',
@@ -182,7 +183,7 @@ export class Sim {
       }
       for (let k = 1; k <= SN_PER_POD; k++) {
         const id = `${p}-${k}`;
-        const sn = Object.assign((this.sns[id] ||= {}), { id, pod: p, k, name: `超节点 ${id}`, racks: [], ics: [], freq: 1, temp: 45, power: 0, healthy: RACKS_PER_SN, job: null, net: 1, reconv: 0, icUp: ICS_PER_SN });
+        const sn = Object.assign((this.sns[id] ||= {}), { id, pod: p, k, name: `超节点 ${id}`, racks: [], ics: [], freq: 1, temp: 45, power: 0, healthy: RACKS_PER_SN, job: null, net: 1, reconv: 0, icUp: ICS_PER_SN, out: null });
         sn.cdu = C(`cdu_${p}_${k}`, `CDU ${id}`, 'cdu', 'cooling', { pod: p, sn: id, flow: 1, short: `CDU ${id}` });
         sn.pumps = [1, 2].map((n) => C(`cdu_${p}_${k}_p${n}`, `CDU ${id} 泵${n}`, 'pump', 'cooling',
           { pod: p, sn: id, speed: 0.5, boost: 0, boosted: false, short: `泵${n}` }));
@@ -241,7 +242,7 @@ export class Sim {
   schedule(delay, fn) { this.timers.push({ at: this.t + delay, fn }); }
 
   beginEpisode(name, pod, layer = 'compute') {
-    if (this.ep.state !== 'ongoing') { this.ep = this.newEpisode(); this.ep.state = 'ongoing'; this.ep.start = this.t; }
+    if (this.ep.state !== 'ongoing') { this.ep = this.newEpisode(); this.ep.state = 'ongoing'; this.ep.start = this.t; for (const j of this.jobs || []) j.ideal = j.step; }
     this.ep.faults.push(name);
     if (pod) { this.ep.pods.add(pod); this.ep.pod ||= pod; }
     this.ep.layer ||= layer;
@@ -291,7 +292,8 @@ export class Sim {
     this.log('fault', c.id, `${c.name}：${m ? m.name : FAULT_DESC[c.type] || '故障'}`, m ? { mode: m.id } : null);
     // 监控发现：动环 / 冷站群控 / 网管等监控系统在几秒内告警并定位到故障设备
     const mon = MONITOR[c.type];
-    if (mon) { const seq = c.faultSeq; this.schedule(tDemo(MECH['D-FAC'].real), () => { if (c.fault && c.faultSeq === seq) { this.hit('D-FAC', true); this.log('action', c.id, `${mon[0]}告警：${c.name} ${mon[1]}，定位到故障设备`, { mech: 'D-FAC' }); } }); }
+    // 定位之后故障设备退出运行（3D 里变灰）；UPS 由自己的保护断路器隔离，见 stepPower
+    if (mon) { const seq = c.faultSeq; this.schedule(tDemo(MECH['D-FAC'].real), () => { if (c.fault && c.faultSeq === seq) { this.hit('D-FAC', true); c.isolated = true; this.log('action', c.id, `监控告警：${mon[0]}告警（${mon[1]}），定位到 ${c.short || c.name}`, { mech: 'D-FAC', join: 'fault' }); } }); }
     if (this.on('M-REPAIR')) { const seq = c.faultSeq; this.schedule(tDemo(MECH['M-REPAIR'].real), () => { if (c.fault && c.faultSeq === seq) { this.hit('M-REPAIR', true); this.repair(c.id, '已现场更换'); } }); }
     return c;
   }
@@ -301,7 +303,7 @@ export class Sim {
     if (!c) return;
     if (c.type === 'rack') { for (const uf of c.uf.filter((x) => !x.cleared && x.path.startsWith(path))) this.repairUnit(uf, how); return; }
     if (!c.fault) return;
-    c.fault = false;
+    c.fault = false; c.isolated = false;
     this.log('recover', c.id, `${c.name} ${how}`, how.includes('更换') ? { mech: 'M-REPAIR' } : null);
   }
 
@@ -406,11 +408,11 @@ export class Sim {
           if (u.mode !== 'unstable' && u.mode !== 'fault') { u.mode = 'unstable'; u.timer = UPS_UNSTABLE; }
           else if (u.mode === 'unstable') {
             u.timer -= dt;
-            if (u.timer <= 0) { u.mode = 'fault'; this.log('action', u.id, `${u.name} 保护动作：输出断路器跳闸，故障 UPS 被隔离`); }
+            if (u.timer <= 0) { u.mode = 'fault'; u.isolated = true; this.log('action', u.id, `保护动作：UPS-${u.side} 输出断路器跳闸，已从母线上隔离`, u.fault ? { story: '故障隔离', cls: 'protect', join: 'fault' } : null); }
           }
         } else {
           if (u.mode === 'unstable' || u.mode === 'fault') {
-            u.mode = inputOK ? 'online' : 'battery';
+            u.mode = inputOK ? 'online' : 'battery'; u.isolated = false;
             this.log('recover', u.id, `${u.name} 重新并网，${u.side} 路母线恢复供电`);
           }
           if (inputOK) {
@@ -440,6 +442,7 @@ export class Sim {
       // POD 供电与功率封顶：单路 UPS 容量不足以承载 POD 负载时，BMC 按比例限制 NPU 频率
       const feeds = pod.upss.filter((u) => u.feedOK);
       pod.feeds = feeds.length;
+      for (const u of pod.upss) u.takeover = feeds.length === 1 && u.feedOK;   // 独自带起全部负载的那一路（3D 里高亮）
       let idle = 0, dyn = 0;
       for (const r of pod.racks) {
         r.powered = feeds.length > 0;
@@ -455,7 +458,8 @@ export class Sim {
       this.edge(`feed1_${p}`, feeds.length === 1,
         () => {
           feeds[0].tk = this.t; this.hit('P-2N', true); this.hit('P-PSU', true);
-          this.log('action', feeds[0].id, `POD-${p} 机柜失去 ${lost} 路输入：电源框自动切到 ${feeds[0].side} 路，${feeds[0].name} 接管全部负载，负载率 ${pct(loadK / 2)} → ${pct(loadK)}（2N → N）`, { mech: 'P-PSU' });
+          this.log('action', feeds[0].id, `电源框切换：${lost} 路失电，POD-${p} 的机柜电源框自动切到 ${feeds[0].side} 路，IT 不断电。UPS-${feeds[0].side} 独自带全部负载，负载率 ${pct(loadK / 2)} → ${pct(loadK)}`
+            + (loadK > 1 ? `，超过额定容量：靠短时过载能力最多撑 ${fmtReal(loadK <= 1.25 ? 600 : 60)}，超时会跳闸${this.on('I-PCAP') ? '' : '。功率封顶已关闭，没有机制把负载降下来'}` : ''), { mech: 'P-PSU' });
         },
         () => feeds.length === 2 && this.log('recover', pod.upss[0].id, `POD-${p} 恢复 A/B 双路供电，每套 UPS 负载率回到 ${pct(loadK)}，2N 冗余恢复`));
       this.edge(`feed0_${p}`, feeds.length === 0,
@@ -465,21 +469,23 @@ export class Sim {
       const over = feeds.length === 1 && loadK > 1.0;
       pod.ovl = over ? pod.ovl + dt : 0;
       this.edge(`ovl_${p}`, over,
-        () => this.log('impact', feeds[0].id, `${feeds[0].name} 过载 ${pct(loadK)}：超过额定容量，靠短时过载能力继续供电（约 ${ovlLimit(loadK).toFixed(0)}s 后保护跳闸）${this.on('I-PCAP') ? '' : '；功率封顶已关闭，没有机制把负载降下来'}`, { mech: 'P-OVL' }),
-        () => { if (feeds.length === 1) { this.hit('P-OVL', true); this.log('recover', feeds[0].id, `${feeds[0].name} 负载回落到 ${pct(loadK)}，过载解除`); } });
+        () => this.log('impact', feeds[0].id, `UPS 过载：UPS-${feeds[0].side} 负载率 ${pct(loadK)}，超过额定容量。靠短时过载能力最多撑 ${fmtReal(loadK <= 1.25 ? 600 : 60)}，超时跳闸，整个 POD 掉电${this.on('I-PCAP') ? '' : '。功率封顶已关闭，没有机制把负载降下来'}`, { mech: 'P-OVL', flow: 'run', hide: true }),
+        () => { if (feeds.length === 1) { this.hit('P-OVL', true); this.log('recover', feeds[0].id, `过载解除：UPS-${feeds[0].side} 负载率回落到 ${pct(loadK)}，没有跳闸`, { mech: 'P-OVL', flow: 'done', hide: true }); } });
       if (over && pod.ovl > ovlLimit(loadK)) {
         feeds[0].tripped = true; pod.ovl = 0;
         this.hit('P-OVL', false);
         if (pod.capFreq < 0.999) this.hit('I-PCAP', false);
-        this.log('impact', feeds[0].id, `${feeds[0].name} 过载保护跳闸`);
+        this.log('impact', feeds[0].id, `UPS-${feeds[0].side} 过载超时，保护跳闸`, { mech: 'P-OVL', flow: 'done', ok: false });
       }
       // 功率封顶：检测到过载 → 延迟下发限频 → 按斜率压低 NPU 频率；余量恢复后观察一段时间再逐步放开
+      // 事件挂在本 POD 最重要的那个训练任务所在的超节点上（故障过程跟着这个任务讲）
+      const hero = () => { const js = this.jobs.filter((j) => this.sns[j.sn].pod === p).sort((a, b) => (a.kind === 'train' ? 0 : 1) - (b.kind === 'train' ? 0 : 1) || a.prio - b.prio); return js.length ? this.sns[js[0].sn].racks[0].id : pod.racks[0].id; };
       if (!this.on('I-PCAP')) { pod.capFreq = 1; pod.capT = 0; pod.relT = 0; }
       else if (feeds.length) {
         if (need < pod.capFreq - 0.004) {
           pod.relT = 0; pod.capT += dt;
           if (pod.capFreq < 0.999 || pod.capT >= CAP_DETECT) {
-            if (pod.capFreq >= 0.999) this.log('action', pod.racks[0].id, `POD-${p} 功率封顶启动：检测到 ${feeds[0].name} 过载，向本 POD ${pod.racks.length * NPU_PER_RACK} 张 NPU 卡下发限频，目标 ${pct(need)}`, { mech: 'I-PCAP' });
+            if (pod.capFreq >= 0.999) this.log('action', (pod.capAt = hero()), `功率封顶启动：UPS-${feeds[0].side} 过载，功率封顶控制器向 POD-${p} 的 ${num(pod.racks.length * NPU_PER_RACK)} 张 NPU 卡下发限频，目标频率 ${pct(need)}，把负载压回额定以内`, { mech: 'I-PCAP', flow: 'run' });
             pod.capFreq = Math.max(need, pod.capFreq - dt * CAP_DOWN);
           }
         } else {
@@ -491,10 +497,10 @@ export class Sim {
       if (pod.capFreq >= 0.98 || !feeds.length) pod.capOK = false;
       else if (!pod.capOK && !over && Math.abs(pod.capFreq - need) < 0.02) {
         pod.capOK = true; this.hit('I-PCAP', true);
-        this.log('action', pod.racks[0].id, `POD-${p} 功率封顶到位：NPU 频率 ${pct(pod.capFreq)}，${feeds[0].name} 负载率 ${pct(loadK)}，不再过载`, { mech: 'I-PCAP' });
+        this.log('action', pod.capAt || pod.racks[0].id, `功率封顶到位：NPU 频率降到 ${pct(pod.capFreq)}，UPS-${feeds[0].side} 负载率回到 ${pct(loadK)}，不再过载`, { mech: 'I-PCAP', flow: 'done' });
       }
       this.edge(`capoff_${p}`, pod.capFreq < 0.98 && feeds.length > 0, null,
-        () => feeds.length > 0 && this.log('recover', pod.racks[0].id, `POD-${p} 功率余量恢复，功率封顶解除，NPU 恢复满频`));
+        () => feeds.length > 0 && this.log('recover', pod.racks[0].id, `功率封顶解除：POD-${p} 负载降到单路 UPS 容量以内（${feeds.length === 1 ? `UPS-${feeds[0].side} 负载率 ${pct(loadK)}` : '双路供电已恢复'}），NPU 恢复满频，留在本 POD 的业务恢复正常速度`));
     }
   }
 
@@ -764,7 +770,7 @@ export class Sim {
         put('temp_' + sn.id, sn.temp);
         put('flow_' + sn.id, sn.cdu.flow * 100);
       }
-      for (const j of this.jobs) { put('thr_' + j.id, j.thr * 100); if (j.kind === 'train') { put('loss_' + j.id, j.loss + (Math.random() - 0.5) * 0.05); put('step_' + j.id, j.step); } else { put('lat_' + j.id, j.latency); put('err_' + j.id, j.errRate * 100); } }
+      for (const j of this.jobs) { put('thr_' + j.id, j.thr * 100); if (j.kind === 'train') { put('loss_' + j.id, j.loss + (Math.random() - 0.5) * 0.05); put('step_' + j.id, j.step); put('ideal_' + j.id, j.ideal); } else { put('lat_' + j.id, j.latency); put('err_' + j.id, j.errRate * 100); } }
       put('sla', k.sla * 100);
       put('it', this.itPower / 1000);
       if (h.t.length > HIST_MAX) { h.t.shift(); for (const key in h.data) h.data[key].shift(); }
@@ -789,8 +795,8 @@ export class Sim {
       const rows = [['类型', train ? (job.prio >= 2 ? '同步训练（批处理）' : '同步训练') : '在线推理'], ['优先级', 'P' + job.prio], ['所在超节点', `${job.sn}（POD-${sn.pod}）`], ['状态', st]];
       if (train) rows.push(['训练进度', `step ${Math.floor(job.step).toLocaleString('en-US')}`], ['loss', job.loss.toFixed(3) + (job.dirty ? '（疑似被污染）' : '')],
         ['参与节点 / rank', `${NODES_PER_SN - sn.iso.size} / ${NODES_PER_SN} 节点 · ${(NODES_PER_SN - sn.iso.size) * 8} rank`], ['step 速度', pct(job.speed) + (job.speed < 0.97 ? '（被最慢的 rank 拖慢）' : '')],
-        ['吞吐', `${Math.round(job.value)} ${job.unit}（${pct(job.thr)}）`], ['最近检查点', `step ${Math.floor(job.ckptStep).toLocaleString('en-US')}${job.saving > 0 ? ' · 保存中' : ` · ${job.ckptT.toFixed(0)}s 前`}`], ['累计回滚', `${job.lostTotal} step`]);
-      else rows.push(['副本组', `${NODES_PER_SN - sn.iso.size} / ${NODES_PER_SN}`], ['吞吐', `${Math.round(job.value)} ${job.unit}（${pct(job.thr)}）`], ['P99 时延', `${Math.round(job.latency)} ms`], ['请求错误率', `${(job.errRate * 100).toFixed(1)}%`]);
+        ['最近检查点', `step ${Math.floor(job.ckptStep).toLocaleString('en-US')}${job.saving > 0 ? ' · 保存中' : ` · ${job.ckptT.toFixed(0)}s 前`}`], ['累计回滚', `${job.lostTotal} step`]);
+      else rows.push(['副本组', `${NODES_PER_SN - sn.iso.size} / ${NODES_PER_SN}`], ['P99 时延', `${Math.round(job.latency)} ms`], ['请求错误率', `${(job.errRate * 100).toFixed(1)}%`]);
       return { name: job.name, status: job.status, rows, injectable: false, layer: 'business', type: 'job', sn: job.sn, kind: job.kind };
     }
     if (!c) return null;
@@ -815,7 +821,7 @@ export class Sim {
           ['服务对象', sn.name], ['最高结温', `${sn.temp.toFixed(1)} °C`]);
         break;
       case 'pump': rows.push(['转速', pct(c.speed)], ['角色', c.boosted ? '升速接管' : '并联运行']); break;
-      case 'ic': rows.push(['所属', sn.name], ['在线互联柜', `${sn.icUp} / ${ICS_PER_SN}`], ['互联吞吐系数', pct(sn.net)]); break;
+      case 'ic': rows.push(['所属', sn.name], ['在线互联柜', `${sn.icUp} / ${ICS_PER_SN}`], ['互联带宽系数', pct(sn.net)]); break;
       case 'sto': rows.push(['角色', '检查点与数据集存储'], ['本 POD 存储', { ok: '4/4 在线，冗余正常', degraded: '降级运行（容忍 1 柜）', down: '不可用' }[pod.stoState]], ['纠删码', '4 柜，容忍 1 柜离线']); break;
       case 'mgmt': rows.push(['角色', pod.mgmts[pod.mgmtAct] === c ? '主用' : '备用'], ['本 POD 管理面', { ok: '正常', switch: '主备倒换中', down: '不可用' }[pod.ctl]], ['职责', '调度、健康检查、恢复编排']); break;
       case 'rack': {

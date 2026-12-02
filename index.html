@@ -74,22 +74,23 @@
   <!-- 选中设备（有选中时才出现） -->
   <aside id="inspector" class="glass hidden"></aside>
 
-  <!-- 故障过程（有事件时才出现）：因果链 + 当前事件，可展开全部事件 -->
+  <!-- 故障过程（有事件时才出现）：右侧一列分步说明，每一步出现后定格几秒，当前步骤下面是它对应的曲线；可展开全部事件 -->
   <section id="story" class="glass hidden">
     <div class="story-head">
-      <span class="story-cap">故障过程</span><b id="story-title"></b>
-      <i class="pill" id="story-state"></i>
-      <span class="grow"></span>
-      <span id="clock"></span>
+      <span class="story-cap">故障过程</span><i class="pill" id="story-state"></i>
+      <span class="grow"></span><span id="clock"></span>
+    </div>
+    <b id="story-title"></b>
+    <div class="story-ctl">
       <button id="btn-pause" title="暂停 / 继续（空格）">暂停</button>
       <div class="seg" id="speed"><button data-v="0.5">0.5×</button><button data-v="1" class="on">1×</button><button data-v="2">2×</button></div>
-      <button id="btn-curve" class="on" title="显示 / 收起过程曲线">曲线</button>
+      <button id="btn-step" class="on" title="逐步讲解：每出现一步，仿真定格几秒再继续；关掉后按仿真时间连续播放">逐步讲解</button>
+      <span class="grow"></span>
       <button id="btn-log">全部事件</button>
       <button id="btn-reset" title="结束并复位">复位</button>
     </div>
-    <div id="chips"></div>
-    <div id="pcharts" class="hidden"></div>
-    <div id="now"><i></i><span></span></div>
+    <div id="dwell"><i></i></div>
+    <ol id="steps"></ol>
     <div id="events" class="hidden"></div>
   </section>
 

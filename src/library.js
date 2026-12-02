@@ -85,7 +85,8 @@ export const MECHANISMS = [
   R('R-SPARE', 'protect', 'compute', '热备超节点', '8 个超节点（12.5%）不承载业务，随时可接收倒换过来的任务'),
   // 检测
   R('D-FAC', 'detect', 'power', '设施监控告警', '动环监控、冷站群控、网管、存储管理持续采集电压、流量、端口和心跳，设施故障约 2 秒内告警并定位到设备', { p: 1, real: 2 }),
-  R('D-SLA', 'detect', 'compute', '业务吞吐 / 时延监控', '持续比较每个业务的吞吐、时延和 SLA；低于 SLA 时告警，调度器据此决定是否倒换', { p: 1, real: 4 }),
+  R('D-SLA', 'detect', 'compute', '业务性能监控', '持续监控训练每个 step 的耗时和推理服务的时延；明显变慢、超出 SLA 时告警', { p: 1, real: 4 }),
+  R('D-DEGR', 'detect', 'compute', '集群劣化检测', '比较超节点内各 NPU 的频率和各 rank 的 step 耗时：整个超节点一起变慢（普遍降频、多个机柜不可用），而不是个别 rank 掉队，就判定为集群劣化。隔离节点解决不了，触发整任务倒换', { p: 1, real: 30 }),
   R('D-HARD', 'detect', 'compute', '中断检测（心跳 / 错误日志）', '中断类故障一定会被发现；10 秒内检出，超时兜底 60 秒', { p: 1, real: 10, late: 60, src: 'ReMAP D-HARD' }),
   R('D-SLOW', 'detect', 'compute', '亚健康检测', '比较各 rank 的 step 耗时找出掉队者；检出率 80%，5 分钟检出；漏检的要到 24 小时后才被发现', { toggle: true, p: 0.8, real: 300, late: 86400, src: 'ReMAP D-SLOW' }),
   R('D-SDC', 'detect', 'compute', '静默故障在线检测', '在线校验发现静默错误；检出率 90%，10 秒检出；漏检的要到 48 小时后（精度异常）才被发现', { toggle: true, p: 0.9, real: 10, late: 172800, src: 'ReMAP D-SDC' }),
@@ -94,9 +95,9 @@ export const MECHANISMS = [
   R('R-PROCESS', 'recover', 'compute', '进程重调度', '重新拉起进程并重新加载，成功后不回滚；现状成功率 30%，耗时 240 秒。硬件已坏时在原处重试必然失败', { toggle: true, p: 0.3, real: 240, src: 'ReMAP R-PROCESS' }),
   R('D-CLASSIFY', 'recover', 'compute', '故障分类与恢复动作匹配', '先判断故障是瞬态还是持续：硬件已坏时跳过重执行和进程重调度，直接隔离，不白费时间', { toggle: true, on: false, src: 'ReMAP D-RECOVERY-CLASSIFY' }),
   R('R-ELASTIC', 'recover', 'compute', '弹性恢复', '隔离故障资源所在的节点，重建通信域，任务在剩余节点上继续；成功率 99%，耗时 60 秒，之后回滚到检查点', { toggle: true, p: 0.99, real: 60, src: 'ReMAP R-ELASTIC' }),
-  R('R-MIGRATE', 'recover', 'compute', '任务倒换到热备超节点', '本超节点可用算力低于 SLA（功率封顶、过温、失电、无法弹性恢复）时，保存检查点后整任务倒换', { toggle: true, real: 240 }),
+  R('R-MIGRATE', 'recover', 'compute', '任务倒换到热备超节点', '判定集群劣化、超节点失电或故障无法就地隔离时，先保存检查点，再把整个任务倒换到热备超节点，在那里加载检查点继续', { toggle: true, real: 240 }),
   R('R-SDC', 'recover', 'compute', '静默故障干净 step 恢复', '已检出的静默故障从内存里的上一个干净 step 恢复，只重算被污染的几步，不回滚到检查点', { toggle: true, on: false, p: 0.9, real: 2, src: 'ReMAP R-SDC' }),
-  R('R-CKPT', 'recover', 'compute', 'CKPT 回滚', '从最近的检查点重新加载；成功率 99%，加载 10 分钟，再重算检查点之后的进度', { p: 0.99, real: 600, src: 'ReMAP R-CKPT' }),
+  R('R-CKPT', 'recover', 'compute', 'CKPT 回滚', '从最近的检查点重新加载，再重算检查点之后的进度；成功率 99%，加载 10 分钟。保存间隔 10 分钟，所以平均要重算 5 分钟', { p: 0.99, real: 600, src: 'ReMAP R-CKPT' }),
   R('R-MANUAL', 'recover', 'compute', '人工恢复', '自动恢复全部失败后人工诊断处理，4 小时', { real: 14400, src: 'ReMAP R-MANUAL' }),
   // 隔离与降级
   R('I-PCAP', 'contain', 'power', '功率封顶', '只剩一路 UPS 且过载时，约 4 秒内向本 POD 全部 NPU 下发限频，把负载压到这一路 UPS 额定容量的 95% 以内；余量恢复后再逐步放开。关闭后 UPS 过载超时跳闸，整个 POD 掉电', { toggle: true, real: 4 }),
@@ -105,7 +106,7 @@ export const MECHANISMS = [
   R('I-PRIO', 'contain', 'compute', '按优先级调度', 'P2 批处理容忍降级或排队，不和 P0 / P1 抢热备超节点；排队 10 秒后热备仍有 3 个以上空闲，才允许占用一个', { toggle: true }),
   R('I-LB', 'contain', 'compute', '推理副本摘除与重建', '健康检查发现副本失效后从负载均衡摘除，流量分到其余副本，再重建副本', { real: 10 }),
   // 检查点
-  R('C-CKPT', 'ckpt', 'storage', '周期检查点', '每 10 分钟保存一次，每次阻塞训练 4 秒', { real: 600, block: 4, src: 'ReMAP 默认场景' }),
+  R('C-CKPT', 'ckpt', 'storage', '周期检查点', '每 10 分钟保存一次，每次阻塞训练 4 秒（保存开销 0.66%）。任务倒换前会加存一次', { real: 600, block: 4, src: 'ReMAP 默认场景' }),
   R('C-FAST', 'ckpt', 'storage', 'CKPT 回滚优化', '保存间隔缩到 2 分钟，加载缩到 5 分钟，每次保存阻塞 0.1 秒', { toggle: true, on: false, real: 120, restore: 300, block: 0.1, src: 'ReMAP C-FAST' }),
   // 维护
   R('M-REPAIR', 'maint', 'mgmt', '现场维修更换', '故障硬件由现场更换，真实需要数小时，不属于一次故障的自动处置过程。默认关闭：故障件被隔离后系统在降级冗余下运行，可在设备上手动点"修复"模拟更换完成；打开后按压缩时间自动更换', { toggle: true, on: false, real: 7200 }),
