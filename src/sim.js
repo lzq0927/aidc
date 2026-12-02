@@ -242,7 +242,7 @@ export class Sim {
   schedule(delay, fn) { this.timers.push({ at: this.t + delay, fn }); }
 
   beginEpisode(name, pod, layer = 'compute') {
-    if (this.ep.state !== 'ongoing') { this.ep = this.newEpisode(); this.ep.state = 'ongoing'; this.ep.start = this.t; for (const j of this.jobs || []) j.ideal = j.step; }
+    if (this.ep.state !== 'ongoing') { this.ep = this.newEpisode(); this.ep.state = 'ongoing'; this.ep.start = this.t; for (const j of this.jobs || []) j.ideal = j.hw = j.step; }
     this.ep.faults.push(name);
     if (pod) { this.ep.pods.add(pod); this.ep.pod ||= pod; }
     this.ep.layer ||= layer;
@@ -770,7 +770,7 @@ export class Sim {
         put('temp_' + sn.id, sn.temp);
         put('flow_' + sn.id, sn.cdu.flow * 100);
       }
-      for (const j of this.jobs) { put('thr_' + j.id, j.thr * 100); if (j.kind === 'train') { put('loss_' + j.id, j.loss + (Math.random() - 0.5) * 0.05); put('step_' + j.id, j.step); put('ideal_' + j.id, j.ideal); } else { put('lat_' + j.id, j.latency); put('err_' + j.id, j.errRate * 100); } }
+      for (const j of this.jobs) { put('thr_' + j.id, j.thr * 100); if (j.kind === 'train') { put('loss_' + j.id, j.loss + (Math.random() - 0.5) * 0.05); put('step_' + j.id, j.step); put('ideal_' + j.id, j.ideal); put('prog_' + j.id, j.hw); put('stime_' + j.id, j.stime); } else { put('lat_' + j.id, j.latency); put('err_' + j.id, j.errRate * 100); } }
       put('sla', k.sla * 100);
       put('it', this.itPower / 1000);
       if (h.t.length > HIST_MAX) { h.t.shift(); for (const key in h.data) h.data[key].shift(); }

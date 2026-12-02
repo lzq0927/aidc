@@ -808,7 +808,7 @@ export class Twin {
     // 正在接管业务的超节点（倒换目标）：机柜染蓝。任务迁走后腾空的超节点：机柜变灰
     const takeSn = new Set();
     for (const j of sim.jobs) {
-      if ((j.state === 'checkpoint' || j.state === 'scaling') && j.target) takeSn.add(j.target);
+      if (j.state === 'scaling' && j.target) takeSn.add(j.target);
       else if (j.state === 'migrating' && j.from && j.from !== j.sn) takeSn.add(j.sn);
     }
     // 目标超节点加载检查点的进度：机柜一个个点亮
@@ -995,7 +995,7 @@ export class Twin {
   updateArcs(T) {
     const sim = this.sim, links = [];
     for (const j of sim.jobs) {
-      if ((j.state === 'checkpoint' || j.state === 'scaling') && j.target) links.push([j.sn, j.target, 0]);
+      if (j.state === 'scaling' && j.target) links.push([j.sn, j.target, 0]);
       else if (j.state === 'migrating' && j.from && j.from !== j.sn) links.push([j.from, j.sn, 1]);
     }
     const end = (id, out) => {
@@ -1152,7 +1152,7 @@ export class Twin {
       const tk = this.tokens[j.id];
       if (!tk.card.visible) continue;
       tk.el.dataset.st = j.status; tk.el.classList.toggle('sel', this.selected === j.id);
-      tk.meta.textContent = j.state === 'checkpoint' ? `保存检查点 → ${j.target}` : j.state === 'scaling' ? `扩容 → ${j.target}`
+      tk.meta.textContent = j.state === 'scaling' ? `扩容 → ${j.target}`
         : j.state === 'migrating' ? (j.kind === 'train' ? 'CKPT 回滚 · 加载检查点' : j.from && j.from !== j.sn ? `倒换 → ${j.sn}` : '重启中') : j.state === 'down' ? '中断' : j.state === 'incident' && j.inc ? `${j.inc.cur.name}中` : j.kind === 'train' ? (j.speed > 0.05 && j.speed < 0.97 ? `step 耗时 ×${(1 / j.speed).toFixed(1)}` : '') : `P99 ${Math.round(j.latency)}ms`;
     }
 
@@ -1166,10 +1166,9 @@ export class Twin {
       let text, state, prog = -1;
       if (i === 0) {
         if (moved) { state = 'off'; text = '任务已迁出'; }
-        else if (sj.state === 'checkpoint') { state = 'warn'; text = '保存检查点'; prog = k; }
         else { state = 'warn'; const slow = sj.kind === 'train' ? (sj.speed > 0.05 && sj.speed < 0.97 ? `step 耗时 ×${(1 / sj.speed).toFixed(1)}` : '训练变慢') : `P99 ${Math.round(sj.latency)}ms`; text = sn.freq < 0.97 ? `NPU 降频 ${pctS(sn.freq)} · ${slow}` : slow; }
-      } else if (!moved) { state = 'standby'; text = sj.state === 'checkpoint' || sj.state === 'scaling' ? '热备 · 准备接管' : '热备'; }
-      else if (sj.state === 'migrating') { state = 'active'; prog = k; text = `${sj.kind === 'train' ? '加载检查点' : '重建副本'} ${Math.round(k * 100)}%`; }
+      } else if (!moved) { state = 'standby'; text = sj.state === 'scaling' ? '热备 · 准备接管' : '热备'; }
+      else if (sj.state === 'migrating') { state = 'active'; prog = k; text = `${sj.kind === 'train' ? 'CKPT 回滚 · 加载检查点' : '重建副本'} ${Math.round(k * 100)}%`; }
       else { state = 'ok'; text = `${sj.name} 运行中`; }
       t.el.children[1].textContent = sn.id; t.el.children[2].textContent = text; t.el.dataset.st = state;
       t.el.lastChild.style.display = prog >= 0 ? '' : 'none';

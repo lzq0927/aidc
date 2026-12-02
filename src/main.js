@@ -343,7 +343,7 @@ function updateImpact() {
 // ---------- 故障过程：分步说明 ----------
 // 每一步都来自仿真里实际发生的事（故障、被触发的机制、恢复阶梯的每一级），按发生顺序逐个出现，不预告后面会发生什么。
 // "逐步讲解"打开时，每出现一步仿真就定格几秒；3D 镜头和高亮跟着当前这一步走，当前步骤下面显示它对应的那一张曲线。
-// 只讲主线：同一件事的几条记录并成一步（故障 + 保护隔离 + 监控告警；接管 + 过载；保存检查点 + 倒换），带 hide 的记录只进"全部事件"。
+// 只讲主线：同一件事的几条记录并成一步（故障 + 保护隔离 + 监控告警；接管 + 过载），带 hide 的记录只进"全部事件"。
 const INC_MECH = new Set(['D-HARD', 'R-REPLAY', 'R-PROCESS', 'R-ELASTIC', 'R-CKPT', 'R-MANUAL', 'R-SDC', 'I-LB', 'R-MIGRATE']);   // 恢复阶梯里的这些步骤由 incident 记录给出，事件里不带 flow 的不重复算
 const CLS_NAME = { fault: '故障', detect: '监控发现', protect: '冗余接管', degrade: '降级运行', impact: '业务影响', recover: '恢复', result: '结果' };
 const CLS_COLOR = { fault: '#d93a3a', detect: '#8a5cd6', protect: '#2b7fd9', degrade: '#d98613', impact: '#d98613', recover: '#2b7fd9', result: '#2f9e5b' };
@@ -377,7 +377,7 @@ function parOf(mech) {
     const load = F ? F.restore : R.real, every = F ? F.real : C.real;
     return `${F ? `${F.src}（CKPT 回滚优化已打开）` : src}：加载 ${fmtReal(load)}，成功率 ${pct(R.p)}；保存间隔 ${fmtReal(every)}，平均重算 ${fmtReal(every / 2)}`;
   }
-  if (mech === 'R-MIGRATE') return `${F ? F.src : C.src}：保存检查点阻塞训练 ${F ? F.block : C.block} 秒`;
+  if (mech === 'R-MIGRATE') return '';
   if (mech === 'P-PSU') return '本仿真模型：UPS 短时过载 125% 以内 10 分钟，150% 以内 1 分钟';
   const a = [];
   if (m.p != null && m.p < 1) a.push(`${m.cls === 'detect' ? '检出率' : '成功率'} ${pct(m.p)}`);
@@ -451,6 +451,7 @@ function chartIdOf(s) {
   const prog = (j) => (j ? (j.kind === 'train' ? 'step:' : 'lat:') + j.id : null);
   if (s.cls === 'result') return prog(job);
   if (s.mech === 'D-DEGR' && s.sn) return 'freq:' + s.sn;
+  if (job && s.mech === 'D-SLA' && job.kind === 'train') return 'stime:' + job.id;   // 训练变慢：直接看每个 step 的耗时
   if (job) return prog(job);
   if (s.cls === 'fault') {
     if (!c) return null;
@@ -480,8 +481,9 @@ function chartDef(id) {
     case 'freq': return { title: `NPU 频率 · 超节点 ${key}`, unit: '% 额定', min: 0, max: 100, series: [{ key: 'freq_' + key, label: 'NPU 频率' }] };
     case 'tfws': return { title: `一次侧供水温度 · POD-${key}`, unit: '°C', min: 20, max: 40, digits: 1, series: [{ key: 'tfws_' + key, label: '供水' }] };
     case 'flow': return { title: `CDU 二次侧流量 · 超节点 ${key}`, unit: '%', min: 0, max: 100, series: [{ key: 'flow_' + key, label: '流量' }] };
-    // 训练进度：实线是实际的 step，虚线是不出故障时本该到的 step。降频后每个 step 变慢，实线的斜率变平；停顿时实线走平
-    case 'step': return job && { title: `训练进度 · ${job.name}`, unit: 'step', auto: true, span: 60, series: [{ key: 'ideal_' + job.id, label: '不出故障时', color: '#98a0a8', dash: true }, { key: 'step_' + job.id, label: '实际进度', color: '#2b7fd9' }] };
+    // 训练进度：实线是实际进度，虚线是不出故障时本该到的进度，两条线之间涂色的部分就是落后的量。降频后每个 step 变慢，实线斜率变平；停顿期间实线走平，恢复后接着上升（按实际跑过的 step 累计，不画回滚时往回掉的那一下）
+    case 'step': return job && { title: `训练进度 · ${job.name}`, unit: 'step', auto: true, span: 24, series: [{ key: 'ideal_' + job.id, label: '不出故障时', color: '#98a0a8', dash: true }, { key: 'prog_' + job.id, label: '实际进度', color: '#2b7fd9' }], band: ['prog_' + job.id, 'ideal_' + job.id] };
+    case 'stime': return job && { title: `每个 step 的耗时 · ${job.name}`, unit: '% 正常值', min: 80, max: 160, series: [{ key: 'stime_' + job.id, label: 'step 耗时', color: '#d98613' }] };
     case 'lat': return job && { title: `P99 时延 · ${job.name}`, unit: 'ms', min: 0, max: 300, series: [{ key: 'lat_' + job.id, label: 'P99' }] };
   }
   return null;
@@ -577,11 +579,15 @@ function renderStepChart(list, open) {
   let hist = sim.hist, end = sim.t;
   const done = ep.state === 'recovered' || ep.state === 'contained', doneT = ep.state === 'recovered' && ep.conRec == null ? ep.redRec : ep.conRec ?? ep.redRec;
   if (done && !pendingStep()) {
-    if (!pSnap && sim.t > ep.start + doneT + 6) pSnap = { end: sim.t, t: hist.t.slice(), data: Object.fromEntries(Object.entries(hist.data).filter(([k]) => /^(v|load|soc)_ups_/.test(k) || /^(freq|flow|tfws|thr|step|ideal|lat)_/.test(k)).map(([k, v]) => [k, v.slice()])) };
+    if (!pSnap && sim.t > ep.start + doneT + 6) pSnap = { end: sim.t, t: hist.t.slice(), data: Object.fromEntries(Object.entries(hist.data).filter(([k]) => /^(v|load|soc)_ups_/.test(k) || /^(freq|flow|tfws|thr|step|ideal|prog|stime|lat)_/.test(k)).map(([k, v]) => [k, v.slice()])) };
     if (pSnap) { hist = pSnap; end = pSnap.end; }
   } else pSnap = null;
-  const t1 = Math.max(ep.start + 10, end + 1), t0 = Math.max(ep.start - 4, t1 - 86, hist.t[0] || 0);
-  const pins = list.map((s, i) => ({ s, n: i + 1 })).filter((x) => x.s.chart === open.chart).map((x) => ({ t: x.s.t, n: x.n, color: CLS_COLOR[x.s.cls], cur: x.s === open }));
+  // 每一步只看它自己那一段：从注入前几秒到下一步开始（当前步骤、最后一步看到此刻）。这样降频后变慢的那一段不会被后面长时间的停顿压扁
+  const next = list[list.indexOf(open) + 1];
+  let t1 = Math.max(ep.start + 5, end + 1);
+  if (next) t1 = Math.min(t1, Math.max(next.t, open.t1 ?? 0, open.t) + 1);
+  const t0 = Math.max(ep.start - 3, t1 - 86, hist.t[0] || 0);
+  const pins = list.map((s, i) => ({ s, n: i + 1 })).filter((x) => x.s.chart === open.chart && x.s.t <= t1).map((x) => ({ t: x.s.t, n: x.n, color: CLS_COLOR[x.s.cls], cur: x.s === open }));
   stepChart.chart.draw(hist, { t0, t1, zero: ep.start, pins });
 }
 

@@ -310,7 +310,7 @@ export const siteMethods = {
       const pts = L([[sx * 0.9, 2.95, 0.9, 1], [sx * 0.9, 2.95, sz * 2.4, 1], [cx, 2.95, sz * 2.4, 1], [cx, 2.95, cz, 1]]);
       const job = () => sn.job && sim.jobs.find((x) => x.id === sn.job);
       this.line(R, 'compute', pts, { r: 0.035, mat: m.tray2, color: 0x16b2f2, spacing: 0.9, speed: 5, state: () => { const j = job(); return { on: !!j && ((j.inc && j.inc.cur.mech === 'R-CKPT') || (j.state === 'migrating' && j.kind === 'train')), speed: 1 }; } });
-      this.flow(R, 'compute', [...pts].reverse(), { color: 0xf5b400, spacing: 0.9, speed: 5, state: () => { const j = job(); return { on: !!j && (j.saving > 0 || j.state === 'checkpoint'), speed: 1 }; } });
+      this.flow(R, 'compute', [...pts].reverse(), { color: 0xf5b400, spacing: 0.9, speed: 5, state: () => { const j = job(); return { on: !!j && j.saving > 0, speed: 1 }; } });
     }
 
     // POD 标签（跟随屋面，点击进入）
