@@ -15,6 +15,11 @@ const STEP_RATE = 4;                      // 满速时每仿真秒完成的 step
 const ckOf = (every, block, restore) => ({ every: tDemo(every), block: (tDemo(every) * block) / every, restore: tDemo(restore), real: { every, block, restore } });
 const CKPT = () => ckOf(MECH['C-CKPT'].real, MECH['C-CKPT'].block, MECH['R-CKPT'].real);
 const CKPT_FAST = () => ckOf(MECH['C-FAST'].real, MECH['C-FAST'].block, MECH['C-FAST'].restore);
+// 回滚：回到最近一次周期保存的进度。故障落在保存周期的哪个位置是随机的（平均在半个间隔处），仿真按这个任务实际的保存时刻算；
+// 加载检查点之后要把上次保存以来的进度重算一遍，重算完才算恢复。r = ckptRollback() 的返回值
+const mins = (sec) => fmtReal(Math.max(10, Math.round(sec / 10) * 10));
+const ckptWords = (ck, r) => `检查点每 ${fmtReal(ck.real.every)}保存一次，上一次是约 ${mins(r.ago)}前保存的。`
+  + (r.lost > 0 ? `加载检查点 ${fmtReal(ck.real.restore)}，再重算这段进度约 ${mins(r.redo)}，训练一共受影响约 ${mins(ck.real.restore + r.redo)}` : `加载检查点 ${fmtReal(ck.real.restore)}，没有要重算的进度`);
 // 回滚丢掉的 step 数折成真实时间（一个保存间隔内按线性折算）
 const lostText = (lost, ck) => (lost > 0 ? `丢失 ${lost} step（约 ${fmtReal(Math.max(10, Math.round(((lost / STEP_RATE / ck.every) * ck.real.every) / 10) * 10))}的训练进度）` : '不丢进度');
 const pct = (v) => `${Math.round(v * 100)}%`;
@@ -49,7 +54,7 @@ export const workloadMethods = {
   newJob(j, i) {
     const step = 600 + ((i * 977) % 5200);
     return { ...j, home: j.sn, state: 'running', target: null, from: null, timer: 0, degr: 0, degT: 0, degLogged: false, thr: 1, value: j.base, latency: 120, status: 'ok',
-      step, ideal: step, hw: step, stime: 100, total: 0, ckptStep: step, cleanStep: step, ckptClean: true, ckptT: (i * 3.7) % 11, saving: 0, dirty: null, inc: null, speed: 1, width: 1, errRate: 0, lostTotal: 0, ckptFail: false };
+      step, ideal: step, hw: step, stime: 100, total: 0, redo: 0, redo0: 0, ckptStep: step, cleanStep: step, ckptClean: true, ckptT: this.rand() * tDemo(MECH['C-CKPT'].real), saving: 0, dirty: null, inc: null, speed: 1, width: 1, errRate: 0, lostTotal: 0, ckptFail: false };
   },
 
   unitName(path) {
@@ -196,6 +201,13 @@ export const workloadMethods = {
       this.stage(j, 'R-MANUAL', tDemo(MECH['R-MANUAL'].real), true, this.on('R-MIGRATE') ? '没有可用的热备超节点' : '任务倒换已关闭'); return;
     }
     this.rollbackStage(j);
+  },
+
+  // 调度器发起的回滚：回到这个任务最近一次周期保存的进度，记下要重算的 step 数。返回 { lost: 丢的 step, ago: 上次保存距今（真实秒）, redo: 重算要花的时间（真实秒） }
+  ckptRollback(j, ck) {
+    const lost = Math.max(0, Math.floor(j.step - j.ckptStep)), k = ck.real.every / ck.every;
+    j.lostTotal += lost; j.step = j.ckptStep; j.redo = j.redo0 = lost;
+    return { lost, ago: j.ckptT * k, redo: (lost / STEP_RATE) * k };
   },
 
   // 任务换到另一个超节点：原超节点腾空（3D 里变灰），目标超节点接管（高亮）
@@ -396,11 +408,10 @@ export const workloadMethods = {
               const link = { from: j.sn, to: tgt };
               if (train) {
                 // 检查点是按固定间隔周期保存的（ReMAP：每 10 分钟一次）。倒换不会临时加存，只能回到最近一次保存的进度，那之后的 step 要重算
-                const lost = Math.floor(j.step - j.ckptStep), ago = Math.max(10, Math.round(((j.ckptT / ck.every) * ck.real.every) / 10) * 10);
                 this.moveJob(j, tgt); j.state = 'migrating'; j.timer = j.total = ck.restore; this.hit('R-MIGRATE', true);
-                j.lostTotal += lost; j.step = j.ckptStep; link.from = j.from;
+                const rb = this.ckptRollback(j, ck); link.from = j.from;
                 this.log('action', j.id, `任务倒换：把 ${j.name} 从超节点 ${j.from} 倒换到 POD-${this.sns[tgt].pod} 的热备超节点 ${tgt}，在那里从检查点恢复`, { mech: 'R-MIGRATE', flow: 'done', ...link });
-                this.log('action', j.id, `CKPT 回滚：在超节点 ${tgt} 加载最近一次检查点（检查点每 ${fmtReal(ck.real.every)}保存一次，这一次是约 ${fmtReal(ago)}前的）。加载需 ${fmtReal(ck.real.restore)}，期间训练停顿`, { mech: 'R-CKPT', flow: 'run', ...link });
+                this.log('action', j.id, `CKPT 回滚：在超节点 ${tgt} 回到最近一次检查点。${ckptWords(ck, rb)}`, { mech: 'R-CKPT', flow: 'run', ...link });
               } else {
                 j.state = 'scaling'; j.timer = j.total = 3.5;
                 this.log('action', j.id, `任务倒换：${j.name} 在超节点 ${j.sn} 容量不足，先在热备超节点 ${tgt} 拉起新副本，建好再切流量`, { mech: 'R-MIGRATE', flow: 'run', ...link });
@@ -428,7 +439,8 @@ export const workloadMethods = {
           const moved = j.from && j.from !== j.sn, link = moved ? { from: j.from, to: j.sn } : null;
           if (train) {
             this.hit('R-CKPT', true); j.ckptT = 0;
-            this.log('recover', j.id, `检查点加载完成：${j.name} 在超节点 ${j.sn} 继续训练`, { mech: 'R-CKPT', flow: 'done', ...link });
+            if (j.redo > 0) this.log('action', j.id, `检查点加载完成：${j.name} 在超节点 ${j.sn} 开始重算检查点之后的进度`, { mech: 'R-CKPT', hide: true });
+            else this.log('recover', j.id, `回滚完成：${j.name} 在超节点 ${j.sn} 继续训练`, { mech: 'R-CKPT', flow: 'done', ...link });
           } else if (moved) this.log('recover', j.id, `倒换完成：${j.name} 由超节点 ${j.sn} 承载，恢复服务；超节点 ${j.from} 腾空`, { mech: 'R-MIGRATE', flow: 'done', ...link });
           else this.log('recover', j.id, `${j.name} 原地重启完成，恢复服务`);
         }
@@ -442,18 +454,16 @@ export const workloadMethods = {
       if (tgt) {
         this.moveJob(j, tgt);
         j.state = 'migrating'; j.timer = j.total = train ? ck.restore : 5;
-        const lost = train ? Math.floor(j.step - j.ckptStep) : 0, link = { from: j.from, to: tgt };
-        if (train) { j.lostTotal += lost; j.step = j.ckptStep; }
+        const link = { from: j.from, to: tgt }, rb = train ? this.ckptRollback(j, ck) : null;
         // 训练：任务直接在热备超节点上重新拉起（这一步是瞬时的），随后的 CKPT 回滚才花时间；推理：重建副本需要时间，切完流量才算完成
         this.log('action', j.id, train
           ? `任务倒换：超节点 ${j.from} 不可用，${j.name}（P${j.prio}）换到 POD-${this.sns[tgt].pod} 的热备超节点 ${tgt} 重新拉起`
           : `任务倒换：超节点 ${j.from} 不可用，${j.name}（P${j.prio}）在热备超节点 ${tgt} 重建副本并切换流量`, { mech: 'R-MIGRATE', flow: train ? 'done' : 'run', ...link });
-        if (train) this.log('action', j.id, `CKPT 回滚：在超节点 ${tgt} 加载 step ${Math.floor(j.ckptStep)} 的检查点，需 ${fmtReal(ck.real.restore)}；故障前没来得及保存，${lostText(lost, ck)}`, { mech: 'R-CKPT', flow: 'run', ...link });
+        if (train) this.log('action', j.id, `CKPT 回滚：在超节点 ${tgt} 回到最近一次检查点。${ckptWords(ck, rb)}`, { mech: 'R-CKPT', flow: 'run', ...link });
       } else if (cap > 0.3) {
         j.from = j.sn; j.state = 'migrating'; j.timer = j.total = train ? ck.restore : 3; this.edges[`queue_${j.id}`] = false;
-        const lost = train ? Math.floor(j.step - j.ckptStep) : 0;
-        if (train) { j.lostTotal += lost; j.step = j.ckptStep; }
-        this.log('action', j.id, train ? `CKPT 回滚：超节点 ${j.sn} 恢复可用，${j.name} 原地加载 step ${Math.floor(j.ckptStep)} 的检查点，需 ${fmtReal(ck.real.restore)}；${lostText(lost, ck)}` : `调度器：超节点 ${j.sn} 恢复可用，${j.name} 原地重启`, train ? { mech: 'R-CKPT', flow: 'run' } : null);
+        const rb = train ? this.ckptRollback(j, ck) : null;
+        this.log('action', j.id, train ? `CKPT 回滚：超节点 ${j.sn} 恢复可用，${j.name} 原地回到最近一次检查点。${ckptWords(ck, rb)}` : `调度器：超节点 ${j.sn} 恢复可用，${j.name} 原地重启`, train ? { mech: 'R-CKPT', flow: 'run' } : null);
       } else if (j.prio >= 2 && this.on('I-PRIO')) {
         this.edge(`queue_${j.id}`, true, () => { this.hit('I-PRIO'); this.log('action', j.id, `调度策略：${j.name}（P${j.prio} 批处理）不抢占热备，排队等待超节点 ${j.sn} 恢复`, { mech: 'I-PRIO', hide: true }); });
       }
@@ -481,7 +491,11 @@ export const workloadMethods = {
             this.rejoin(j, cur);
           }
         } else {
-          j.step += STEP_RATE * j.speed * dt; j.hw += STEP_RATE * j.speed * dt; j.ckptT += dt;
+          j.step += STEP_RATE * j.speed * dt; j.ckptT += dt;
+          if (j.redo > 0) {
+            j.redo -= STEP_RATE * j.speed * dt;
+            if (j.redo <= 0) { j.redo = 0; this.log('recover', j.id, `回滚完成：检查点之后的进度已经重算完，${j.name} 回到故障前的进度，继续往前训练`, { mech: 'R-CKPT', flow: 'done', ...(j.from && j.from !== j.sn ? { from: j.from, to: j.sn } : null) }); }
+          }
           if (this.ep.state === 'none') j.ideal = j.step;   // 没有故障时两条线重合；故障期间"不出故障时的进度"按满速继续往前走，作为参照
           if (j.ckptT >= ck.every) {
             if (pod.stoState === 'down') { if (!j.ckptFail) { j.ckptFail = true; this.log('impact', j.id, `${j.name} 检查点保存失败：POD-${pod.id} 存储不可用，故障时将回滚更多进度`); } }
@@ -491,7 +505,7 @@ export const workloadMethods = {
       }
       if (this.ep.state !== 'none') j.ideal += STEP_RATE * dt;
       if (j.state === 'running' && j.speed > 0.05) j.stime = 100 / j.speed;   // 每个 step 的耗时（正常 = 100%）；停顿期间保持上一个值
-      if (this.ep.state === 'none') j.hw = j.step;   // 曲线上画的进度：按实际跑过的 step 累计，回滚时不往回掉，恢复后马上接着往上走
+      if (j.step > j.hw || this.ep.state === 'none') j.hw = j.step;   // 曲线上画的进度：已经达到过的最远位置。回滚时不往回掉，加载和重算期间走平，重算完接着上升
       j.value = j.thr * j.base;
       j.loss = 1.6 + 6 * Math.exp(-j.step / 4000) + (j.dirty ? Math.min(3, 0.012 * (j.step - j.dirty.step)) : 0);
     } else {
@@ -509,7 +523,7 @@ export const workloadMethods = {
       j.value = j.thr * j.base;
       if (j.state === 'running') this.rejoin(j, cur);
     }
-    j.status = j.state === 'down' ? 'fault' : j.state !== 'running' ? 'active' : j.thr < 0.9 || j.dirty ? 'warn' : 'ok';
+    j.status = j.state === 'down' ? 'fault' : j.state !== 'running' || j.redo > 0 ? 'active' : j.thr < 0.9 || j.dirty ? 'warn' : 'ok';   // 重算期间还没回到故障前的进度：仍算受影响
     if (j.state !== 'down') j.downT = 0;
 
     // 吞吐降级 / 恢复事件

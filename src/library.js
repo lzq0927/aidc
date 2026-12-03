@@ -97,7 +97,7 @@ export const MECHANISMS = [
   R('R-ELASTIC', 'recover', 'compute', '弹性恢复', '隔离故障资源所在的节点，重建通信域，任务在剩余节点上继续；成功率 99%，耗时 60 秒，之后回滚到检查点', { toggle: true, p: 0.99, real: 60, src: 'ReMAP R-ELASTIC' }),
   R('R-MIGRATE', 'recover', 'compute', '任务倒换到热备超节点', '判定集群劣化、超节点失电或故障无法就地隔离时，把整个任务倒换到热备超节点，在那里从最近一次检查点恢复（CKPT 回滚）', { toggle: true, real: 240 }),
   R('R-SDC', 'recover', 'compute', '静默故障干净 step 恢复', '已检出的静默故障从内存里的上一个干净 step 恢复，只重算被污染的几步，不回滚到检查点', { toggle: true, on: false, p: 0.9, real: 2, src: 'ReMAP R-SDC' }),
-  R('R-CKPT', 'recover', 'compute', 'CKPT 回滚', '从最近的检查点重新加载，再重算检查点之后的进度；成功率 99%，加载 10 分钟。保存间隔 10 分钟，所以平均要重算 5 分钟', { p: 0.99, real: 600, src: 'ReMAP R-CKPT' }),
+  R('R-CKPT', 'recover', 'compute', 'CKPT 回滚', '回到最近一次检查点：加载检查点 5 分钟，再重算检查点之后的进度；成功率 99%。保存间隔 10 分钟，故障落在周期里的位置是随机的，平均回到 5 分钟前，所以一次回滚平均影响 5 + 5 = 10 分钟', { p: 0.99, real: 300, src: 'ReMAP R-CKPT' }),
   R('R-MANUAL', 'recover', 'compute', '人工恢复', '自动恢复全部失败后人工诊断处理，4 小时', { real: 14400, src: 'ReMAP R-MANUAL' }),
   // 隔离与降级
   R('I-PCAP', 'contain', 'power', '功率封顶', '只剩一路 UPS 且过载时，约 4 秒内向本 POD 全部 NPU 下发限频，把负载压到这一路 UPS 额定容量的 95% 以内；余量恢复后再逐步放开。关闭后 UPS 过载超时跳闸，整个 POD 掉电', { toggle: true, real: 4 }),
@@ -107,7 +107,7 @@ export const MECHANISMS = [
   R('I-LB', 'contain', 'compute', '推理副本摘除与重建', '健康检查发现副本失效后从负载均衡摘除，流量分到其余副本，再重建副本', { real: 10 }),
   // 检查点
   R('C-CKPT', 'ckpt', 'storage', '周期检查点', '每 10 分钟保存一次，每次阻塞训练 4 秒（保存开销 0.66%）。回滚和倒换都只能回到最近一次保存的进度', { real: 600, block: 4, src: 'ReMAP 默认场景' }),
-  R('C-FAST', 'ckpt', 'storage', 'CKPT 回滚优化', '保存间隔缩到 2 分钟，加载缩到 5 分钟，每次保存阻塞 0.1 秒', { toggle: true, on: false, real: 120, restore: 300, block: 0.1, src: 'ReMAP C-FAST' }),
+  R('C-FAST', 'ckpt', 'storage', 'CKPT 回滚优化', '保存间隔缩到 2 分钟（平均重算 5 分钟 → 1 分钟），每次保存阻塞 0.1 秒；加载时间不变（5 分钟）', { toggle: true, on: false, real: 120, restore: 300, block: 0.1, src: 'ReMAP C-FAST' }),
   // 维护
   R('M-REPAIR', 'maint', 'mgmt', '现场维修更换', '故障硬件由现场更换，真实需要数小时，不属于一次故障的自动处置过程。默认关闭：故障件被隔离后系统在降级冗余下运行，可在设备上手动点"修复"模拟更换完成；打开后按压缩时间自动更换', { toggle: true, on: false, real: 7200 }),
 ];

@@ -1169,6 +1169,7 @@ export class Twin {
         else { state = 'warn'; const slow = sj.kind === 'train' ? (sj.speed > 0.05 && sj.speed < 0.97 ? `step 耗时 ×${(1 / sj.speed).toFixed(1)}` : '训练变慢') : `P99 ${Math.round(sj.latency)}ms`; text = sn.freq < 0.97 ? `NPU 降频 ${pctS(sn.freq)} · ${slow}` : slow; }
       } else if (!moved) { state = 'standby'; text = sj.state === 'scaling' ? '热备 · 准备接管' : '热备'; }
       else if (sj.state === 'migrating') { state = 'active'; prog = k; text = `${sj.kind === 'train' ? 'CKPT 回滚 · 加载检查点' : '重建副本'} ${Math.round(k * 100)}%`; }
+      else if (sj.redo > 0 && sj.redo0 > 0) { state = 'active'; prog = Math.max(0, Math.min(1, 1 - sj.redo / sj.redo0)); text = `CKPT 回滚 · 重算进度 ${Math.round(prog * 100)}%`; }
       else { state = 'ok'; text = `${sj.name} 运行中`; }
       t.el.children[1].textContent = sn.id; t.el.children[2].textContent = text; t.el.dataset.st = state;
       t.el.lastChild.style.display = prog >= 0 ? '' : 'none';

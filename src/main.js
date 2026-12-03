@@ -375,7 +375,7 @@ function parOf(mech) {
   const src = m.src || '本仿真模型', F = sim.mech['C-FAST'] ? MECH['C-FAST'] : null, C = MECH['C-CKPT'], R = MECH['R-CKPT'];
   if (mech === 'R-CKPT') {
     const load = F ? F.restore : R.real, every = F ? F.real : C.real;
-    return `${F ? `${F.src}（CKPT 回滚优化已打开）` : src}：加载 ${fmtReal(load)}，成功率 ${pct(R.p)}；保存间隔 ${fmtReal(every)}，平均重算 ${fmtReal(every / 2)}`;
+    return `${F ? `${F.src}（CKPT 回滚优化已打开）` : src}：保存间隔 ${fmtReal(every)}，平均重算 ${fmtReal(every / 2)}；加载 ${fmtReal(load)}；成功率 ${pct(R.p)}`;
   }
   if (mech === 'R-MIGRATE') return '';
   if (mech === 'P-PSU') return '本仿真模型：UPS 短时过载 125% 以内 10 分钟，150% 以内 1 分钟';
@@ -481,7 +481,7 @@ function chartDef(id) {
     case 'freq': return { title: `NPU 频率 · 超节点 ${key}`, unit: '% 额定', min: 0, max: 100, series: [{ key: 'freq_' + key, label: 'NPU 频率' }] };
     case 'tfws': return { title: `一次侧供水温度 · POD-${key}`, unit: '°C', min: 20, max: 40, digits: 1, series: [{ key: 'tfws_' + key, label: '供水' }] };
     case 'flow': return { title: `CDU 二次侧流量 · 超节点 ${key}`, unit: '%', min: 0, max: 100, series: [{ key: 'flow_' + key, label: '流量' }] };
-    // 训练进度：实线是实际进度，虚线是不出故障时本该到的进度，两条线之间涂色的部分就是落后的量。降频后每个 step 变慢，实线斜率变平；停顿期间实线走平，恢复后接着上升（按实际跑过的 step 累计，不画回滚时往回掉的那一下）
+    // 训练进度：实线是实际进度，虚线是不出故障时本该到的进度，两条线之间涂色的部分就是落后的量。降频后每个 step 变慢，实线斜率变平；加载检查点和重算期间实线走平，重算完接着上升（画的是已经达到过的最远进度，不画回滚时往回掉的那一下）
     case 'step': return job && { title: `训练进度 · ${job.name}`, unit: 'step', auto: true, span: 24, series: [{ key: 'ideal_' + job.id, label: '不出故障时', color: '#98a0a8', dash: true }, { key: 'prog_' + job.id, label: '实际进度', color: '#2b7fd9' }], band: ['prog_' + job.id, 'ideal_' + job.id] };
     case 'stime': return job && { title: `每个 step 的耗时 · ${job.name}`, unit: '% 正常值', min: 80, max: 160, series: [{ key: 'stime_' + job.id, label: 'step 耗时', color: '#d98613' }] };
     case 'lat': return job && { title: `P99 时延 · ${job.name}`, unit: 'ms', min: 0, max: 300, series: [{ key: 'lat_' + job.id, label: 'P99' }] };
