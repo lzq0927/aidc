@@ -8,7 +8,7 @@
 import { MODE, MECH, tDemo, fmtReal } from './library.js';
 
 export const NODES_PER_SN = 128;          // 16 柜 × 8 节点；一个节点（8 NPU）是训练的一个 DP 域 / 推理的一组副本
-export const CORES_PER_NPU = 16;          // 每个 NPU 的 AICore 数（示意）
+export const CORES_PER_NPU = 36;          // 每个 NPU（昇腾 950DT）的 AI 子系统数：2 个 AI Die × 18，每个含 1 个 Cube Core + 2 个 Vector Core
 const STEP_RATE = 4;                      // 满速时每仿真秒完成的 step 数
 // 检查点参数全部取自机制库（ReMAP）：保存间隔 10 分钟、每次保存阻塞 4 秒、恢复（加载）10 分钟；CKPT 回滚优化后是 2 分钟 / 0.1 秒 / 5 分钟。
 // every / restore 按 tDemo 压缩；周期保存的阻塞 block 按真实占比折算（4 秒 / 10 分钟 = 0.66%），不让压缩把保存开销放大
@@ -29,7 +29,7 @@ export const JOB_STATE = {
   running: '运行中', incident: '故障处理中', migrating: '倒换中', scaling: '拉起新副本', down: '中断',
 };
 
-// 单元路径：rack_1_1_3 / n2（节点）/ u5（NPU）/ c7（AICore）；/ o1（上行光模块）；/ l2（L1 互联板）
+// 单元路径：rack_1_1_3 / n2（节点）/ u5（NPU）/ c7（AICore）；/ o1（出柜 800G 光模块，一个 2+2 保护组里的第几只）；/ l1（灵衢 IO 转换刀片）
 export function parseUnit(path) {
   const [rack, ...rest] = path.split('/');
   const o = { rack, n: null, u: null, c: null, o: null, l: null, kind: 'rack' };
@@ -63,8 +63,8 @@ export const workloadMethods = {
     if (u.n != null) s += ` / 节点 ${u.n + 1}`;
     if (u.u != null) s += ` / NPU ${u.u + 1}`;
     if (u.c != null) s += ` / AICore ${u.c + 1}`;
-    if (u.o != null) s += ` / 上行光模块 ${u.o + 1}`;
-    if (u.l != null) s += ` / L1 互联板 ${u.l + 1}`;
+    if (u.o != null) s += ` / 800G 光模块 ${u.o + 1}`;
+    if (u.l != null) s += ` / IO 转换刀片 ${u.l + 1}`;
     return s;
   },
 
@@ -76,7 +76,7 @@ export const workloadMethods = {
     const base = r.idx * 8;
     const uf = { id: ++this.ufSeq, mode: m, path, ...u, rack: r, kind: m.at === 'rack' ? 'rack' : u.kind, t0: this.t, nodes: [], cleared: false, detected: m.type === 'hard', early: false, handled: false, detectAt: null, repairAt: null };
     if (uf.kind === 'rack') { uf.nodes = Array.from({ length: 8 }, (_, k) => base + k); r.fault = true; }
-    else if (uf.kind === 'l1') uf.nodes = [base + u.l * 2, base + u.l * 2 + 1];
+    else if (uf.kind === 'l1') uf.nodes = [0, 1, 2, 3].map((k) => base + u.l * 4 + k);   // 一块 IO 转换刀片对应 4 个节点（半柜）
     else if (uf.kind === 'opt') uf.nodes = [];
     else uf.nodes = [base + u.n];
     r.uf.push(uf); this.unitFaults.push(uf);
@@ -96,7 +96,7 @@ export const workloadMethods = {
     return uf;
   },
 
-  // 光模块 2+2：工作链路失效 → 倒换到保护链路；可用链路少于 2 条时整柜失联
+  // 光模块 2+2 保护组：4 只同时工作、互为备份，坏 1～2 只业务不中断；剩下不到 2 只时这一组的出柜链路中断，经过它的通信失败
   linkChange(r, uf) {
     const down = r.uf.filter((x) => x.kind === 'opt' && !x.cleared).length;
     const before = r.linkUp;
@@ -104,14 +104,14 @@ export const workloadMethods = {
     if (uf && !uf.cleared) {
       if (this.on('N-OPT') && r.linkUp >= 2) {
         r.tk = this.t; this.hit('N-OPT', true);
-        this.log('action', uf.path, `${r.name} 光模块 2+2 保护倒换：流量切到保护链路，业务不中断（可用链路 ${r.linkUp}/4）`, { mech: 'N-OPT' });
+        this.log('action', uf.path, `${r.name} 光模块 2+2 保护：流量切到同组其余光模块，降 lane 运行，业务不中断（这一组可用 ${r.linkUp}/4）`, { mech: 'N-OPT' });
         if (this.on('M-REPAIR')) uf.repairAt = this.t + tDemo(MECH['M-REPAIR'].real) * 0.75;
       } else {
         if (this.on('N-OPT')) this.hit('N-OPT', false);
         uf.nodes = Array.from({ length: 8 }, (_, k) => r.idx * 8 + k);
-        this.log('impact', uf.path, this.on('N-OPT') ? `${r.name} 保护链路用尽（可用 ${r.linkUp}/4），整柜与互联柜失联` : `${r.name} 未启用 2+2 保护：工作链路失效，整柜与互联柜失联`);
+        this.log('impact', uf.path, this.on('N-OPT') ? `${r.name} 这个保护组用尽（可用 ${r.linkUp}/4），出柜链路中断，本柜 8 个节点的集合通信失败` : `${r.name} 未启用 2+2 保护：光模块失效后出柜链路中断，本柜 8 个节点的集合通信失败`);
       }
-    } else if (r.linkUp >= 2 && before < 2) this.log('recover', r.id, `${r.name} 上行链路恢复（可用 ${r.linkUp}/4）`);
+    } else if (r.linkUp >= 2 && before < 2) this.log('recover', r.id, `${r.name} 出柜链路恢复（这一组可用 ${r.linkUp}/4）`);
   },
 
   repairUnit(uf, how = '') {
@@ -572,7 +572,7 @@ export const workloadMethods = {
       const t = uf.mode.type, st = t === 'hard' ? 'fault' : t === 'slow' ? 'slow' : uf.detected ? 'sdc' : def;   // 没检出的静默故障看不出来
       const mark = (nd, u) => { const x = nd.npu[u]; x.st = st; x.uf = uf; if (t === 'slow') x.freq *= uf.mode.slow; if (t === 'hard') x.freq = 0; x.core = uf.c; x.part = uf.mode.part; };
       if (uf.kind === 'rack') continue;
-      const ns = uf.kind === 'l1' ? [uf.l * 2, uf.l * 2 + 1] : uf.kind === 'opt' ? (uf.nodes.length ? [0, 1, 2, 3, 4, 5, 6, 7] : []) : [uf.n];
+      const ns = uf.kind === 'l1' ? [0, 1, 2, 3].map((k) => uf.l * 4 + k) : uf.kind === 'opt' ? (uf.nodes.length ? [0, 1, 2, 3, 4, 5, 6, 7] : []) : [uf.n];
       for (const n of ns) {
         const nd = nodes[n];
         if (uf.kind === 'core' || uf.kind === 'npu') mark(nd, uf.u);
@@ -584,7 +584,7 @@ export const workloadMethods = {
     return nodes;
   },
 
-  // 一个 NPU 的 16 个 AICore：频率、状态
+  // 一个 NPU 的 36 个 AICore：频率、状态
   npuCores(r, n, u) {
     const nd = this.rackUnits(r)[n], x = nd.npu[u];
     const base = r.powered && !r.fault && !r.off ? r.freq : 0;
@@ -595,7 +595,7 @@ export const workloadMethods = {
     });
   },
 
-  // 单元（节点 / NPU / AICore / 光模块 / L1 板）的详情
+  // 单元（节点 / NPU / AICore / 光模块 / IO 转换刀片）的详情
   describeUnit(path) {
     const u = parseUnit(path), r = this.comps[u.rack];
     if (!r || r.type !== 'rack') return null;
@@ -616,11 +616,11 @@ export const workloadMethods = {
     } else if (u.kind === 'opt') {
       const bad = r.uf.some((x) => !x.cleared && x.kind === 'opt' && x.o === u.o);
       status = bad ? 'fault' : 'ok';
-      rows.push(['所属', r.name], ['状态', bad ? '链路 down' : u.o < 2 ? '工作链路' : '保护链路'], ['本柜可用上行链路', `${r.linkUp} / 4（2+2）`]);
+      rows.push(['所属', r.name], ['位置', '互联刀片 1 · 平面 1 · 保护组 1'], ['状态', bad ? '链路 down' : '在线'], ['这个 2+2 保护组可用', `${r.linkUp} / 4`], ['本柜出柜光模块', '128 只 800G，32 个保护组']);
     } else if (u.kind === 'l1') {
       const bad = r.uf.some((x) => !x.cleared && x.kind === 'l1' && x.l === u.l);
       status = bad ? 'fault' : 'ok';
-      rows.push(['所属', r.name], ['状态', bad ? '失效' : '在线'], ['下挂节点', `节点 ${u.l * 2 + 1}、${u.l * 2 + 2}`], ['互联带宽系数', pct(sn.net)]);
+      rows.push(['所属', r.name], ['状态', bad ? '失效' : '在线'], ['对应节点', `节点 ${u.l * 4 + 1}–${u.l * 4 + 4}（半柜）`], ['作用', 'UB ↔ RoCE，8 张 UB 网卡接参数面'], ['互联带宽系数', pct(sn.net)]);
     }
     if (ufs.length) rows.push(['当前故障', ufs.map((x) => x.mode.name).join('、')]);
     return { name: this.unitName(path), status, rows, injectable: true, fault: ufs.length > 0, layer: 'compute', type: 'unit', at, sn: r.sn, path };

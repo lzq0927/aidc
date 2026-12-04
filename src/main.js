@@ -1,6 +1,7 @@
 import './style.css';
 import { Sim, PRESETS, PODS, BUILDINGS, SN_PER_POD, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, UPS_CAP, STATUS_TEXT } from './sim.js';
 import { LAYERS, FTYPE, FAULT_MODES, MODE, MODE_OF_TYPE, MCLASS, MECHANISMS, MECH, tDemo, fmtReal } from './library.js';
+import { initSn950 } from './sn950.js';
 import { parseUnit, JOB_STATE, NODES_PER_SN, CORES_PER_NPU } from './workload.js';
 import { Twin, STATUS_COLOR } from './scene.js';
 import { Chart } from './charts.js';
@@ -60,11 +61,11 @@ function scaleInfo() {
   }
   const c = sim.comps[v.rack];
   if (c.type === 'rack') {
-    if (v.npu != null) return [`${c.short} · 节点 ${v.node + 1} · NPU ${v.npu + 1}`, `<em>${CORES_PER_NPU} 个 AICore</em> · 4 组 HBM · IO Die · 片内缓存 · 悬停看每个核的频率，点击可在核上注入故障`];
-    if (v.node != null) return [`${c.short} · 节点 ${v.node + 1}`, `<em>8 张 NPU 卡</em>（冷板液冷）· 2 颗 CPU · 内存 · 系统盘 · 点击 NPU 可打开看到 AICore`];
-    return [c.name, `8 个计算节点 × 8 卡 = <em>${NPU_PER_RACK} 张 NPU 卡</em> · ${c.power.toFixed(0)} kW · 4 块 L1 互联板 · 4 条上行光链路（2+2）· 点击节点可抽出`];
+    if (v.npu != null) return [`${c.short} · 节点 ${v.node + 1} · NPU ${v.npu + 1}`, `<em>${CORES_PER_NPU} 个 AICore</em> （2 个 AI Die）· 4 个片上内存模块 · 2 个 IO Die · 悬停看每个核的频率，点击可在核上注入故障`];
+    if (v.node != null) return [`${c.short} · 节点 ${v.node + 1}`, `NPU 刀片 <em>8 张昇腾 950DT</em>（冷板液冷）+ CPU 刀片 2 个鲲鹏 950 · 点击 NPU 可打开看到 AICore`];
+    return [c.name, `8 个计算节点 × 8 卡 = <em>${NPU_PER_RACK} 张 NPU 卡</em> · ${c.power.toFixed(0)} kW · 背部 4 块灵衢互联刀片（128 个 800G 光口）· 2 块 IO 转换刀片 · 点击节点可抽出`];
   }
-  if (c.type === 'ic') return [c.name, `6 个灵衢交换框 · ${c.power.toFixed(0)} kW · 连接本超节点 ${RACKS_PER_SN} 个计算柜`];
+  if (c.type === 'ic') return [c.name, `4 台灵衢互联设备（L2）· 每台 128 个 800G 光口 · 承载 2 个平面 · ${c.power.toFixed(0)} kW · 连接本超节点 ${RACKS_PER_SN} 个计算柜`];
   if (c.type === 'cdu') return [c.name, `冷量分配单元 · 板式换热器 + 双泵（N+1）· 二次侧流量 ${pct(c.flow)}`];
   if (c.type === 'ups') return [c.name, `3 × 2.4 MW 电力模块并机 · 负载 ${mw(c.load)} MW（${pct(c.load / UPS_CAP)}）· 屋面锂电备电`];
   if (c.type === 'sto') return [c.name, `12 个存储节点 × 24 块 NVMe 盘 · 存放检查点和数据集 · 本 POD 4 柜纠删码（容忍 1 柜）`];
@@ -149,7 +150,13 @@ const userMoved = () => { follow = false; };
 twin.onUser = userMoved;
 $('#btn-top').onclick = () => { userMoved(); twin.setTop(!twin.top); };
 twin.onTop = (on) => $('#btn-top').classList.toggle('on', on);
+// Atlas 950 超节点详图
+const sn950 = initSn950($('#sn950')); window.sn950 = sn950;
+sn950.onToggle = (on) => $('#btn-950').classList.toggle('on', on);
+// 在机柜内部打开时直接看计算柜内部那一页，其余层级看整机组网
+$('#btn-950').onclick = () => (sn950.isOpen ? sn950.close() : sn950.open(view.level === 'rack' && sim.comps[view.rack]?.type === 'rack' ? 'cab' : 'net'));
 addEventListener('keydown', (e) => {
+  if (sn950.isOpen) { if (e.key === 'Escape') sn950.close(); return; }
   if (e.key === 'Escape') { userMoved(); closePop(); twin.up(); }
   else if ((e.key === 't' || e.key === 'T') && !e.ctrlKey && !e.metaKey && !e.target.closest?.('input')) { userMoved(); twin.setTop(!twin.top); }
   else if (e.key === ' ' && !e.target.closest?.('button, input')) { e.preventDefault(); togglePause(); }

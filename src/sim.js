@@ -7,7 +7,7 @@
 // 时间为压缩时间（真实世界的分钟级过程被压缩到秒级）。
 
 import { FAULT_MODES, MODE, MODE_OF_TYPE, MECHANISMS, MECH, tDemo, fmtReal } from './library.js';
-import { workloadMethods, parseUnit, JOB_STATE, NODES_PER_SN } from './workload.js';
+import { workloadMethods, parseUnit, JOB_STATE, NODES_PER_SN, CORES_PER_NPU } from './workload.js';
 
 const UNIT_AT = ['core', 'npu', 'node', 'opt', 'l1', 'rack', 'job'];   // 注入位置在计算柜内部的故障模式
 
@@ -18,7 +18,7 @@ export const BUILDINGS = [
 export const PODS = BUILDINGS.flatMap((b) => b.pods);
 export const bldOf = (p) => (+p <= 8 ? '1' : '2');
 export const SN_PER_POD = 4;
-export const RACKS_PER_SN = 16;  // 每个超节点 16 个计算柜 + 4 个互联柜（4:1）
+export const RACKS_PER_SN = 16;  // 每个超节点 16 个计算柜 + 4 个灵衢互联柜（Atlas 950 SuperPoD 1024 卡形态，见 atlas950.js）
 export const ICS_PER_SN = 4;
 export const NPU_PER_RACK = 64;  // 8 个计算节点 × 8 NPU
 export const SIDES = ['A', 'B'];
@@ -255,8 +255,8 @@ export class Sim {
     const p = sn.pod;
     switch (m.at) {
       case 'core': case 'npu': case 'node': case 'opt': case 'l1': case 'rack': case 'job': {
-        const rack = (ctx.rack && this.comps[ctx.rack]) || sn.racks[R(sn.racks.length)], n = ctx.n ?? R(8), u = ctx.u ?? R(8), c = ctx.c ?? R(16);
-        return m.at === 'rack' ? rack.id : m.at === 'node' ? `${rack.id}/n${n}` : m.at === 'opt' ? `${rack.id}/o${ctx.o ?? R(2)}` : m.at === 'l1' ? `${rack.id}/l${ctx.l ?? R(4)}`
+        const rack = (ctx.rack && this.comps[ctx.rack]) || sn.racks[R(sn.racks.length)], n = ctx.n ?? R(8), u = ctx.u ?? R(8), c = ctx.c ?? R(CORES_PER_NPU);
+        return m.at === 'rack' ? rack.id : m.at === 'node' ? `${rack.id}/n${n}` : m.at === 'opt' ? `${rack.id}/o${ctx.o ?? R(2)}` : m.at === 'l1' ? `${rack.id}/l${ctx.l ?? R(2)}`
           : m.at === 'core' ? `${rack.id}/n${n}/u${u}/c${c}` : `${rack.id}/n${n}/u${u}`;
       }
       case 'ic': return sn.ics[0].id;
@@ -638,8 +638,8 @@ export class Sim {
             sn.reconv = 1.5;
             for (const i of sn.ics) if (!i.fault) i.tk = this.t;
             this.hit('N-IC', true);
-            this.log('action', alive.id, `超节点 ${sn.id} 检测到 ${dead} 离线，流量重分担到其余 ${up} 个互联柜`, { mech: 'N-IC' });
-            this.schedule(1.5, () => sn.icUp === up && this.log('recover', alive.id, `超节点 ${sn.id} 光路倒换完成，业务不中断；互联带宽余量下降（在线 ${up}/${ICS_PER_SN}）`));
+            this.log('action', alive.id, `超节点 ${sn.id} 检测到 ${dead} 离线，少了 ${(ICS_PER_SN - up) * 2} 个平面，流量重分担到其余 ${up * 2} 个平面`, { mech: 'N-IC' });
+            this.schedule(1.5, () => sn.icUp === up && this.log('recover', alive.id, `超节点 ${sn.id} 网络闪断后恢复，业务不中断；出柜带宽下降（在线平面 ${up * 2}/${ICS_PER_SN * 2}）`));
           } else if (up === 0) this.log('impact', sn.ics[0].id, `超节点 ${sn.id} 互联柜全部故障，超节点内互联中断，无法作为整体提供算力`);
           else if (up === ICS_PER_SN) this.log('recover', sn.ics[0].id, `超节点 ${sn.id} 互联柜全部恢复，互联冗余恢复`);
           sn.icUp = up;
@@ -821,14 +821,14 @@ export class Sim {
           ['服务对象', sn.name], ['最高结温', `${sn.temp.toFixed(1)} °C`]);
         break;
       case 'pump': rows.push(['转速', pct(c.speed)], ['角色', c.boosted ? '升速接管' : '并联运行']); break;
-      case 'ic': rows.push(['所属', sn.name], ['在线互联柜', `${sn.icUp} / ${ICS_PER_SN}`], ['互联带宽系数', pct(sn.net)]); break;
+      case 'ic': rows.push(['所属', sn.name], ['互联设备（L2）', '4 台 · 每台 128 个 800G 光口'], ['在线互联柜', `${sn.icUp} / ${ICS_PER_SN}`], ['在线平面', `${sn.icUp * 2} / ${ICS_PER_SN * 2}`], ['互联带宽系数', pct(sn.net)]); break;
       case 'sto': rows.push(['角色', '检查点与数据集存储'], ['本 POD 存储', { ok: '4/4 在线，冗余正常', degraded: '降级运行（容忍 1 柜）', down: '不可用' }[pod.stoState]], ['纠删码', '4 柜，容忍 1 柜离线']); break;
       case 'mgmt': rows.push(['角色', pod.mgmts[pod.mgmtAct] === c ? '主用' : '备用'], ['本 POD 管理面', { ok: '正常', switch: '主备倒换中', down: '不可用' }[pod.ctl]], ['职责', '调度、健康检查、恢复编排']); break;
       case 'rack': {
         const j = this.jobs.find((x) => x.sn === c.sn);
         rows.push(['NPU', `${NPU_PER_RACK} 卡（8 节点 × 8）`], ['NPU 频率', pct(c.freq)], ['NPU 利用率', pct(c.util)], ['机柜功率', `${c.power.toFixed(0)} kW`],
           ['NPU 结温', `${c.temp.toFixed(1)} °C`], ['供电', `POD-${c.pod} · ${['失电', '单路', 'A/B 双路'][pod.feeds]}`],
-          ['承载业务', j ? j.name : '无（热备）'], ['上行光链路', `${c.linkUp} / 4（2+2）`]);
+          ['承载业务', j ? j.name : '无（热备）'], ['互联刀片（L1）', '4 块 · 128 个 800G 光口 · 8 个平面'], ['IO 转换刀片', '2 块 · 16 张 UB 网卡接参数面']);
         { const n = c.uf.filter((x) => !x.cleared && (x.mode.type === 'hard' || x.detected)); if (n.length) rows.push(['柜内故障', n.map((x) => `${this.unitName(x.path).split(' / ').slice(1).join(' / ') || '整柜'}：${x.mode.name}`).join('；')]); }
         break;
       }

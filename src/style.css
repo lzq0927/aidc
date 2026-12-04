@@ -283,3 +283,85 @@ body:has(#story:not(.hidden)) { --r: 420px; }
 .story-tag[data-st="active"] { box-shadow: 0 4px 14px rgba(22, 32, 48, 0.22), 0 0 0 2px var(--active); } .story-tag[data-st="active"] span { color: #1a5ba6; font-weight: 600; }
 .story-tag[data-st="ok"] { box-shadow: 0 4px 14px rgba(22, 32, 48, 0.22), 0 0 0 2px var(--ok); } .story-tag[data-st="ok"] span { color: #1f7a43; font-weight: 600; }
 .story-tag[data-st="off"] { background: rgba(236, 239, 242, 0.96); } .story-tag[data-st="off"] b, .story-tag[data-st="off"] span { color: #6b747d; }
+/* ---------- Atlas 950 超节点详图：白底工程图，按需打开 ---------- */
+#sn950 { position: absolute; inset: 0; z-index: 30; background: #f3f5f7; display: flex; flex-direction: column; }
+#sn950 > header { display: flex; align-items: center; gap: 18px; padding: 10px 14px 10px 18px; background: #fff; border-bottom: 1px solid var(--line); }
+#sn950 > header div b { font-size: 15px; margin-right: 10px; } #sn950 > header div span { color: var(--muted); }
+#sn950 > header .x { font-size: 22px; padding: 0 10px; }
+#sn950 .body { flex: 1; display: flex; min-height: 0; }
+#sn950 .stage { flex: 1; min-width: 0; overflow: auto; display: flex; padding: 6px 10px; }
+#sn950 .info { width: 348px; flex: none; background: #fff; border-left: 1px solid var(--line); padding: 16px 16px 24px; overflow: auto; }
+#sn950 .info .t { display: block; font-size: 15px; } #sn950 .info .s { color: var(--muted); }
+#sn950 .info p { margin: 10px 0; color: #3a434c; line-height: 1.65; }
+#sn950 .body.text .info { display: none; } #sn950 .body.text .stage { display: block; padding: 20px 28px 48px; }
+#sn950 table { width: 100%; border-collapse: collapse; }
+#sn950 td, #sn950 th { padding: 5px 8px 5px 0; border-top: 1px solid var(--line); vertical-align: top; text-align: left; line-height: 1.55; }
+#sn950 td:first-child { color: var(--muted); width: 108px; white-space: nowrap; }
+#sn950 .page td:first-child { width: 190px; white-space: normal; }
+#sn950 h4 { margin: 22px 0 8px; font-size: 13px; color: var(--ink); } #sn950 h5 { margin: 16px 0 6px; font-size: 11.5px; font-weight: 600; color: var(--muted); }
+#sn950 .page { max-width: 1060px; margin: 0 auto; } #sn950 .page.wide { max-width: 1420px; }
+#sn950 .lead { color: #3a434c; margin: 0 0 14px; font-size: 13px; }
+.src { font-style: normal; font-size: 10px; padding: 0 6px; border-radius: 8px; background: rgba(47, 158, 91, 0.13); color: #1f7a43; white-space: nowrap; cursor: help; }
+.src[data-tag="推算"] { background: rgba(217, 134, 19, 0.15); color: #8a5200; } .src[data-tag="假设"] { background: rgba(20, 26, 34, 0.08); color: var(--muted); }
+#sn950 .draw { width: 100%; height: 100%; font-family: inherit; }
+.draw .box { fill: #fff; stroke: #c3cad1; } .draw .dev { fill: #eef2f6; stroke: #96a2ae; } .draw .sfu { fill: #e7ebef; stroke: #a7b0ba; }
+.draw .node { fill: #dde5ee; } .draw .io { fill: #e3e8ea; stroke: #a9b4b8; } .draw .mg { fill: #eef0f2; stroke: #c3cad1; } .draw .slot { fill: #f6f8fa; stroke: #d6dbe0; }
+.draw .npuB { fill: #e6f0fb; stroke: #9cbde3; } .draw .cpuB { fill: #fbf1df; stroke: #dfc08a; } .draw .npu { fill: #77abe6; } .draw .cpu { fill: #e2b25f; }
+.draw .chip { fill: #d9837b; } .draw .chip2 { fill: #b9a3a0; } .draw .nic { fill: #8fb1c4; } .draw .hit { fill: transparent; stroke: none; }
+.draw text { fill: #3a434c; font-size: 11px; pointer-events: none; } .draw .cap { font-size: 12px; font-weight: 600; fill: var(--ink); } .draw .xs { font-size: 9.5px; fill: var(--muted); } .draw .note { font-size: 12px; fill: var(--muted); }
+.draw [data-k] { cursor: pointer; }
+.draw .links path { fill: none; stroke-width: 1; opacity: 0.45; } .draw .links.thin path { opacity: 0.7; }
+.draw.dim .links path:not(.hi) { opacity: 0.05; } .draw .links path.hi { opacity: 1; stroke-width: 1.7; }
+.draw.dim rect[data-t]:not(.hi), .draw.dim line[data-t]:not(.hi) { opacity: 0.15; }
+.draw g.hi > rect.box, .draw g.hi > rect.dev, .draw g.hi > rect.sfu, .draw g.hi > rect.npuB, .draw g.hi > rect.io, .draw g.hi > rect.mg, .draw g.hi > rect.slot { stroke: var(--ink); stroke-width: 1.6; }
+#sn950 .ports { display: grid; grid-template-columns: repeat(16, 1fr); gap: 2px; }
+#sn950 .ports i { height: 13px; border-radius: 2px; background: #cfd8e2; } #sn950 .ports i.alt { background: #e2e8ee; } #sn950 .ports i:hover { background: var(--ink); }
+#sn950 .port-tip { font-size: 12px; margin: 8px 0 0; min-height: 38px; }
+#sn950 .lane { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px 16px; margin-bottom: 12px; }
+#sn950 .lane header { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; margin-bottom: 12px; } #sn950 .lane header b { font-size: 13.5px; } #sn950 .lane header span { color: var(--muted); }
+#sn950 .chain { display: flex; align-items: flex-start; overflow-x: auto; padding-bottom: 4px; }
+#sn950 .hop { flex: none; min-width: 92px; max-width: 132px; text-align: center; border: 1px solid #c3cad1; border-radius: 8px; padding: 6px 10px 7px; background: #f8fafb; }
+#sn950 .hop b { display: block; font-size: 12.5px; } #sn950 .hop span { display: block; font-size: 11px; color: var(--muted); line-height: 1.35; }
+#sn950 .hop[data-k="npu"] { background: #e6f0fb; border-color: #9cbde3; } #sn950 .hop[data-k="l2"] { background: #eef2f6; border-color: #96a2ae; }
+#sn950 .wire { flex: 1 1 44px; min-width: 44px; max-width: 150px; margin-top: 21px; border-top: 2px solid #c9544a; text-align: center; }
+#sn950 .wire[data-m="光"] { border-top-color: #2b7fd9; }
+#sn950 .wire span { display: block; font-size: 10.5px; color: var(--muted); padding: 3px 4px 0; line-height: 1.35; }
+#sn950 .fdom th { font-weight: 600; color: var(--muted); border-top: 0; font-size: 11.5px; } #sn950 .fdom td:first-child { color: var(--ink); width: 250px; white-space: normal; }
+#sn950 .fdom .grp td { font-weight: 600; background: #eef1f4; color: var(--ink); padding-left: 8px; }
+#sn950 .rad { font-style: normal; padding: 1px 8px; border-radius: 9px; background: rgba(20, 26, 34, 0.07); white-space: nowrap; }
+#sn950 .rad[data-r="2"] { background: rgba(217, 134, 19, 0.16); color: #8a5200; } #sn950 .rad[data-r="3"] { background: rgba(217, 58, 58, 0.14); color: #a82424; }
+#sn950 .srcs { padding-left: 18px; line-height: 1.9; } #sn950 .srcs a { color: #1a5ba6; }
+.draw .halo { paint-order: stroke; stroke: #f3f5f7; stroke-width: 5px; stroke-linejoin: round; }
+
+/* ---------- CKPT 保存仿真工作台 ---------- */
+#sn950 .body.sim .stage { padding: 0; overflow: hidden; display: flex; }
+.ck { flex: 1; display: flex; min-width: 0; min-height: 0; }
+.ck-par, .ck-kpi { flex: none; width: 292px; background: #fff; overflow: auto; padding: 4px 16px 20px; }
+.ck-par { border-right: 1px solid var(--line); } .ck-kpi { border-left: 1px solid var(--line); width: 320px; }
+.ck-par label { display: block; margin: 0 0 11px; } .ck-par label.off { opacity: 0.35; }
+.ck-par label > span { display: flex; align-items: center; gap: 6px; color: #3a434c; margin-bottom: 3px; cursor: help; }
+.ck-par select { width: 100%; font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); }
+.ck-par .rng { display: flex; align-items: center; gap: 8px; } .ck-par .rng input { flex: 1; min-width: 0; accent-color: var(--ink); }
+.ck-par .rng em { font-style: normal; font-variant-numeric: tabular-nums; width: 74px; text-align: right; font-weight: 600; }
+.ck-par .hint, .ck-kpi .lead { color: var(--muted); line-height: 1.6; }
+.ck-kpi .lead { color: #3a434c; margin: 0 0 8px; }
+.ck-kpi td b { font-size: 13px; display: block; font-variant-numeric: tabular-nums; } .ck-kpi td span { display: block; color: var(--muted); font-size: 11.5px; }
+#sn950 .ck-kpi td:first-child { width: 98px; }
+.ck-sel > b { margin-right: 8px; }
+.ck-main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 12px 14px 10px; gap: 10px; }
+.ck-path { display: flex; align-items: stretch; gap: 0; }
+.ck-path .st { flex: 1 1 0; background: #fff; border: 1px solid #c3cad1; border-radius: 10px; padding: 9px 12px 10px; min-width: 0; }
+.ck-path .st.off { opacity: 0.45; border-style: dashed; }
+.ck-path .st b { font-size: 13px; margin-right: 8px; } .ck-path .st em { font-style: normal; color: var(--muted); }
+.ck-path .st span { display: block; margin: 5px 0 6px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ck-path .ar { flex: 0 0 150px; display: flex; flex-direction: column; justify-content: center; padding: 0 10px; text-align: center; font-variant-numeric: tabular-nums; }
+.ck-path .ar small { color: var(--muted); margin-top: 3px; }
+.ck .bar { display: block; height: 6px; border-radius: 3px; background: #e6eaee; overflow: hidden; } .ck .bar u { display: block; height: 100%; border-radius: 3px; }
+.ck-path .ar .bar { margin-top: 4px; }
+.ck .dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin: 0 4px 0 0; vertical-align: -1px; } .ck-path .dot:not(:first-child) { margin-left: 10px; }
+.ck-grid { flex: 0 0 236px; height: 236px; min-height: 0; width: 100%; cursor: pointer; }
+.ck-ctl { display: flex; align-items: center; gap: 12px; } .ck-ctl input { flex: 1; accent-color: var(--ink); } .ck-ctl .ck-time { min-width: 250px; font-variant-numeric: tabular-nums; }
+.ck-ctl .ck-play { width: 56px; }
+.ck-charts { flex: 1 1 0; min-height: 0; width: 100%; }
+.ck-mode { display: flex; margin: 12px 0 2px; } .ck-mode button { flex: 1; padding: 5px 0; }
+.ck-par[data-mode="save"] :is(label, h4)[data-m="load"], .ck-par[data-mode="load"] :is(label, h4)[data-m="save"] { display: none; }

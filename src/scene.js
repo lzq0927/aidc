@@ -9,6 +9,8 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { BUILDINGS, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, SN_PER_POD, UPS_CAP, bldOf } from './sim.js';
 import { PLAN_Y, PLAN_Z, PLAN_MID, PLAN_PITCH, DIR_TOP, DIR_TOP_SIDE, HALF_D, grainTexture, LED_OK, STATUS_COLOR, PITCH, NPB, B_HALF, FLOOR_Y, GAP, podLX, SN_POS, C_SUPPLY, MODE_SHORT, DIR_CAMPUS, DIR_IN, DIR_SN, LEVELS, _m, _a, _one, _c, clamp01, mix, smooth, pctS, gBox, mg, ledStrips, KIND, dotTexture, skyTexture, _e, _q, _qI, _b, _p, _s, _v, UP, _c2, C_RETURN } from './common.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -708,6 +710,7 @@ export class Twin {
     if (!w || !h) return;
     this.renderer.setSize(w, h); this.labelRenderer.setSize(w, h);
     for (const mt of this.arcMat) mt.resolution.set(w, h);
+    if (this.linkMat) this.linkMat.resolution.set(w, h);
     this.camera.aspect = w / h; this.applyInset();
     // 取景时四周留一点余量（上方有顶栏）
     const k = 2 * Math.tan((this.camera.fov * Math.PI) / 360);
@@ -751,6 +754,7 @@ export class Twin {
     this.updateInst(T, dt);
     this.updateFlows(dt);
     this.updateTokens(dt, T);
+    this.updateLinks();
 
     // 文本标签（4Hz，状态变化时立即刷新）
     this.labelAcc += dt;
@@ -1022,6 +1026,38 @@ export class Twin {
     });
   }
 
+
+  // 超节点内的出柜光纤：指到或选中一个计算柜，画出它经柜顶走线槽到 4 个互联柜的光纤（每个互联柜 32 条 800G，2 个平面）；
+  // 指到或选中一个互联柜，画出它到 16 个计算柜的光纤。颜色区分互联柜（和组网详图里的平面配色一致）。
+  updateLinks() {
+    const lv = this.view.level, id = (this.hov && this.hov.v && this.hov.v.id) || this.selected;
+    const v = id && this.vis[String(id).split('/')[0]];
+    const on = v && (v.kind === 'rack' || v.kind === 'ic') && lv === 'sn' && v.sn === this.view.sn && !this.cab;
+    if (!on) { if (this.linkLine) { this.linkLine.visible = false; this.linkKey = ''; } return; }
+    if (!this.linkLine) {
+      const sz = this.renderer.getSize(new THREE.Vector2());
+      this.linkMat = new LineMaterial({ vertexColors: true, linewidth: 4, transparent: true, opacity: 0.95, depthTest: false });
+      this.linkMat.resolution.set(sz.x, sz.y);
+      this.linkLine = new LineSegments2(new LineSegmentsGeometry(), this.linkMat);
+      this.linkLine.frustumCulled = false; this.linkLine.renderOrder = 4; this.scene.add(this.linkLine);
+    }
+    const R = v.root, key = `${v.id}|${R.e.toFixed(2)}|${R.pl.toFixed(2)}`;
+    this.linkLine.visible = true;
+    if (key === this.linkKey) return;
+    this.linkKey = key;
+    const sn = this.sim.sns[v.sn], COL = [0x2b7fd9, 0x1f9e8f, 0xd98613, 0x7a5bd0];
+    const pairs = v.kind === 'rack' ? sn.ics.map((ic, i) => [v, this.vis[ic.id], i]) : sn.racks.map((r) => [this.vis[r.id], v, sn.ics.indexOf(v.comp)]);
+    const pos = [], col = [];
+    const P = (x, y, z) => { this.world(R, x, y, z, v.f, R.e, _v); pos.push(_v.x, _v.y, _v.z); };
+    pairs.forEach(([a, b, ci], i) => {
+      const za = a.z - a.face * 0.6, zb = b.z - b.face * 0.6, y = 2.95 + (i % 4) * 0.06 + ci * 0.03;
+      const pts = [[a.x, 2.62, za], [a.x, y, za], [b.x, y, za], [b.x, y, zb], [b.x, 2.62, zb]];
+      for (let k = 0; k < 4; k++) { P(...pts[k]); P(...pts[k + 1]); _c.setHex(COL[ci]); for (let q = 0; q < 2; q++) col.push(_c.r, _c.g, _c.b); }
+    });
+    this.linkLine.geometry.dispose();
+    const geo = new LineSegmentsGeometry(); geo.setPositions(pos); geo.setColors(col);
+    this.linkLine.geometry = geo;
+  }
 
   labelOf(v) {
     if (!v.label) {

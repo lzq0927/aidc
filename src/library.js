@@ -14,7 +14,7 @@ export const FTYPE = { hard: '中断', slow: '亚健康', sdc: '静默' };
 export const tDemo = (realSec) => Math.max(0.5, Math.min(30, 0.5 * Math.sqrt(realSec)));
 export const fmtReal = (s) => (s >= 3600 ? `${+(s / 3600).toFixed(1)} 小时` : s >= 60 ? `${+(s / 60).toFixed(1)} 分钟` : `${s} 秒`);
 
-// at = 注入位置的层级：core AICore / npu NPU 模组 / node 计算节点 / opt 机柜上行光模块 / l1 机柜内 L1 互联板 / rack 整柜 / job 业务进程，其余为设施部件类型
+// at = 注入位置的层级：core AICore / npu NPU 模组 / node 计算节点 / opt 出柜 800G 光模块 / l1 柜内灵衢 IO 转换刀片 / rack 整柜 / job 业务进程，其余为设施部件类型
 // persist = 瞬态（重试后不再复现）还是持续（硬件已坏）；replay / process / elastic = 恢复阶梯的这一级是否适用（取自 ReMAP 逐事件标注）；slow = 亚健康时的速度系数
 const M = (id, layer, obj, at, type, name, fit, o = {}) => ({ id, layer, obj, at, type, name, fit, persist: 'persistent', replay: false, process: false, elastic: false, slow: 1, part: null, ...o });
 export const FAULT_MODES = [
@@ -34,9 +34,9 @@ export const FAULT_MODES = [
   M('NODE-slow', 'compute', '计算节点', 'node', 'slow', '节点亚健康降速', 13.6, { persist: 'transient', replay: false, process: true, elastic: true, slow: 0.7, symptom: '主机降频、供给不足或 IO 延迟上升', effect: '节点上 8 个 rank 变慢，整个任务被拖慢' }),
   // ---------- 网络 ----------
   M('NIC-hard', 'network', 'UB 网卡', 'node', 'hard', '网卡接口 / 连接中断', 100, { persist: 'transient', replay: true, process: true, elastic: true, symptom: '网卡端口 down', effect: '节点上 8 个 rank 无法通信，任务暂停' }),
-  M('OPT-hard', 'network', '光模块 / 光纤', 'opt', 'hard', '光模块失效', 66.7, { persist: 'transient', replay: true, process: false, elastic: false, symptom: '光功率跌落、链路 down', effect: '有 2+2 保护时倒换到保护链路；保护用尽后整柜 64 个 rank 失联' }),
-  M('BOXIO-hard', 'network', 'L1 互联板（框内 IO / 交换板）', 'l1', 'hard', 'L1 互联板失效', 46.7, { persist: 'persistent', replay: false, process: false, elastic: false, symptom: '框内协议转换或交换板失效', effect: '挂在这块板上的 2 个节点（16 个 rank）失联，任务暂停' }),
-  M('FABRIC-hard', 'network', 'L2 互联设备（互联柜）', 'ic', 'hard', '互联柜故障', 66.7, { symptom: '互联柜整柜离线', effect: '4 个互联柜多活：流量重分担到其余互联柜，带宽余量下降；全部故障则超节点无法作为整体提供算力' }),
+  M('OPT-hard', 'network', '光模块 / 光纤', 'opt', 'hard', '光模块失效', 66.7, { persist: 'transient', replay: true, process: false, elastic: false, symptom: '光功率跌落、链路 down', effect: '每 4 只光模块是一个 2+2 保护组，坏 1～2 只降 lane 运行、业务不中断；一组用尽后出柜链路中断，本柜 64 个 rank 的集合通信失败' }),
+  M('BOXIO-hard', 'network', '灵衢 IO 转换刀片（框内 IO）', 'l1', 'hard', 'IO 转换刀片失效', 46.7, { persist: 'persistent', replay: false, process: false, elastic: false, symptom: '框内 UB ↔ RoCE 协议转换板失效', effect: '这块刀片对应的 4 个节点（32 个 rank）上报不健康并被隔离，任务暂停；维修要授权半柜' }),
+  M('FABRIC-hard', 'network', 'L2 互联设备（互联柜）', 'ic', 'hard', '互联柜故障', 66.7, { symptom: '互联柜整柜离线', effect: '4 个互联柜各承载 2 个平面：超节点内网络闪断约 2 秒，流量重分担到其余平面，出柜带宽下降；全部故障则超节点无法作为整体提供算力' }),
   // ---------- 存储 ----------
   M('STORAGE-hard', 'storage', '检查点存储', 'sto', 'hard', '存储柜故障', 133.3, { symptom: '存储节点整柜离线', effect: '纠删码容忍 1 柜：保存和加载变慢；2 柜以上故障时检查点无法保存，也无法回滚' }),
   // ---------- 供电 ----------
@@ -78,8 +78,8 @@ export const MECHANISMS = [
   R('C-STANDBY', 'protect', 'cooling', '冷机 / 冷却塔 N+1 自动投入', '每 POD 4 台冷机 3 用 1 备，运行机组故障时备机自动启动', { toggle: true }),
   R('C-PUMP', 'protect', 'cooling', 'CDU 双泵升速接管', '两台泵并联各 50%，一台停转时另一台升到 100%', { toggle: true }),
   R('C-TES', 'protect', 'cooling', '蓄冷罐', '冷站短时失电期间放冷维持供水温度'),
-  R('N-OPT', 'protect', 'network', '光模块 2+2 保护倒换', '每柜 4 条上行光链路，2 条工作 2 条保护，工作链路失效时倒换', { toggle: true, real: 0.05, src: 'ReMAP H-PROTECT' }),
-  R('N-IC', 'protect', 'network', '互联柜多活', '每超节点 4 个互联柜同时转发，故障时流量重分担'),
+  R('N-OPT', 'protect', 'network', '光模块 2+2 保护倒换', '每柜 128 只 800G 出柜光模块，4 只一组（2+2）同时工作、互为备份；单只失效时流量切到同组其余光模块，业务不中断', { toggle: true, real: 0.05, src: 'ReMAP H-PROTECT' }),
+  R('N-IC', 'protect', 'network', '互联柜多活', '每超节点 4 个互联柜、16 台互联设备组成 8 个平面同时转发；一个互联柜离线少 2 个平面，流量重分担到其余平面'),
   R('S-EC', 'protect', 'storage', '存储纠删码（容忍 1 柜）', '每 POD 4 个存储柜，任意 1 柜离线数据仍可读写'),
   R('M-HA', 'protect', 'mgmt', '管理面主备', '每 POD 2 个管理柜，主用故障时备用接管'),
   R('R-SPARE', 'protect', 'compute', '热备超节点', '8 个超节点（12.5%）不承载业务，随时可接收倒换过来的任务'),

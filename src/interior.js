@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { ICS_PER_SN, UPS_CAP } from './sim.js';
+import { CORES_PER_NPU } from './workload.js';
 import { gBox, gCyl, gCylZ, _m, _p, _qI, _s, _c, _c2, clamp01, smooth, pctS, C_FEED_A, C_FEED_B, C_RED, C_RETURN, C_SRC } from './common.js';
 
 export const INSIDE = { rack: 1, ic: 1, cdu: 1, ups: 1, sto: 1 };
@@ -66,7 +67,7 @@ export const interiorMethods = {
     const lamp = (grp, w, h, x, y, z) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.012), new THREE.MeshBasicMaterial({ color: 0x35b56a, toneMapped: false })); o.position.set(x, y, z); grp.add(o); return o; };
     // 机架、背板、侧板（半透明）、打开的柜门
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) P(g, m.steel, gBox(0.05, 2.6, 0.05, sx * 0.375, 0, sz * 0.725));
-    P(g, m.dark, gBox(0.8, 0.05, 1.5, 0, 2.55, 0)); P(g, m.dark, gBox(0.8, 0.05, 1.5, 0, 0, 0)); P(g, m.dark, gBox(0.76, 2.5, 0.02, 0, 0.05, -0.74));
+    P(g, m.dark, gBox(0.8, 0.05, 1.5, 0, 2.55, 0)); P(g, m.dark, gBox(0.8, 0.05, 1.5, 0, 0, 0));
     for (const sx of [-1, 1]) P(g, m.cabGlass, gBox(0.012, 2.5, 1.44, sx * 0.394, 0.05, 0));
     P(g, m.cabDoor, new THREE.BoxGeometry(0.76, 2.46, 0.025).translate(0.38, 1.3, 0).rotateY(-1.85).translate(-0.39, 0, 0.76));
     // 电源框 A / B（每框 6 个电源模块）
@@ -91,26 +92,39 @@ export const interiorMethods = {
       for (const sx of [-1, 1]) P(rk, m.steel, gBox(0.02, 0.1, 0.03, sx * 0.315, y + 0.05, 0.7));
       P(rk, m.pipeS, gCylZ(0.014, 0.29, -0.3, y + 0.1, -0.415, 6)); P(rk, m.pipeR, gCylZ(0.014, 0.29, 0.3, y + 0.1, -0.415, 6));
       for (let i = 0; i < 8; i++) lay.rack.push([-0.245 + i * 0.07, y + 0.1, 0.695, 1, n]);
-      this.part(rk, 0, y + 0.1, 0.2, 0.72, 0.21, 0.98, { name: `计算节点 ${n + 1}`, hint: '点击抽出查看', info: () => nodeInfo(n), click: () => { this.select(`${cur().id}/n${n}`); this.pullNode(n); } });
+      this.part(rk, 0, y + 0.1, 0.2, 0.72, 0.21, 0.98, { name: `计算节点 ${n + 1}（NPU 刀片 + CPU 刀片）`, hint: '点击抽出查看', info: () => nodeInfo(n), click: () => { this.select(`${cur().id}/n${n}`); this.pullNode(n); } });
     }
-    // 中部：4 块 L1 互联板（每块下挂 2 个节点）
+    // 中部：2 块灵衢 IO 转换刀片（UB ↔ RoCE，把节点接到参数面；各对应 4 个节点），面板上是 8 个参数面光口
     this.cabL1 = [];
-    for (let i = 0; i < 4; i++) {
-      const x = -0.2625 + i * 0.175, y = NODE_Y(4) - 0.135;
-      P(rk, m.dark, gBox(0.165, 0.11, 0.95, x, y, 0.2)); P(rk, m.fiber, gBox(0.1, 0.02, 0.012, x, y + 0.02, 0.681));
-      this.cabL1.push(lamp(rk, 0.1, 0.02, x, y + 0.075, 0.682));
-      this.part(rk, x, y + 0.055, 0.2, 0.17, 0.11, 0.98, { name: `L1 互联板 ${i + 1}`, hint: '点击选中，可注入故障', click: () => this.select(`${cur().id}/l${i}`),
-        info: () => (cur().uf.some((u) => !u.cleared && u.kind === 'l1' && u.l === i) ? `失效：节点 ${i * 2 + 1}、${i * 2 + 2} 与互联网络断开` : `在线 · 下挂节点 ${i * 2 + 1}、${i * 2 + 2}`) });
+    for (let i = 0; i < 2; i++) {
+      const x = -0.175 + i * 0.35, y = NODE_Y(4) - 0.135;
+      P(rk, m.dark, gBox(0.34, 0.11, 0.95, x, y, 0.2));
+      for (let k = 0; k < 8; k++) P(rk, m.fiber, gBox(0.022, 0.02, 0.012, x - 0.119 + k * 0.034, y + 0.02, 0.681));
+      this.cabL1.push(lamp(rk, 0.26, 0.014, x, y + 0.083, 0.682));
+      this.part(rk, x, y + 0.055, 0.2, 0.34, 0.11, 0.98, { name: `灵衢 IO 转换刀片 ${i + 1}`, hint: '点击选中，可注入故障', click: () => this.select(`${cur().id}/l${i}`),
+        info: () => (cur().uf.some((u) => !u.cleared && u.kind === 'l1' && u.l === i) ? `失效：节点 ${i * 4 + 1}–${i * 4 + 4} 被隔离` : `UB ↔ RoCE · 8 张 UB 网卡 · 节点 ${i * 4 + 1}–${i * 4 + 4} 经它接入参数面`) });
     }
-    // 柜顶：4 条上行光链路（2 工作 + 2 保护），接到本超节点的互联柜
+    // 柜顶：灵衢管理刀片（汇聚柜内 UBM / BMC 网口）
     P(rk, m.tray, gBox(0.7, 0.045, 0.6, 0, 2.47, 0.35)); P(rk, m.trayFace, gBox(0.66, 0.035, 0.012, 0, 2.475, 0.656));
-    this.cabOpt = [];
+    this.part(rk, 0, 2.49, 0.35, 0.72, 0.07, 0.62, { name: '灵衢管理刀片', info: () => '汇聚柜内 UBM / BMC 网口和带内管理网口，由网管统一纳管' });
+    // 背部：4 块竖插的灵衢互联刀片（L1 交换），和水平的计算节点正交直连；每块背面 2 列 × 16 只 800G 光模块，一列是一个平面
+    const optPos = [];
+    [-0.2, -0.085, 0.085, 0.2].forEach((x, s) => {
+      P(rk, m.tray2, gBox(0.05, 1.98, 0.4, x, 0.44, -0.52)); P(rk, m.dark, gBox(0.056, 1.98, 0.012, x, 0.44, -0.724));
+      for (let k = 0; k < 8; k++) P(rk, m.pcb, gBox(0.053, 0.1, 0.1, x, 0.6 + k * 0.235, -0.42));   // 互联芯片（Unions）散热块
+      P(rk, m.fiber, gCyl(0.013, 0.22, x, 2.42, -0.7, 6));   // 出柜光纤束，向上进柜顶走线槽
+      for (let col = 0; col < 2; col++) for (let r = 0; r < 16; r++) optPos.push([x + (col ? 0.0135 : -0.0135), 2.34 - r * 0.118 - (r >> 2) * 0.008, -0.733]);
+      this.part(rk, x, 1.43, -0.52, 0.058, 1.98, 0.42, { name: `灵衢互联刀片 ${s + 1}（L1 交换）`,
+        info: () => { const ic = sn().ics[s]; return `平面 ${s * 2 + 1}、${s * 2 + 2} · 32 个 800G 光口接互联柜 ${s + 1} · 8 个节点都和它直连 · ${ic.fault || !ic.powered ? '对端互联柜离线，这两个平面中断' : '在线'}`; } });
+    });
+    this.cabOptI = new THREE.InstancedMesh(new THREE.BoxGeometry(0.02, 0.032, 0.012), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), 128);
+    optPos.forEach((q, i) => { _m.makeTranslation(q[0], q[1], q[2]); this.cabOptI.setMatrixAt(i, _m); });
+    this.cabOptI.frustumCulled = false; rk.add(this.cabOptI);
+    // 互联刀片 1、平面 1 的第一个 2+2 保护组（4 只光模块）可以单独选中、注入故障
     for (let i = 0; i < 4; i++) {
-      const x = -0.24 + i * 0.16;
-      P(rk, m.steel, gBox(0.07, 0.03, 0.09, x, 2.478, 0.63)); P(rk, m.fiber, gCyl(0.008, 0.16, x, 2.5, 0.6, 6));
-      this.cabOpt.push(lamp(rk, 0.05, 0.016, x, 2.494, 0.676));
-      this.part(rk, x, 2.51, 0.63, 0.12, 0.1, 0.14, { name: `上行光模块 ${i + 1}（${i < 2 ? '工作' : '保护'}）`, hint: '点击选中，可注入故障', click: () => this.select(`${cur().id}/o${i}`),
-        info: () => (cur().uf.some((u) => !u.cleared && u.kind === 'opt' && u.o === i) ? '链路 down' : `在线 · 本柜可用链路 ${cur().linkUp}/4`) });
+      const q = optPos[i];
+      this.part(rk, q[0], q[1], q[2] - 0.012, 0.03, 0.05, 0.04, { name: `800G 光模块 ${i + 1}（互联刀片 1 · 平面 1 · 保护组 1）`, hint: '点击选中，可注入故障', click: () => this.select(`${cur().id}/o${i}`),
+        info: () => (cur().uf.some((u) => !u.cleared && u.kind === 'opt' && u.o === i) ? '链路 down' : `在线 · 这个 2+2 保护组可用 ${cur().linkUp}/4`) });
     }
 
     // 抽出的计算节点：8 块 NPU（冷板）、2 颗 CPU、内存、液冷软管、背部盲插
@@ -123,7 +137,7 @@ export const interiorMethods = {
     for (let i = 0; i < 8; i++) {
       const x = -0.225 + (i % 4) * 0.15, z = i < 4 ? 0.3 : 0.08;
       P(sl, m.pcb, gBox(0.12, 0.02, 0.17, x, 0.012, z)); npuPos.push([x, 0.032, z]);
-      this.part(sl, x, 0.06, z, 0.13, 0.09, 0.17, { name: `NPU ${i + 1}`, hint: '点击打开，看到里面的 AICore', info: () => npuInfo(i), click: () => { this.select(`${cur().id}/n${this.sledN}/u${i}`); this.openNpu(i); } });
+      this.part(sl, x, 0.06, z, 0.13, 0.09, 0.17, { name: `NPU ${i + 1}（昇腾 950DT）`, hint: '点击打开，看到里面的 AICore', info: () => npuInfo(i), click: () => { this.select(`${cur().id}/n${this.sledN}/u${i}`); this.openNpu(i); } });
     }
     for (const z of [0.3, 0.08]) {
       P(sl, m.pipeS, new THREE.CylinderGeometry(0.008, 0.008, 0.58, 6).rotateZ(Math.PI / 2).translate(0, 0.078, z + 0.045));
@@ -139,21 +153,23 @@ export const interiorMethods = {
     P(sl, m.copper, gBox(0.07, 0.06, 0.03, 0, 0.02, -0.455));
     this.sledNpu = new THREE.InstancedMesh(new THREE.BoxGeometry(0.085, 0.03, 0.11), new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.75, roughness: 0.35 }), 8);
     this.sledNpu.frustumCulled = false; sl.add(this.sledNpu);
-    this.part(sl, 0, 0.05, -0.24, 0.6, 0.08, 0.3, { name: 'CPU × 2 · 内存 · 系统盘 · 网卡', hint: '点击选中节点，可注入节点级故障', info: () => nodeInfo(this.sledN), click: () => this.select(`${cur().id}/n${this.sledN}`) });
+    this.part(sl, 0, 0.05, -0.24, 0.6, 0.08, 0.3, { name: 'CPU 刀片：2 × 鲲鹏 950 · 内存 · 系统盘', hint: '点击选中节点，可注入节点级故障', info: () => nodeInfo(this.sledN), click: () => this.select(`${cur().id}/n${this.sledN}`) });
     this.part(sl, 0, 0.085, 0.47, 0.68, 0.18, 0.03, { name: () => `计算节点 ${this.sledN + 1}`, hint: '点击推回', click: () => this.pullNode(null), info: () => nodeInfo(this.sledN) });
 
-    // 打开的 NPU：基板上是 16 个 AICore（4×4）、两侧 4 组 HBM、一端 IO Die、一端片内缓存；冷板抬起
+    // 打开的 NPU（昇腾 950DT）：2 个 AI Die 共 36 个 AI 子系统（每个 Die 18 个）、两侧 4 个片上内存模块、一端 2 个 IO Die、一端片内缓存；冷板抬起
     const ng = (this.npuG = new THREE.Group()); ng.visible = false; sl.add(ng);
-    P(ng, m.pcb, gBox(0.104, 0.004, 0.134)); P(ng, m.dark, gBox(0.07, 0.003, 0.07, 0, 0.004, 0.006));
-    P(ng, m.icFace, gBox(0.066, 0.004, 0.011, 0, 0.004, -0.043)); P(ng, m.tray2, gBox(0.066, 0.004, 0.009, 0, 0.004, 0.054));
+    P(ng, m.pcb, gBox(0.104, 0.004, 0.134));
+    for (const z of [-0.0125, 0.0245]) P(ng, m.dark, gBox(0.07, 0.003, 0.033, 0, 0.004, z));
+    for (const x of [-0.0175, 0.0175]) P(ng, m.icFace, gBox(0.031, 0.004, 0.011, x, 0.004, -0.043));
+    P(ng, m.tray2, gBox(0.066, 0.004, 0.009, 0, 0.004, 0.054));
     for (const [x, z, w, d] of [[0, -0.031, 0.076, 0.003], [0, 0.043, 0.076, 0.003], [-0.0365, 0.006, 0.003, 0.074], [0.0365, 0.006, 0.003, 0.074]]) P(ng, m.steel, gBox(w, 0.005, d, x, 0.004, z));
-    this.npuCore = new THREE.InstancedMesh(new THREE.BoxGeometry(0.0128, 0.004, 0.0128), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), 16);
+    this.npuCore = new THREE.InstancedMesh(new THREE.BoxGeometry(0.0096, 0.004, 0.009), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), CORES_PER_NPU);
     this.npuCore.frustumCulled = false; ng.add(this.npuCore);
     const coreInfo = (c) => { const k = sim.npuCores(cur(), this.sledN, this.npuOpen)[c]; return `${{ ok: '正常', warn: '随整柜降频', slow: 'DVFS 异常降频', fault: '挂死', sdc: '已检出计算错误', off: '停止', iso: '所在节点已被隔离' }[k.st]} · 频率 ${pctS(k.freq)} · ${k.temp.toFixed(0)}°C`; };
-    for (let c = 0; c < 16; c++) {
-      const x = -0.0234 + (c % 4) * 0.0156, z = 0.006 - 0.0234 + Math.floor(c / 4) * 0.0156;
+    for (let c = 0; c < CORES_PER_NPU; c++) {
+      const die = c >= 18 ? 1 : 0, i = c % 18, x = -0.028 + (i % 6) * 0.0112, z = (die ? 0.0135 : -0.0235) + Math.floor(i / 6) * 0.0105;
       _m.makeTranslation(x, 0.0095, z); this.npuCore.setMatrixAt(c, _m);
-      this.part(ng, x, 0.012, z, 0.0145, 0.012, 0.0145, { name: `AICore ${c + 1}`, hint: '点击选中，可在这个核上注入故障', info: () => coreInfo(c), click: () => this.select(`${cur().id}/n${this.sledN}/u${this.npuOpen}/c${c}`) });
+      this.part(ng, x, 0.012, z, 0.0108, 0.012, 0.0102, { name: `AICore ${c + 1}（AI Die ${die + 1}）`, hint: '1 个 Cube Core + 2 个 Vector Core · 点击选中，可在这个核上注入故障', info: () => coreInfo(c), click: () => this.select(`${cur().id}/n${this.sledN}/u${this.npuOpen}/c${c}`) });
     }
     this.npuHbm = [[-0.045, -0.016], [-0.045, 0.028], [0.045, -0.016], [0.045, 0.028]].map(([x, z], k) => {
       const o = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.009, 0.034), new THREE.MeshStandardMaterial({ color: 0x2b3038, metalness: 0.4, roughness: 0.4 })); o.position.set(x, 0.0085, z); ng.add(o);
@@ -161,18 +177,23 @@ export const interiorMethods = {
         info: () => { const x2 = units()[this.sledN].npu[this.npuOpen]; return x2.st === 'fault' && x2.part === 'hbm' ? `不可纠正错误：${x2.uf.mode.name}` : '高带宽内存 · 正常'; } });
       return o;
     });
-    this.part(ng, 0, 0.01, -0.043, 0.066, 0.01, 0.012, { name: 'IO Die / D2D 通路', info: () => { const x2 = units()[this.sledN].npu[this.npuOpen]; return x2.st === 'fault' && x2.part === 'iod' ? '通路失效' : 'Die 间互联 · 正常'; } });
-    this.part(ng, 0, 0.01, 0.054, 0.066, 0.01, 0.01, { name: '片内 SRAM / 缓存', info: () => { const x2 = units()[this.sledN].npu[this.npuOpen]; return x2.st === 'fault' && x2.part === 'sram' ? '不可纠正错误' : '正常'; } });
+    this.part(ng, 0, 0.01, -0.043, 0.066, 0.01, 0.012, { name: 'IO Die × 2 / D2D 通路', info: () => { const x2 = units()[this.sledN].npu[this.npuOpen]; return x2.st === 'fault' && x2.part === 'iod' ? '通路失效' : 'Die 间互联和对外的灵衢 UB 端口 · 正常'; } });
+    this.part(ng, 0, 0.01, 0.054, 0.066, 0.01, 0.01, { name: '片内 SRAM / L2 缓存（128 MB）', info: () => { const x2 = units()[this.sledN].npu[this.npuOpen]; return x2.st === 'fault' && x2.part === 'sram' ? '不可纠正错误' : '正常'; } });
     this.npuLid = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.014, 0.13), m.copper); ng.add(this.npuLid);
 
-    // 互联柜：6 个交换框 + 光纤出线
-    for (let k = 0; k < 6; k++) {
-      const y = 0.46 + k * 0.34;
-      P(ic, m.tray, gBox(0.7, 0.3, 0.9, 0, y, 0.22)); P(ic, m.trayFace, gBox(0.66, 0.26, 0.012, 0, y + 0.02, 0.676));
-      P(ic, m.pipeS, gCylZ(0.014, 0.33, -0.3, y + 0.15, -0.395, 6)); P(ic, m.pipeR, gCylZ(0.014, 0.33, 0.3, y + 0.15, -0.395, 6));
-      for (let i = 0; i < 10; i++) lay.ic.push([-0.27 + i * 0.06, y + 0.15, 0.69, 0.55, k]);
-      this.part(ic, 0, y + 0.15, 0.22, 0.72, 0.31, 0.92, { name: `灵衢交换框 ${k + 1}`, info: () => (cur().fault ? '离线' : `在线 · 本超节点互联柜 ${sn().icUp}/${ICS_PER_SN} · 带宽系数 ${pctS(sn().net)}`) });
+    // 互联柜：4 台灵衢互联设备（L2 交换，对应 2 个平面），每台面板 8 行 × 16 列 = 128 个 800G 光口，一列对应一个计算柜
+    P(ic, m.dark, gBox(0.76, 2.5, 0.02, 0, 0.05, -0.74));
+    const icIdx = () => sn().ics.indexOf(cur());
+    this.icPort = new THREE.InstancedMesh(new THREE.BoxGeometry(0.027, 0.026, 0.012), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), 512);
+    for (let k = 0; k < 4; k++) {
+      const y = 0.48 + k * 0.48;
+      P(ic, m.tray, gBox(0.7, 0.4, 0.9, 0, y, 0.22)); P(ic, m.trayFace, gBox(0.66, 0.36, 0.012, 0, y + 0.02, 0.676));
+      P(ic, m.pipeS, gCylZ(0.014, 0.33, -0.3, y + 0.2, -0.395, 6)); P(ic, m.pipeR, gCylZ(0.014, 0.33, 0.3, y + 0.2, -0.395, 6));
+      for (let r = 0; r < 8; r++) for (let c = 0; c < 16; c++) { _m.makeTranslation(-0.285 + c * 0.038, y + 0.345 - r * 0.042, 0.688); this.icPort.setMatrixAt(k * 128 + r * 16 + c, _m); }
+      this.part(ic, 0, y + 0.2, 0.22, 0.72, 0.41, 0.92, { name: `灵衢互联设备 ${k + 1}（L2 交换）`,
+        info: () => (cur().fault ? '离线' : `平面 ${icIdx() * 2 + (k >> 1) + 1} 的第 ${(k & 1) + 1} 台 · 128 个 800G 光口，每列 8 口接一个计算柜 · 本超节点互联柜 ${sn().icUp}/${ICS_PER_SN} 在线`) });
     }
+    this.icPort.frustumCulled = false; ic.add(this.icPort);
     P(ic, m.fiber, gBox(0.05, 2.12, 0.05, -0.345, 0.46, 0.71));
     this.cabLayout = lay;
     this.cabNpu = new THREE.InstancedMesh(new THREE.BoxGeometry(0.05, 0.11, 0.014), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), 64);
@@ -467,8 +488,8 @@ export const interiorMethods = {
             else if (k.st === 'iso') _c.setHex(0x8f969d);
             else if (thermal) _c.setHSL(0.62 * (1 - clamp01((k.temp - 40) / 60)), 0.9, 0.5);
             else {
-              // 每个核按自己的频率闪动：降频后闪得更慢、更暗（功率封顶时 16 个核一起慢下来）
-              const ph = (this.corePh ||= new Float32Array(16)); ph[k.c] += dt * 15 * k.freq * k.freq;
+              // 每个核按自己的频率闪动：降频后闪得更慢、更暗（功率封顶时所有核一起慢下来）
+              const ph = (this.corePh ||= new Float32Array(CORES_PER_NPU)); ph[k.c] += dt * 15 * k.freq * k.freq;
               _c.setHex(0x0f3a20).lerp(_c2.setHex(k.st === 'warn' ? 0xf5a020 : 0x35c46a), 0.2 + 0.8 * k.freq * (0.5 + 0.5 * Math.sin(ph[k.c] + k.c * 1.3)));
             }
             this.npuCore.setColorAt(k.c, _c);
@@ -480,17 +501,30 @@ export const interiorMethods = {
       }
       for (let n = 0; n < 8; n++) for (let i = 0; i < 8; i++) mesh.setColorAt(n * 8 + i, colorOf(nodes[n].npu[i], nodes[n], n, i, true));
       this.cabL1.forEach((o, i) => o.material.color.setHex(comp.uf.some((u) => !u.cleared && u.kind === 'l1' && u.l === i) ? 0xe5383b : comp.powered ? 0x35b56a : 0x30353c));
-      this.cabOpt.forEach((o, i) => o.material.color.setHex(comp.uf.some((u) => !u.cleared && u.kind === 'opt' && u.o === i) ? 0xe5383b : !comp.powered ? 0x30353c : i < 2 || comp.linkUp < 4 ? 0x35b56a : 0x8fa0b3));
-    } else {
-      for (let k = 0; k < 60; k++) {
-        if (comp.fault) _c.setHex(0xe5383b).multiplyScalar(pulse);
-        else if (!comp.powered) _c.setHex(0x30353c);
-        else if (sn.reconv > 0) _c.setHex(Math.sin(T * 14 + k) > 0 ? 0xf5a020 : 0x3a2c08);
-        else _c.setHex(0x0c3a4a).lerp(_c2.setHex(0x35d0ff), 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(T * 6 + k * 1.9)));
-        mesh.setColorAt(k, _c);
+      // 128 只出柜光模块：所在互联刀片对应的互联柜离线时这 32 只变暗；保护倒换时闪烁；被注入故障的那只变红
+      for (let i = 0; i < 128; i++) {
+        const icab = sn.ics[i >> 5];
+        if (i < 4 && comp.uf.some((u) => !u.cleared && u.kind === 'opt' && u.o === i)) _c.setHex(0xe5383b);
+        else if (!comp.powered || icab.fault || !icab.powered) _c.setHex(0x30353c);
+        else if (sn.reconv > 0) _c.setHex(Math.sin(T * 14 + i) > 0 ? 0xf5a020 : 0x3a2c08);
+        else _c.setHex(0x1c5a34).lerp(_c2.setHex(0x52e07f), 0.4 + 0.6 * comp.util * (0.5 + 0.5 * Math.sin(T * 7 + i * 2.1)));
+        this.cabOptI.setColorAt(i, _c);
       }
+      this.cabOptI.instanceColor.needsUpdate = true;
+    } else {
+      // 互联设备面板：一列对应一个计算柜，那个柜掉电或故障时这一列熄灭
+      const racks = sn.racks;
+      for (let i = 0; i < 512; i++) {
+        const rk = racks[i % 16];
+        if (comp.fault) _c.setHex(0xe5383b).multiplyScalar(pulse);
+        else if (!comp.powered || rk.fault || !rk.powered) _c.setHex(0x30353c);
+        else if (sn.reconv > 0) _c.setHex(Math.sin(T * 14 + i) > 0 ? 0xf5a020 : 0x3a2c08);
+        else _c.setHex(0x0c3a4a).lerp(_c2.setHex(0x35d0ff), 0.3 + 0.7 * rk.util * (0.5 + 0.5 * Math.sin(T * 6 + i * 1.9)));
+        this.icPort.setColorAt(i, _c);
+      }
+      this.icPort.instanceColor.needsUpdate = true;
     }
-    mesh.instanceColor.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     pod.upss.forEach((u, i) => this.cabPsu[i].material.color.setHex(u.feedOK ? (i ? C_FEED_B : C_FEED_A) : comp.powered ? C_RED : 0x30353c));
     // 冷却液：供水自下而上、回水自上而下，速度 = CDU 二次侧流量
     const fl = this.cabFlow, flow = sn.cdu.flow, on = flow > 0.08;

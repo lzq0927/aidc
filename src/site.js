@@ -292,7 +292,9 @@ export const siteMethods = {
         else this.equip(sn.racks[ri++].id, R, 1, 'compute', 'rack', x, rz, 0, ex);
       }
       for (const s of [-1, 1]) this.box(nk, m.steel, 0.1, 0.1, 1.6, px + cx + s * 4.25, 2.6, cz);                          // 通道封闭门框
-      for (const dx of [-0.42, 0.42]) this.seg(nk, m.fiber, px + cx + dx, 2.68, cz - ROW_Z, px + cx + dx, 2.68, cz + ROW_Z, 0.025);   // 互联柜之间的光纤
+      // 出柜光纤：每排机柜背后的柜顶走线槽汇到中间的互联柜，两排之间在互联柜上方横跨通道
+      for (const s of [-1, 1]) this.seg(nk, m.fiber, px + cx - 4.5 * RACK_PITCH, 2.68, cz + s * (ROW_Z + 0.6), px + cx + 4.5 * RACK_PITCH, 2.68, cz + s * (ROW_Z + 0.6), 0.014);
+      for (const dx of [-0.42, 0.42]) this.seg(nk, m.fiber, px + cx + dx, 2.68, cz - ROW_Z - 0.6, px + cx + dx, 2.68, cz + ROW_Z + 0.6, 0.012);
       // 超节点标签：编号 + 承载业务；异常时带上原因
       this.snTags[sn.id] = this.tag(nb, 'sn-tag', '<b></b><span></span>', px + cx, 3.7 + (sn.k > 2 ? 2.6 : 0), cz, () => { this.onUser(); this.focusSn(sn.id); });
       this.snTags[sn.id].cz = cz;
