@@ -1,0 +1,607 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`故障回归 · 不启用现场更换 > BOXIO-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 270,
+  "events": 5,
+  "mechs": [
+    "D-HARD",
+    "R-MIGRATE",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > CDU-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 780,
+  "events": 12,
+  "mechs": [
+    "D-DEGR",
+    "D-FAC",
+    "D-SLA",
+    "R-CKPT",
+    "R-MIGRATE",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > CHILLER-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 310,
+  "events": 6,
+  "mechs": [
+    "C-STANDBY",
+    "D-FAC",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > CORE-hard 1`] = `
+{
+  "alarms": 0,
+  "contained": null,
+  "events": 5,
+  "mechs": [
+    "D-HARD",
+    "R-PROCESS",
+  ],
+  "podOk": 16,
+  "recovered": 250,
+  "state": "recovered",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > CORE-sdc 1`] = `
+{
+  "alarms": 1,
+  "contained": 310,
+  "events": 4,
+  "mechs": [
+    "D-SDC",
+    "R-CKPT",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > CORE-slow 1`] = `
+{
+  "alarms": 1,
+  "contained": 600,
+  "events": 7,
+  "mechs": [
+    "D-SLA",
+    "D-SLOW",
+    "R-ELASTIC",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > CPU-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 610,
+  "events": 7,
+  "mechs": [
+    "D-HARD",
+    "R-CKPT",
+    "R-ELASTIC",
+    "R-PROCESS",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > DDR-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 610,
+  "events": 7,
+  "mechs": [
+    "D-HARD",
+    "R-CKPT",
+    "R-ELASTIC",
+    "R-PROCESS",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > FABRIC-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 0,
+  "events": 6,
+  "mechs": [
+    "D-FAC",
+    "D-SLA",
+    "N-IC",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > GEN-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 0,
+  "events": 2,
+  "mechs": [
+    "D-FAC",
+  ],
+  "podOk": 16,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > IOD-hard 1`] = `
+{
+  "alarms": 0,
+  "contained": 610,
+  "events": 8,
+  "mechs": [
+    "D-HARD",
+    "R-CKPT",
+    "R-ELASTIC",
+    "R-PROCESS",
+  ],
+  "podOk": 16,
+  "recovered": 1210,
+  "state": "recovered",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > L2DEV-hard 1`] = `
+{
+  "alarms": 0,
+  "contained": 0,
+  "events": 5,
+  "mechs": [
+    "D-FAC",
+    "D-SLA",
+    "N-IC",
+  ],
+  "podOk": 16,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > MEMP-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 610,
+  "events": 7,
+  "mechs": [
+    "D-HARD",
+    "R-CKPT",
+    "R-ELASTIC",
+    "R-PROCESS",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > MEMT-hard 1`] = `
+{
+  "alarms": 0,
+  "contained": 610,
+  "events": 8,
+  "mechs": [
+    "D-HARD",
+    "R-CKPT",
+    "R-ELASTIC",
+    "R-PROCESS",
+  ],
+  "podOk": 16,
+  "recovered": 1210,
+  "state": "recovered",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > MGMT-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 30,
+  "events": 3,
+  "mechs": [
+    "D-FAC",
+    "M-HA",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > MODULE-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 610,
+  "events": 7,
+  "mechs": [
+    "D-HARD",
+    "R-CKPT",
+    "R-ELASTIC",
+    "R-PROCESS",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > NIC-hard 1`] = `
+{
+  "alarms": 0,
+  "contained": 610,
+  "events": 8,
+  "mechs": [
+    "D-HARD",
+    "R-CKPT",
+    "R-ELASTIC",
+    "R-PROCESS",
+  ],
+  "podOk": 16,
+  "recovered": 1210,
+  "state": "recovered",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > NODE-slow 1`] = `
+{
+  "alarms": 1,
+  "contained": 600,
+  "events": 7,
+  "mechs": [
+    "D-SLA",
+    "D-SLOW",
+    "R-ELASTIC",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > NPUBOARD-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 370,
+  "events": 6,
+  "mechs": [
+    "D-HARD",
+    "R-CKPT",
+    "R-ELASTIC",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > NPULINK-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 360,
+  "events": 6,
+  "mechs": [
+    "D-HARD",
+    "R-CKPT",
+    "R-ELASTIC",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > OPT-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 0,
+  "events": 2,
+  "mechs": [
+    "N-OPT",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > PARAMLINK-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 0,
+  "events": 2,
+  "mechs": [],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > POWER-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 270,
+  "events": 5,
+  "mechs": [
+    "D-HARD",
+    "R-MIGRATE",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > PUMP-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 0,
+  "events": 5,
+  "mechs": [
+    "C-PUMP",
+    "D-FAC",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > SFU-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 360,
+  "events": 6,
+  "mechs": [
+    "D-HARD",
+    "R-CKPT",
+    "R-ELASTIC",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > SRAM-hard 1`] = `
+{
+  "alarms": 0,
+  "contained": 610,
+  "events": 8,
+  "mechs": [
+    "D-HARD",
+    "R-CKPT",
+    "R-ELASTIC",
+    "R-PROCESS",
+  ],
+  "podOk": 16,
+  "recovered": 1210,
+  "state": "recovered",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > SSD-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 610,
+  "events": 7,
+  "mechs": [
+    "D-HARD",
+    "R-CKPT",
+    "R-ELASTIC",
+    "R-PROCESS",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > STORAGE-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 0,
+  "events": 3,
+  "mechs": [
+    "D-FAC",
+    "S-EC",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > SW-hard 1`] = `
+{
+  "alarms": 0,
+  "contained": null,
+  "events": 6,
+  "mechs": [
+    "D-HARD",
+    "R-CKPT",
+    "R-PROCESS",
+  ],
+  "podOk": 16,
+  "recovered": 550,
+  "state": "recovered",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > TOWER-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 0,
+  "events": 4,
+  "mechs": [
+    "C-STANDBY",
+    "D-FAC",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > TX-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 1620,
+  "events": 26,
+  "mechs": [
+    "D-DEGR",
+    "D-FAC",
+    "D-SLA",
+    "I-PCAP",
+    "I-PRIO",
+    "P-2N",
+    "P-OVL",
+    "P-PSU",
+    "R-CKPT",
+    "R-MIGRATE",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > UNIONS-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 0,
+  "events": 2,
+  "mechs": [
+    "N-IC",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > UPS-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 760,
+  "events": 25,
+  "mechs": [
+    "D-DEGR",
+    "D-FAC",
+    "D-SLA",
+    "I-PCAP",
+    "I-PRIO",
+    "P-OVL",
+    "P-PSU",
+    "R-CKPT",
+    "R-MIGRATE",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > UTIL-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 440,
+  "events": 13,
+  "mechs": [
+    "D-FAC",
+    "P-2N",
+    "P-GEN",
+  ],
+  "podOk": 16,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > 组合：POD-1 UPS-A 故障 + 冷机 CH-1 故障 1`] = `
+{
+  "alarms": 2,
+  "contained": 770,
+  "events": 29,
+  "mechs": [
+    "C-STANDBY",
+    "D-DEGR",
+    "D-FAC",
+    "D-SLA",
+    "I-PCAP",
+    "I-PRIO",
+    "P-OVL",
+    "P-PSU",
+    "R-CKPT",
+    "R-MIGRATE",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > 组合：POD-5 A/B 两路 UPS 同时故障 1`] = `
+{
+  "alarms": 2,
+  "contained": 760,
+  "events": 25,
+  "mechs": [
+    "D-FAC",
+    "D-HARD",
+    "I-PRIO",
+    "R-CKPT",
+    "R-MIGRATE",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > 组合：市电中断 + 柴发 G2 无法启动 1`] = `
+{
+  "alarms": 2,
+  "contained": 440,
+  "events": 15,
+  "mechs": [
+    "D-FAC",
+    "P-2N",
+    "P-GEN",
+  ],
+  "podOk": 16,
+  "recovered": null,
+  "state": "contained",
+}
+`;

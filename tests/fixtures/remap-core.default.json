@@ -1,0 +1,1932 @@
+{
+ "schemaVersion": "remap-core.v1",
+ "name": "50 万卡训练集群 · 周度可用度",
+ "scenario": {
+  "cards": 500000,
+  "hours": 168,
+  "target": 0.95,
+  "targetCurve": [
+   {
+    "cards": 100000,
+    "target": 0.99
+   },
+   {
+    "cards": 500000,
+    "target": 0.95
+   }
+  ],
+  "overhead": 0.006622516556291391,
+  "passRatio": 0.9
+ },
+ "groups": [
+  {
+   "id": "compute",
+   "name": "计算"
+  },
+  {
+   "id": "network",
+   "name": "网络"
+  },
+  {
+   "id": "storage",
+   "name": "存储"
+  },
+  {
+   "id": "facility",
+   "name": "供电、冷却与管理"
+  },
+  {
+   "id": "software",
+   "name": "软件与调度"
+  }
+ ],
+ "modules": [
+  {
+   "id": "aicore",
+   "groupId": "compute",
+   "name": "AICore",
+   "unitsPerCard": 1,
+   "scaling": "per-card",
+   "fixedTarget": null,
+   "importance": 1,
+   "complexity": null,
+   "anchor": "aicore",
+   "note": "NPU 内的计算核；只承载静默分支"
+  },
+  {
+   "id": "npu",
+   "groupId": "compute",
+   "name": "NPU 其余部分",
+   "unitsPerCard": 1,
+   "scaling": "per-card",
+   "fixedTarget": null,
+   "importance": 1,
+   "complexity": null,
+   "anchor": "npu",
+   "note": "SRAM、逻辑、封装等除 AICore 静默以外的 NPU 故障"
+  },
+  {
+   "id": "hbm",
+   "groupId": "compute",
+   "name": "HBM",
+   "unitsPerCard": 1,
+   "scaling": "per-card",
+   "fixedTarget": null,
+   "importance": 1,
+   "complexity": null,
+   "anchor": "hbm",
+   "note": "按每卡等效 FIT 计，不再乘 HBM 颗数"
+  },
+  {
+   "id": "node",
+   "groupId": "compute",
+   "name": "节点与板级",
+   "unitsPerCard": 1,
+   "scaling": "per-card",
+   "fixedTarget": null,
+   "importance": 1,
+   "complexity": null,
+   "anchor": "node",
+   "note": "CPU、DDR、SSD、模组与板级连接"
+  },
+  {
+   "id": "iod-l1",
+   "groupId": "network",
+   "name": "IO Die 与 L1 互联",
+   "unitsPerCard": 1,
+   "scaling": "per-card",
+   "fixedTarget": null,
+   "importance": 1,
+   "complexity": null,
+   "anchor": "l1",
+   "note": "片内 IO Die、D2D 通路"
+  },
+  {
+   "id": "optical",
+   "groupId": "network",
+   "name": "光模块",
+   "unitsPerCard": 1,
+   "scaling": "per-card",
+   "fixedTarget": null,
+   "importance": 1,
+   "complexity": null,
+   "anchor": "optical",
+   "note": "按每卡等效 FIT 计（占现状故障 53.5%，每卡 3775 FIT），不再乘光模块只数"
+  },
+  {
+   "id": "l2-fabric",
+   "groupId": "network",
+   "name": "L2 / Leaf / Spine 与网卡",
+   "unitsPerCard": 1,
+   "scaling": "per-card",
+   "fixedTarget": null,
+   "importance": 1,
+   "complexity": null,
+   "anchor": "l2",
+   "note": "UB 网卡、IO 转换板、L1/L2 互联设备"
+  },
+  {
+   "id": "storage",
+   "groupId": "storage",
+   "name": "存储系统",
+   "unitsPerCard": 1,
+   "scaling": "per-card",
+   "fixedTarget": null,
+   "importance": 1,
+   "complexity": null,
+   "anchor": "storage",
+   "note": "共享检查点与存储服务"
+  },
+  {
+   "id": "power",
+   "groupId": "facility",
+   "name": "柜级供电与冷却",
+   "unitsPerCard": 1,
+   "scaling": "per-card",
+   "fixedTarget": null,
+   "importance": 1,
+   "complexity": null,
+   "anchor": "power",
+   "note": "柜级供电、液冷与风扇"
+  },
+  {
+   "id": "site-power",
+   "groupId": "facility",
+   "name": "机房供配电",
+   "unitsPerCard": 1,
+   "scaling": "fixed",
+   "fixedTarget": 0.99999,
+   "importance": 1,
+   "complexity": null,
+   "anchor": "site-power",
+   "note": "市电、变配电、UPS。一次中断全集群停机数小时，目标单独指定，不参与按权重分配"
+  },
+  {
+   "id": "management",
+   "groupId": "facility",
+   "name": "管理面",
+   "unitsPerCard": 1,
+   "scaling": "per-card",
+   "fixedTarget": null,
+   "importance": 1,
+   "complexity": null,
+   "anchor": "management",
+   "note": "管理刀片、BMC"
+  },
+  {
+   "id": "software",
+   "groupId": "software",
+   "name": "软件与未归因",
+   "unitsPerCard": 1,
+   "scaling": "per-card",
+   "fixedTarget": null,
+   "importance": 1,
+   "complexity": null,
+   "anchor": "software",
+   "note": "调度、框架及未归因故障"
+  }
+ ],
+ "modes": [
+  {
+   "id": "aicore-sdc",
+   "moduleId": "aicore",
+   "name": "静默数据错误",
+   "kind": "sdc",
+   "fit": 84,
+   "coverage": 0.9,
+   "detectHours": 0.002777777777777778,
+   "lateDetectHours": 48,
+   "reworkHours": 0.08333333333333333,
+   "ladder": {
+    "replay": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "process": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "elastic": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "next",
+     "onFail": "manual",
+     "gate": false
+    },
+    "restart": {
+     "success": 0.99,
+     "hours": 0.16666666666666666,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "manual": {
+     "success": 1,
+     "hours": 4,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    }
+   },
+   "impact": 1,
+   "evidence": "2026-11-12 周度用户场景：静默占全部故障 1.4%，AICore 占其中 85%；检出率 90%，漏检后 48 小时才发现"
+  },
+  {
+   "id": "npu-fault",
+   "moduleId": "npu",
+   "name": "运行中断",
+   "kind": "hard",
+   "fit": 1058.8235294117646,
+   "coverage": 1,
+   "detectHours": 0.002777777777777778,
+   "lateDetectHours": 0.016666666666666666,
+   "reworkHours": 0.08333333333333333,
+   "ladder": {
+    "replay": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "process": {
+     "success": 0.3,
+     "hours": 0.06666666666666667,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "elastic": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "next",
+     "onFail": "manual",
+     "gate": false
+    },
+    "restart": {
+     "success": 0.99,
+     "hours": 0.16666666666666666,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "manual": {
+     "success": 1,
+     "hours": 4,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    }
+   },
+   "impact": 1,
+   "evidence": "用户 2026-11-26 给定：50 万卡现状 MTBF 17 分钟（每卡 7059 FIT），NPU 其他模块占 15%"
+  },
+  {
+   "id": "hbm-uce",
+   "moduleId": "hbm",
+   "name": "不可纠正错误",
+   "kind": "hard",
+   "fit": 1058.8235294117646,
+   "coverage": 1,
+   "detectHours": 0.002777777777777778,
+   "lateDetectHours": 0.016666666666666666,
+   "reworkHours": 0.08333333333333333,
+   "ladder": {
+    "replay": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "process": {
+     "success": 0.3,
+     "hours": 0.06666666666666667,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "elastic": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "next",
+     "onFail": "manual",
+     "gate": false
+    },
+    "restart": {
+     "success": 0.99,
+     "hours": 0.16666666666666666,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "manual": {
+     "success": 1,
+     "hours": 4,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    }
+   },
+   "impact": 1,
+   "evidence": "用户 2026-11-26 给定：50 万卡现状 MTBF 17 分钟（每卡 7059 FIT），HBM 占 15%"
+  },
+  {
+   "id": "node-fault",
+   "moduleId": "node",
+   "name": "节点与板级中断",
+   "kind": "hard",
+   "fit": 360.4863095930816,
+   "coverage": 1,
+   "detectHours": 0.002777777777777778,
+   "lateDetectHours": 0.016666666666666666,
+   "reworkHours": 0.08333333333333333,
+   "ladder": {
+    "replay": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "process": {
+     "success": 0.3,
+     "hours": 0.06666666666666667,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "elastic": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "next",
+     "onFail": "manual",
+     "gate": false
+    },
+    "restart": {
+     "success": 0.99,
+     "hours": 0.16666666666666666,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "manual": {
+     "success": 1,
+     "hours": 4,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    }
+   },
+   "impact": 1,
+   "evidence": "其余约 16.5% 的故障按 2026-10-14 基线故障库相对构成折算，属先验，待实测校准"
+  },
+  {
+   "id": "node-slow",
+   "moduleId": "node",
+   "name": "节点亚健康降速",
+   "kind": "slow",
+   "fit": 6.721525946977488,
+   "coverage": 0.8,
+   "detectHours": 0.08333333333333333,
+   "lateDetectHours": 24,
+   "reworkHours": 0,
+   "ladder": {
+    "replay": {
+     "success": 1,
+     "hours": 0.08333333333333333,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "process": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "elastic": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "restart": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "manual": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    }
+   },
+   "impact": 0.1,
+   "evidence": "其余约 16.5% 的故障按 2026-10-14 基线故障库相对构成折算，属先验，待实测校准；用户给定：检出率 0.8、快照 / 降载 300 秒、性能损耗系数 0.1。检出需 5 分钟、漏检持续 24 小时为假设"
+  },
+  {
+   "id": "iod-fault",
+   "moduleId": "iod-l1",
+   "name": "IO Die 通路失效",
+   "kind": "hard",
+   "fit": 105.28578474151576,
+   "coverage": 1,
+   "detectHours": 0.002777777777777778,
+   "lateDetectHours": 0.016666666666666666,
+   "reworkHours": 0.08333333333333333,
+   "ladder": {
+    "replay": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "process": {
+     "success": 0.3,
+     "hours": 0.06666666666666667,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "elastic": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "next",
+     "onFail": "manual",
+     "gate": false
+    },
+    "restart": {
+     "success": 0.99,
+     "hours": 0.16666666666666666,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "manual": {
+     "success": 1,
+     "hours": 4,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    }
+   },
+   "impact": 1,
+   "evidence": "其余约 16.5% 的故障按 2026-10-14 基线故障库相对构成折算，属先验，待实测校准"
+  },
+  {
+   "id": "optical-fault",
+   "moduleId": "optical",
+   "name": "光模块失效",
+   "kind": "hard",
+   "fit": 3775.4901960784314,
+   "coverage": 1,
+   "detectHours": 0.002777777777777778,
+   "lateDetectHours": 0.016666666666666666,
+   "reworkHours": 0.08333333333333333,
+   "ladder": {
+    "replay": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "process": {
+     "success": 0.3,
+     "hours": 0.06666666666666667,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "elastic": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "next",
+     "onFail": "manual",
+     "gate": false
+    },
+    "restart": {
+     "success": 0.99,
+     "hours": 0.16666666666666666,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "manual": {
+     "success": 1,
+     "hours": 4,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    }
+   },
+   "impact": 1,
+   "evidence": "用户 2026-11-26 给定：50 万卡现状 MTBF 17 分钟（每卡 7059 FIT）；只改进光模块（做到每卡 50 FIT）后 MTBF 为 36 分钟，反推现状 3775 FIT，占 53.5%"
+  },
+  {
+   "id": "fabric-fault",
+   "moduleId": "l2-fabric",
+   "name": "互联设备与网卡中断",
+   "kind": "hard",
+   "fit": 112.31373319489957,
+   "coverage": 1,
+   "detectHours": 0.002777777777777778,
+   "lateDetectHours": 0.016666666666666666,
+   "reworkHours": 0.08333333333333333,
+   "ladder": {
+    "replay": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "process": {
+     "success": 0.3,
+     "hours": 0.06666666666666667,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "elastic": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "next",
+     "onFail": "manual",
+     "gate": false
+    },
+    "restart": {
+     "success": 0.99,
+     "hours": 0.16666666666666666,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "manual": {
+     "success": 1,
+     "hours": 4,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    }
+   },
+   "impact": 1,
+   "evidence": "其余约 16.5% 的故障按 2026-10-14 基线故障库相对构成折算，属先验，待实测校准"
+  },
+  {
+   "id": "storage-fault",
+   "moduleId": "storage",
+   "name": "存储服务故障",
+   "kind": "hard",
+   "fit": 70.5315417568498,
+   "coverage": 1,
+   "detectHours": 0.002777777777777778,
+   "lateDetectHours": 0.016666666666666666,
+   "reworkHours": 0.08333333333333333,
+   "ladder": {
+    "replay": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "process": {
+     "success": 0.3,
+     "hours": 0.06666666666666667,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "elastic": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "next",
+     "onFail": "manual",
+     "gate": false
+    },
+    "restart": {
+     "success": 0.99,
+     "hours": 0.16666666666666666,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "manual": {
+     "success": 1,
+     "hours": 4,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    }
+   },
+   "impact": 1,
+   "evidence": "其余约 16.5% 的故障按 2026-10-14 基线故障库相对构成折算，属先验，待实测校准"
+  },
+  {
+   "id": "power-fault",
+   "moduleId": "power",
+   "name": "掉电与过热保护",
+   "kind": "hard",
+   "fit": 136.67432245420255,
+   "coverage": 1,
+   "detectHours": 0.002777777777777778,
+   "lateDetectHours": 0.016666666666666666,
+   "reworkHours": 0.08333333333333333,
+   "ladder": {
+    "replay": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "process": {
+     "success": 0.3,
+     "hours": 0.06666666666666667,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "elastic": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "next",
+     "onFail": "manual",
+     "gate": false
+    },
+    "restart": {
+     "success": 0.99,
+     "hours": 0.16666666666666666,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "manual": {
+     "success": 1,
+     "hours": 4,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    }
+   },
+   "impact": 1,
+   "evidence": "其余约 16.5% 的故障按 2026-10-14 基线故障库相对构成折算，属先验，待实测校准"
+  },
+  {
+   "id": "power-slow",
+   "moduleId": "power",
+   "name": "散热异常降频",
+   "kind": "slow",
+   "fit": 5.481009025880907,
+   "coverage": 0.8,
+   "detectHours": 0.08333333333333333,
+   "lateDetectHours": 24,
+   "reworkHours": 0,
+   "ladder": {
+    "replay": {
+     "success": 1,
+     "hours": 0.08333333333333333,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "process": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "elastic": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "restart": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "manual": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    }
+   },
+   "impact": 0.1,
+   "evidence": "其余约 16.5% 的故障按 2026-10-14 基线故障库相对构成折算，属先验，待实测校准；用户给定：检出率 0.8、快照 / 降载 300 秒、性能损耗系数 0.1。检出需 5 分钟、漏检持续 24 小时为假设"
+  },
+  {
+   "id": "site-power-outage",
+   "moduleId": "site-power",
+   "name": "机房级供电中断",
+   "kind": "hard",
+   "fit": 22831.0502283105,
+   "coverage": 1,
+   "detectHours": 0,
+   "lateDetectHours": 0,
+   "reworkHours": 0.08333333333333333,
+   "ladder": {
+    "replay": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "process": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "elastic": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "restart": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "manual": {
+     "success": 1,
+     "hours": 4,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    }
+   },
+   "impact": 1,
+   "evidence": "示例假设：5 年一遇、人工恢复 4 小时。请替换为机房供配电的实际运行记录"
+  },
+  {
+   "id": "management-fault",
+   "moduleId": "management",
+   "name": "管理面异常影响作业",
+   "kind": "hard",
+   "fit": 68.66829522595972,
+   "coverage": 1,
+   "detectHours": 0.002777777777777778,
+   "lateDetectHours": 0.016666666666666666,
+   "reworkHours": 0.08333333333333333,
+   "ladder": {
+    "replay": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "process": {
+     "success": 0.3,
+     "hours": 0.06666666666666667,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "elastic": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "next",
+     "onFail": "manual",
+     "gate": false
+    },
+    "restart": {
+     "success": 0.99,
+     "hours": 0.16666666666666666,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "manual": {
+     "success": 1,
+     "hours": 4,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    }
+   },
+   "impact": 1,
+   "evidence": "其余约 16.5% 的故障按 2026-10-14 基线故障库相对构成折算，属先验，待实测校准"
+  },
+  {
+   "id": "software-fault",
+   "moduleId": "software",
+   "name": "软件与未归因中断",
+   "kind": "hard",
+   "fit": 200.7002231586723,
+   "coverage": 1,
+   "detectHours": 0.002777777777777778,
+   "lateDetectHours": 0.016666666666666666,
+   "reworkHours": 0.08333333333333333,
+   "ladder": {
+    "replay": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "process": {
+     "success": 0.3,
+     "hours": 0.06666666666666667,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "elastic": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "next",
+     "onFail": "manual",
+     "gate": false
+    },
+    "restart": {
+     "success": 0.99,
+     "hours": 0.16666666666666666,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "manual": {
+     "success": 1,
+     "hours": 4,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    }
+   },
+   "impact": 1,
+   "evidence": "其余约 16.5% 的故障按 2026-10-14 基线故障库相对构成折算，属先验，待实测校准；已扣除非 AICore 静默分支"
+  },
+  {
+   "id": "other-sdc",
+   "moduleId": "software",
+   "name": "其余静默数据错误",
+   "kind": "sdc",
+   "fit": 14.823529411764707,
+   "coverage": 0.9,
+   "detectHours": 0.002777777777777778,
+   "lateDetectHours": 48,
+   "reworkHours": 0.08333333333333333,
+   "ladder": {
+    "replay": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "process": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "elastic": {
+     "success": 0,
+     "hours": 0,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": false,
+     "then": "next",
+     "onFail": "manual",
+     "gate": false
+    },
+    "restart": {
+     "success": 0.99,
+     "hours": 0.16666666666666666,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    },
+    "manual": {
+     "success": 1,
+     "hours": 4,
+     "failHours": 0,
+     "impact": 1,
+     "rollback": true,
+     "then": "done",
+     "onFail": "next",
+     "gate": false
+    }
+   },
+   "impact": 1,
+   "evidence": "2026-11-12 周度用户场景：静默故障中非 AICore 的 15%，部件归属待补"
+  }
+ ],
+ "measures": [
+  {
+   "id": "aicore-screening",
+   "name": "AICore 静默故障压测",
+   "category": "prevent",
+   "modeIds": [
+    "aicore-sdc"
+   ],
+   "effects": [
+    {
+     "param": "fit",
+     "op": "reduce",
+     "value": 0.6
+    }
+   ],
+   "applicability": 1,
+   "enabled": false,
+   "hold": false,
+   "evidence": "planned",
+   "rationale": "上线前与在网周期压测筛除易产生静默错误的核，AICore 静默故障消减 60%。用户 2026-11-24 的方案里有这一项；2026-11-26 核算 MTBF 时只计 HBM 纠错和下一代光模块，这里默认不启用。",
+   "source": "用户方案（2026-11-24）"
+  },
+  {
+   "id": "hbm-ecc",
+   "name": "HBM 新纠错技术",
+   "category": "prevent",
+   "modeIds": [
+    "hbm-uce"
+   ],
+   "effects": [
+    {
+     "param": "fit",
+     "op": "reduce",
+     "value": 0.6
+    }
+   ],
+   "applicability": 1,
+   "enabled": true,
+   "hold": false,
+   "evidence": "planned",
+   "rationale": "新的纠错技术把一部分不可纠正错误变为可纠正，HBM 不可纠正错误消减 60%（每卡 1059 FIT → 424 FIT）。",
+   "source": "用户方案（2026-11-24）"
+  },
+  {
+   "id": "optical-reliability",
+   "name": "Hi-One 下一代光模块",
+   "category": "prevent",
+   "modeIds": [
+    "optical-fault"
+   ],
+   "effects": [
+    {
+     "param": "fit",
+     "op": "set",
+     "value": 50
+    }
+   ],
+   "applicability": 1,
+   "enabled": true,
+   "hold": false,
+   "evidence": "planned",
+   "rationale": "下一代光模块把光模块的每卡等效失效率降到 50 FIT（现状 3775 FIT，下降 98.7%）；只做这一项，MTBF 从 17 分钟提高到 36 分钟。",
+   "source": "用户方案（2026-11-24）"
+  },
+  {
+   "id": "online-screen",
+   "name": "在线压测增强与筛查",
+   "category": "prevent",
+   "modeIds": [
+    "node-fault",
+    "npu-fault",
+    "hbm-uce",
+    "aicore-sdc"
+   ],
+   "effects": [
+    {
+     "param": "fit",
+     "op": "reduce",
+     "value": 0.1
+    }
+   ],
+   "applicability": 1,
+   "enabled": false,
+   "hold": false,
+   "evidence": "planned",
+   "rationale": "运行中周期压测并筛除异常资源，主要对 CPU、DDR、SSD 和 NPU 模组，失效率消减 10%。压测占用的时间未计入。用户 2026-11-24 的方案里有这一项；2026-11-26 核算 MTBF 时只计 HBM 纠错和下一代光模块，这里默认不启用。",
+   "source": "用户方案（2026-11-24）"
+  },
+  {
+   "id": "memory-predict",
+   "name": "内存故障预测与主动隔离",
+   "category": "prevent",
+   "modeIds": [
+    "hbm-uce"
+   ],
+   "effects": [
+    {
+     "param": "fit",
+     "op": "reduce",
+     "value": 0.3
+    }
+   ],
+   "applicability": 1,
+   "enabled": false,
+   "hold": false,
+   "evidence": "assumed",
+   "rationale": "根据可纠正错误的增长趋势提前隔离即将失效的存储单元，把一部分突发故障变成计划内处置。降低 30% 为示例取值，没有现成来源。",
+   "source": "示例措施"
+  },
+  {
+   "id": "power-redundancy",
+   "name": "供电冗余与器件降额",
+   "category": "prevent",
+   "modeIds": [
+    "power-fault"
+   ],
+   "effects": [
+    {
+     "param": "fit",
+     "op": "reduce",
+     "value": 0.5
+    }
+   ],
+   "applicability": 1,
+   "enabled": false,
+   "hold": false,
+   "evidence": "assumed",
+   "rationale": "增加电源冗余并对关键器件降额使用，减少保护后仍然掉电的情况。降低 50% 为示例取值，没有现成来源。",
+   "source": "示例措施"
+  },
+  {
+   "id": "site-power-backup",
+   "name": "机房双路市电与后备电源",
+   "category": "prevent",
+   "modeIds": [
+    "site-power-outage"
+   ],
+   "effects": [
+    {
+     "param": "fit",
+     "op": "reduce",
+     "value": 0.9
+    }
+   ],
+   "applicability": 1,
+   "enabled": false,
+   "hold": false,
+   "evidence": "assumed",
+   "rationale": "两路独立市电加 UPS 与柴油发电机，单路失电不再造成整个机房掉电。降低 90% 为示例取值，没有现成来源。",
+   "source": "示例措施"
+  },
+  {
+   "id": "sdc-detection",
+   "name": "静默故障在线检测",
+   "category": "detect",
+   "modeIds": [
+    "aicore-sdc",
+    "other-sdc"
+   ],
+   "effects": [
+    {
+     "param": "coverage",
+     "op": "set",
+     "value": 0.95
+    }
+   ],
+   "applicability": 1,
+   "enabled": true,
+   "hold": false,
+   "evidence": "planned",
+   "rationale": "针对静默类故障：检出率从 90% 提到 95%，检测时间保持 10 秒；漏检分支减半。",
+   "source": "用户方案（2026-11-24）"
+  },
+  {
+   "id": "slow-detect",
+   "name": "亚健康检测",
+   "category": "detect",
+   "modeIds": [
+    "node-slow",
+    "power-slow"
+   ],
+   "effects": [
+    {
+     "param": "coverage",
+     "op": "set",
+     "value": 0.9
+    }
+   ],
+   "applicability": 1,
+   "enabled": true,
+   "hold": false,
+   "evidence": "planned",
+   "rationale": "针对亚健康类故障：检出率从 0.8 提到 0.9；检出后快照 / 降载 300 秒，性能损耗系数 0.1。需要区分真实亚健康与负载变化。",
+   "source": "用户方案（2026-11-24）"
+  },
+  {
+   "id": "sdc-abft",
+   "name": "算子 ABFT 实时矩阵校验",
+   "category": "detect",
+   "modeIds": [
+    "aicore-sdc"
+   ],
+   "effects": [
+    {
+     "param": "coverage",
+     "op": "reduce",
+     "value": 0.9
+    },
+    {
+     "param": "overhead",
+     "op": "add",
+     "value": 0.001
+    }
+   ],
+   "applicability": 1,
+   "enabled": false,
+   "hold": false,
+   "evidence": "assumed",
+   "rationale": "在算子内做校验，捕获前一道检测剩余漏检中的 90%；代价是正常运行时约 0.1% 的吞吐损失。",
+   "source": "扩展机制库 D-ABFT"
+  },
+  {
+   "id": "sdc-precision",
+   "name": "FP8 / FP4 计算路径静默检测",
+   "category": "detect",
+   "modeIds": [
+    "aicore-sdc"
+   ],
+   "effects": [
+    {
+     "param": "coverage",
+     "op": "reduce",
+     "value": 0.95
+    }
+   ],
+   "applicability": 0,
+   "enabled": false,
+   "hold": false,
+   "evidence": "assumed",
+   "rationale": "为尚未验证的 FP8、FP4 计算路径单独增加检测，目标检出 95%。这两条路径占 AICore 静默风险的份额没有给出，适用比例暂取 0，填入份额后才计收益。",
+   "source": "扩展机制库 D-SDC-FP8、D-SDC-FP4"
+  },
+  {
+   "id": "net-sdc",
+   "name": "网络端到端静默检测",
+   "category": "detect",
+   "modeIds": [
+    "other-sdc"
+   ],
+   "effects": [
+    {
+     "param": "coverage",
+     "op": "reduce",
+     "value": 0.95
+    }
+   ],
+   "applicability": 0.44,
+   "enabled": false,
+   "hold": false,
+   "evidence": "assumed",
+   "rationale": "对网络传输做端到端校验，目标检出 95% 的网络静默错误。基线故障库中网络占非 AICore 静默故障约 44%，适用比例据此取值。",
+   "source": "扩展机制库 D-NET-SDC"
+  },
+  {
+   "id": "sdc-audit",
+   "name": "漏检静默故障定期校验",
+   "category": "detect",
+   "modeIds": [
+    "aicore-sdc",
+    "other-sdc"
+   ],
+   "effects": [
+    {
+     "param": "lateDetectHours",
+     "op": "set",
+     "value": 12
+    }
+   ],
+   "applicability": 1,
+   "enabled": false,
+   "hold": false,
+   "evidence": "assumed",
+   "rationale": "定期一致性校验与金标复算把漏检故障的发现时间从 48 小时压到 12 小时。12 小时为设计假设。",
+   "source": "本工作台补充"
+  },
+  {
+   "id": "replay",
+   "name": "通信与算子重执行",
+   "category": "recover",
+   "modeIds": [
+    "npu-fault",
+    "hbm-uce",
+    "iod-fault",
+    "optical-fault"
+   ],
+   "effects": [
+    {
+     "param": "replay.success",
+     "op": "set",
+     "value": 0.8
+    },
+    {
+     "param": "replay.hours",
+     "op": "set",
+     "value": 0.001388888888888889
+    },
+    {
+     "param": "replay.failHours",
+     "op": "set",
+     "value": 0.002777777777777778
+    }
+   ],
+   "applicability": 1,
+   "enabled": false,
+   "hold": false,
+   "evidence": "assumed",
+   "rationale": "瞬态中断先原地重执行：成功时 5 秒恢复且不回滚，失败白费 10 秒后走进程重调度。基线成功率 90%，再按各模块瞬态故障的占比折减（HBM 约 70% 为可重放的瞬态错误），综合取 80%。",
+   "source": "基础机制 R-REPLAY"
+  },
+  {
+   "id": "link-local",
+   "name": "链路透明恢复",
+   "category": "recover",
+   "modeIds": [
+    "iod-fault",
+    "optical-fault",
+    "fabric-fault"
+   ],
+   "effects": [
+    {
+     "param": "replay.success",
+     "op": "set",
+     "value": 0.5
+    },
+    {
+     "param": "replay.hours",
+     "op": "set",
+     "value": 0.0005555555555555556
+    }
+   ],
+   "applicability": 1,
+   "enabled": false,
+   "hold": false,
+   "evidence": "assumed",
+   "rationale": "瞬态链路异常在链路层纠错、重传或重训练，成功后训练继续，总停顿约 2 秒且不回滚。不能覆盖永久损坏。成功率尚无实测，暂取 50%，请按故障注入结果修改。",
+   "source": "扩展机制库 R-LINK-LOCAL"
+  },
+  {
+   "id": "sdc-step-recover",
+   "name": "静默故障干净 step 恢复",
+   "category": "recover",
+   "modeIds": [
+    "aicore-sdc",
+    "other-sdc"
+   ],
+   "effects": [
+    {
+     "param": "replay.success",
+     "op": "set",
+     "value": 0.9
+    },
+    {
+     "param": "replay.hours",
+     "op": "set",
+     "value": 0.0005555555555555556
+    }
+   ],
+   "applicability": 1,
+   "enabled": false,
+   "hold": false,
+   "evidence": "assumed",
+   "rationale": "已检出的静默故障从保存在内存里的上一个干净 step 恢复：1 秒恢复，再重做 1 秒计算，不回滚。漏检后才发现的故障没有干净 step 可用，成功率按检出比例取 90%。",
+   "source": "基础机制 R-SDC"
+  },
+  {
+   "id": "fast-recover",
+   "name": "进程重调度",
+   "category": "recover",
+   "modeIds": [
+    "npu-fault",
+    "hbm-uce",
+    "node-fault",
+    "iod-fault",
+    "optical-fault",
+    "fabric-fault",
+    "storage-fault",
+    "power-fault",
+    "management-fault",
+    "software-fault"
+   ],
+   "effects": [
+    {
+     "param": "process.success",
+     "op": "set",
+     "value": 0.3
+    },
+    {
+     "param": "process.hours",
+     "op": "set",
+     "value": 0.06666666666666667
+    }
+   ],
+   "applicability": 1,
+   "enabled": false,
+   "hold": true,
+   "evidence": "assumed",
+   "rationale": "现有机制，改进前后保持一致：成功率 0.3、耗时 240 秒，用户方案里暂不优化。标为“暂不优化”后不进入推荐方案和组合路径；展开可以看成功率、耗时各做到多少值多少，再决定要不要纳入。基础机制的设计目标是成功率 0.95、耗时 60 秒。",
+   "source": "用户方案（2026-11-25）；设计目标见基础机制 R-PROCESS"
+  },
+  {
+   "id": "elastic-recover",
+   "name": "弹性恢复",
+   "category": "contain",
+   "modeIds": [
+    "npu-fault",
+    "hbm-uce",
+    "node-fault",
+    "iod-fault",
+    "optical-fault",
+    "fabric-fault",
+    "storage-fault",
+    "power-fault",
+    "management-fault",
+    "software-fault",
+    "aicore-sdc",
+    "other-sdc"
+   ],
+   "effects": [
+    {
+     "param": "elastic.success",
+     "op": "set",
+     "value": 0.99
+    },
+    {
+     "param": "elastic.hours",
+     "op": "set",
+     "value": 0.016666666666666666
+    }
+   ],
+   "applicability": 1,
+   "enabled": true,
+   "hold": false,
+   "evidence": "planned",
+   "rationale": "以前没有。隔离并替换故障资源、重建通信域，成功率 0.99，耗时 60 秒；成功后再走 CKPT 回滚，失败转人工。用户说明当前参数粒度较粗。",
+   "source": "用户方案（2026-11-24）"
+  },
+  {
+   "id": "contain",
+   "name": "故障隔离与传播抑制",
+   "category": "contain",
+   "modeIds": [
+    "iod-fault",
+    "fabric-fault"
+   ],
+   "effects": [
+    {
+     "param": "replay.success",
+     "op": "set",
+     "value": 0.5
+    },
+    {
+     "param": "replay.hours",
+     "op": "set",
+     "value": 0.0012777777777777776
+    }
+   ],
+   "applicability": 1,
+   "enabled": false,
+   "hold": false,
+   "evidence": "assumed",
+   "rationale": "把互联故障限制在一个域内：全局停止变为 1 秒全局协调加 1/50 的域局部恢复，等效 4.6 秒，不回滚。成功率尚无实测，暂取 50%，请按故障注入结果修改。",
+   "source": "扩展机制库 I-CONTAIN"
+  },
+  {
+   "id": "fabric-degrade",
+   "name": "网络绕行与降级运行",
+   "category": "contain",
+   "modeIds": [
+    "optical-fault",
+    "fabric-fault"
+   ],
+   "effects": [
+    {
+     "param": "replay.success",
+     "op": "set",
+     "value": 0.5
+    },
+    {
+     "param": "replay.hours",
+     "op": "set",
+     "value": 0.046
+    }
+   ],
+   "applicability": 1,
+   "enabled": false,
+   "hold": false,
+   "evidence": "assumed",
+   "rationale": "2 秒切换到备用路径后降速运行 30 分钟再恢复，整个降级期等效损失约 165.6 秒（相当于 30 分钟内损失 9.2% 的产能），不回滚。成功率尚无实测，暂取 50%，请按故障注入结果修改。",
+   "source": "扩展机制库 R-FABRIC-DEGRADE"
+  },
+  {
+   "id": "control-continuity",
+   "name": "控制面异常下业务连续运行",
+   "category": "contain",
+   "modeIds": [
+    "management-fault"
+   ],
+   "effects": [
+    {
+     "param": "replay.success",
+     "op": "set",
+     "value": 0.5
+    },
+    {
+     "param": "replay.hours",
+     "op": "set",
+     "value": 0.0002777777777777778
+    }
+   ],
+   "applicability": 1,
+   "enabled": false,
+   "hold": false,
+   "evidence": "assumed",
+   "rationale": "管理面故障不再升级成训练中断：数据面保持运行，训练停顿预算 0–1 秒，不回滚。成功率尚无实测，暂取 50%，请按故障注入结果修改。",
+   "source": "扩展机制库 H-CONTROL-CONTINUITY"
+  },
+  {
+   "id": "recovery-classify",
+   "name": "故障诊断与自动恢复编排",
+   "category": "recover",
+   "modeIds": [
+    "npu-fault",
+    "hbm-uce",
+    "node-fault",
+    "iod-fault",
+    "optical-fault",
+    "fabric-fault",
+    "storage-fault",
+    "power-fault",
+    "management-fault",
+    "software-fault",
+    "aicore-sdc",
+    "other-sdc"
+   ],
+   "effects": [
+    {
+     "param": "restart.success",
+     "op": "set",
+     "value": 0.999
+    }
+   ],
+   "applicability": 1,
+   "enabled": false,
+   "hold": false,
+   "evidence": "assumed",
+   "rationale": "候选：根据错误与遥测选择重试、进程重启、隔离换卡等动作，把 CKPT 回滚后还要人工升级的比例从 1% 降到 0.1%（CKPT 回滚成功率 99% → 99.9%）。只减少转人工的那一部分，不改变其余恢复时间。适用事件、误判与额外尝试的开销待验证；这些概率不是厂商实测指标。",
+   "source": "扩展机制库 D-RECOVERY-CLASSIFY"
+  },
+  {
+   "id": "runtime-snapshot",
+   "name": "运行时初始化快照",
+   "category": "recover",
+   "modeIds": [
+    "npu-fault",
+    "hbm-uce",
+    "node-fault",
+    "iod-fault",
+    "fabric-fault",
+    "software-fault"
+   ],
+   "effects": [
+    {
+     "param": "restart.hours",
+     "op": "subtract",
+     "value": 0.0125
+    }
+   ],
+   "applicability": 1,
+   "enabled": false,
+   "hold": false,
+   "evidence": "assumed",
+   "rationale": "用初始化镜像恢复运行时，启动阶段从 60 秒缩到 15 秒。只扣这一阶段节省的时间，保留恢复时间的其余部分；同一恢复时间上的多项阶段节省只取最大的一项，不累加。",
+   "source": "扩展机制库 R-RUNTIME-SNAPSHOT"
+  },
+  {
+   "id": "warm-process",
+   "name": "预热进程与可信状态接替",
+   "category": "recover",
+   "modeIds": [
+    "software-fault"
+   ],
+   "effects": [
+    {
+     "param": "restart.hours",
+     "op": "subtract",
+     "value": 0.011111111111111112
+    }
+   ],
+   "applicability": 1,
+   "enabled": false,
+   "hold": false,
+   "evidence": "assumed",
+   "rationale": "保持预热的备用进程，启动阶段从 60 秒缩到 20 秒。只扣这一阶段节省的时间，保留恢复时间的其余部分；同一恢复时间上的多项阶段节省只取最大的一项，不累加。",
+   "source": "扩展机制库 R-WARM-PROCESS"
+  },
+  {
+   "id": "hccl-elastic",
+   "name": "HCCL 通信域弹性重建",
+   "category": "recover",
+   "modeIds": [
+    "npu-fault",
+    "iod-fault",
+    "fabric-fault",
+    "software-fault"
+   ],
+   "effects": [
+    {
+     "param": "restart.hours",
+     "op": "subtract",
+     "value": 0.0125
+    }
+   ],
+   "applicability": 1,
+   "enabled": false,
+   "hold": false,
+   "evidence": "assumed",
+   "rationale": "通信重建阶段从 60 秒压到 15 秒。只扣这一阶段节省的时间，保留恢复时间的其余部分；同一恢复时间上的多项阶段节省只取最大的一项，不累加。",
+   "source": "扩展机制库 R-HCCL-ELASTIC"
+  },
+  {
+   "id": "cann-graph",
+   "name": "CANN 图准备与启动缓存",
+   "category": "recover",
+   "modeIds": [
+    "npu-fault",
+    "node-fault",
+    "fabric-fault",
+    "software-fault"
+   ],
+   "effects": [
+    {
+     "param": "restart.hours",
+     "op": "subtract",
+     "value": 0.00625
+    }
+   ],
+   "applicability": 1,
+   "enabled": false,
+   "hold": false,
+   "evidence": "assumed",
+   "rationale": "缓存图编译与准备结果，图准备阶段从 30 秒降到 7.5 秒。只扣这一阶段节省的时间，保留恢复时间的其余部分；同一恢复时间上的多项阶段节省只取最大的一项，不累加。",
+   "source": "扩展机制库 R-CANN-GRAPH"
+  },
+  {
+   "id": "lossless-checkpoint",
+   "name": "无损检查点压缩",
+   "category": "recover",
+   "modeIds": [
+    "npu-fault",
+    "hbm-uce",
+    "node-fault",
+    "iod-fault",
+    "optical-fault",
+    "fabric-fault",
+    "storage-fault",
+    "power-fault",
+    "management-fault",
+    "software-fault",
+    "aicore-sdc",
+    "other-sdc"
+   ],
+   "effects": [
+    {
+     "param": "restart.hours",
+     "op": "subtract",
+     "value": 0.005555555555555556
+    }
+   ],
+   "applicability": 1,
+   "enabled": false,
+   "hold": false,
+   "evidence": "assumed",
+   "rationale": "检查点压缩后读取 30 秒、解压 10 秒，读取阶段从 60 秒降到 40 秒。只扣这一阶段节省的时间，保留恢复时间的其余部分；同一恢复时间上的多项阶段节省只取最大的一项，不累加。不改变保存周期。",
+   "source": "扩展机制库 C-LOSSLESS"
+  },
+  {
+   "id": "fault-agent",
+   "name": "智能故障管理 Agent",
+   "category": "recover",
+   "modeIds": [
+    "npu-fault",
+    "hbm-uce",
+    "node-fault",
+    "iod-fault",
+    "optical-fault",
+    "fabric-fault",
+    "storage-fault",
+    "power-fault",
+    "management-fault",
+    "software-fault",
+    "aicore-sdc",
+    "other-sdc"
+   ],
+   "effects": [
+    {
+     "param": "manual.hours",
+     "op": "set",
+     "value": 1
+    }
+   ],
+   "applicability": 1,
+   "enabled": true,
+   "hold": false,
+   "evidence": "planned",
+   "rationale": "自动定位并给出处置方案，人工恢复时间从 4 小时缩到 1 小时。静默故障漏检后仍要 48 小时才被发现，不在这一项里改变。",
+   "source": "用户方案（2026-11-24）"
+  },
+  {
+   "id": "fast-checkpoint",
+   "name": "CKPT 回滚优化",
+   "category": "checkpoint",
+   "modeIds": [
+    "npu-fault",
+    "hbm-uce",
+    "node-fault",
+    "iod-fault",
+    "optical-fault",
+    "fabric-fault",
+    "storage-fault",
+    "power-fault",
+    "management-fault",
+    "software-fault",
+    "aicore-sdc",
+    "other-sdc"
+   ],
+   "effects": [
+    {
+     "param": "reworkHours",
+     "op": "set",
+     "value": 0.016666666666666666
+    },
+    {
+     "param": "restart.hours",
+     "op": "set",
+     "value": 0.08333333333333333
+    },
+    {
+     "param": "overhead",
+     "op": "set",
+     "value": 0.0008333333333333334
+    }
+   ],
+   "applicability": 1,
+   "enabled": true,
+   "hold": false,
+   "evidence": "planned",
+   "rationale": "保存间隔从 10 分钟缩到 2 分钟（平均回滚重算 5 分钟 → 1 分钟），恢复时间从 10 分钟缩到 5 分钟，每次保存的阻塞从 4 秒降到 0.1 秒（保存开销 0.66% → 0.08%）。CKPT 回滚成功率 0.99 不变。",
+   "source": "用户方案（2026-11-24）"
+  }
+ ],
+ "allocation": {
+  "method": "agree",
+  "complexityBasis": "fit",
+  "customWeights": {}
+ },
+ "source": "故障率按用户 2026-11-26 给定的现状 MTBF 17 分钟（50 万卡，每卡 7059 FIT）及 HBM 15%、NPU 其他模块 15% 的占比设定，光模块由“改进后 MTBF 36 分钟”反推为 53.5%，其余模块拆分取自现有基线故障库，属先验。恢复链取自 2026-11-24 用户给出的现有措施与预计改进，中断类故障检出率按 100% 计。措施库取自用户方案、现有基础机制和扩展机制库。"
+}

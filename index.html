@@ -15,7 +15,7 @@
     <span class="grow"></span>
     <button id="status" title="打开 / 收起运行指标"><i></i><span></span></button>
     <button id="btn-top" class="tb" title="俯视 / 透视切换（T）：俯视时各楼层平铺展开，看整体布局">俯视</button>
-    <button id="btn-950" class="tb" title="Atlas 950 超节点详图：组成、组网、通信路径、故障域">超节点详图</button>
+    <button id="btn-950" class="tb" title="设计仿真工作台：组网详图、标失效、检查点流量、训练通信、方案对比、导入导出 ReMAP">设计工作台</button>
     <button id="btn-fault" class="tb">故障注入</button>
     <button id="btn-mech" class="tb">机制库</button>
     <button id="btn-job" class="tb">业务</button>
@@ -38,7 +38,7 @@
       </div>
       <div id="tab-mech" class="hidden">
         <div id="mech-list"></div>
-        <p class="hint">带开关的机制可以关掉再注入同一故障，对比结果。成功率和真实耗时取自 ReMAP 机制库；仿真耗时按平方根压缩（真实 4 小时 ≈ 仿真 30 秒）。"触发 / 成功"是本次运行里的实际次数。</p>
+        <p class="hint">带开关的机制可以关掉再注入同一故障，对比结果。成功率和真实耗时取自 ReMAP 机制库。仿真按真实时间推进，没有新事件时自动快进。"触发 / 成功"是本次运行里的实际次数。</p>
       </div>
       <div id="tab-job" class="hidden"><div id="job-list"></div></div>
     </div>
@@ -50,9 +50,11 @@
     <div id="layers" class="chips"></div>
     <h4>机柜着色</h4>
     <div class="seg" id="viewmode"><button data-v="status" class="on">运行状态</button><button data-v="thermal">温度云图</button></div>
+    <h4>画质</h4>
+    <div class="seg" id="quality"><button data-v="auto" class="on" title="先按高画质运行；帧率持续偏低时自动降到标准">自动</button><button data-v="high" title="环境光遮蔽、全分辨率">高</button><button data-v="std" title="不做环境光遮蔽，降低分辨率；适合集成显卡">标准</button></div>
     <h4>状态图例</h4>
     <div class="legend" id="legend"></div>
-    <p class="hint">点击逐级进入：园区 → 机房楼 → POD → 超节点 → 机柜 / 设备内部；Esc 返回上一级。<br>左键拖动旋转，右键拖动平移，滚轮缩放。仿真时间为压缩时间。</p>
+    <p class="hint">点击逐级进入：园区 → 机房楼 → POD → 超节点 → 机柜 / 设备内部；Esc 返回上一级。<br>左键拖动旋转，右键拖动平移，滚轮缩放。仿真按真实时间推进，等待的过程自动快进。</p>
   </div>
 
   <!-- 运行指标（右侧抽屉，默认收起） -->
@@ -63,7 +65,7 @@
       <h4>POD 状态 <small>点击进入</small></h4>
       <div id="podgrid"></div>
       <div id="impact-wrap" class="hidden"><h4>本次故障影响</h4><div id="impact"></div></div>
-      <h4>园区 <small>最近 90s</small></h4>
+      <h4>园区 <small>最近一段时间</small></h4>
       <div id="charts-global" class="charts"></div>
       <details id="pod-detail">
         <summary><span id="pod-title">POD-1</span> 曲线 <small>随当前 POD 切换</small></summary>
@@ -85,7 +87,7 @@
     <div class="story-ctl">
       <button id="btn-pause" title="暂停 / 继续（空格）">暂停</button>
       <div class="seg" id="speed"><button data-v="0.5">0.5×</button><button data-v="1" class="on">1×</button><button data-v="2">2×</button></div>
-      <button id="btn-step" class="on" title="逐步讲解：每出现一步，仿真定格几秒再继续；关掉后按仿真时间连续播放">逐步讲解</button>
+      <button id="btn-step" class="on" title="逐步讲解：每出现一步，仿真定格几秒再继续；关掉后连续播放，等待的过程自动快进">逐步讲解</button>
       <span class="grow"></span>
       <button id="btn-log">全部事件</button>
       <button id="btn-reset" title="结束并复位">复位</button>
@@ -95,9 +97,9 @@
     <div id="events" class="hidden"></div>
   </section>
 
-  <!-- Atlas 950 超节点详图（按需打开的工程图） -->
+  <!-- 2D 设计仿真工作台（React，按需打开；地址 #/workbench/<页签>） -->
   <section id="sn950" class="hidden"></section>
 
-  <script type="module" src="/src/main.js"></script>
+  <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

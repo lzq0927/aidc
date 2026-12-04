@@ -1,0 +1,52 @@
+// T6：故障回归。故障模式库里每一条各注入一次，再跑组合用例。
+// 每个用例用一个新的仿真对象和固定种子，互不影响，可以单独跑。
+// 仿真内核还是 JavaScript（迁移中），这里先按 any 使用。
+import { describe, expect, it } from 'vitest';
+import { Sim, PRESETS } from '../../src/sim/sim.js';
+import { FAULT_MODES } from '../../src/data/library.ts';
+import { buildSteps } from '../../src/sim/story.ts';
+
+// 时间是真实秒：注入前先走 1 分钟，注入后最多看 12 小时（人工恢复 4 小时 + 现场更换 2 小时都在里面）
+const SEED = 42, WARMUP = 60, HORIZON = 12 * 3600;
+
+/** contained / recovered = 多久处置完成 / 多久完全恢复（真实秒，取整到 10 秒，避免微小的数值差异让基准抖动） */
+export interface Summary { state: string; alarms: number; podOk: number; events: number; mechs: string[]; contained: number | null; recovered: number | null }
+
+export function runCase(inject: (sim: any) => void, repair: boolean, seed = SEED): { sim: any; summary: Summary } {
+  const sim: any = new (Sim as any)(seed);
+  sim.mech['M-REPAIR'] = repair;
+  sim.advance(WARMUP);
+  inject(sim);
+  sim.advance(HORIZON);
+  const mechs = [...new Set<string>(sim.events.map((e: any) => e.mech).filter(Boolean))].sort();
+  const r10 = (v: number | null | undefined) => (v == null ? null : Math.round(v / 10) * 10);
+  return { sim, summary: { state: sim.ep.state, alarms: sim.kpi.alarms, podOk: sim.kpi.podOk, events: sim.events.length, mechs, contained: r10(sim.ep.conRec), recovered: r10(sim.ep.redRec) } };
+}
+
+const CASES: [string, (sim: any) => void][] = [
+  ...FAULT_MODES.map((m): [string, (sim: any) => void] => [m.id, (sim) => sim.inject(sim.pickTarget(m.id, { pod: '1' }), m.id)]),
+  ...(PRESETS as any[]).map((p): [string, (sim: any) => void] => [`组合：${p.title}`, (sim) => p.faults.forEach(([t, m]: [string, string]) => sim.inject(t, m))]),
+];
+
+/**
+ * repair = false：不启用现场更换，结局必须是"已处置"或"完全恢复"。
+ * repair = true：启用现场更换，结局必须是"完全恢复"，告警清零，16 个 POD 全部正常。
+ * 每个用例的摘要（结局、事件数、触发过的机制）存成基准；改动之后摘要变了，测试会提示差异，由人确认。
+ */
+export function faultRegression(repair: boolean) {
+  describe(repair ? '故障回归 · 启用现场更换' : '故障回归 · 不启用现场更换', () => {
+    it('用例数 = 34 条故障模式 + 3 组组合', () => expect(CASES).toHaveLength(37));
+    it.each(CASES)('%s', (_name, inject) => {
+      const { sim, summary } = runCase(inject, repair);
+      // 讲解：第一步是故障，最后一步是结果；单条故障不超过 8 步（变压器故障多一段"UPS 转锂电"，9 步；启用现场更换再多一步）
+      const steps = buildSteps(sim);
+      expect(steps[0].cls).toBe('fault');
+      expect(steps[steps.length - 1].cls).toBe('result');
+      expect(new Set(steps.map((s) => s.id)).size).toBe(steps.length);
+      if (!_name.startsWith('组合')) expect(steps.length).toBeLessThanOrEqual(8 + (_name === 'TX-hard' ? 1 : 0) + (repair ? 1 : 0));
+      if (repair) expect(summary).toMatchObject({ state: 'recovered', alarms: 0, podOk: 16 });
+      else expect(['recovered', 'contained']).toContain(summary.state);
+      expect(summary).toMatchSnapshot();
+    });
+  });
+}
