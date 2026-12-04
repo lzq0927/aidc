@@ -5,7 +5,7 @@ import { FAULT_MODES, MECHANISMS, MODE, MECH, MCLASS, LAYERS, MODE_OF_TYPE, tDem
 const AT = ['core', 'npu', 'node', 'opt', 'l1', 'sfu', 'l2', 'rack', 'job', 'ic', 'sto', 'mgmt', 'ups', 'tx', 'utility', 'gen', 'cdu', 'pump', 'chiller', 'tower'];
 
 describe('故障模式库', () => {
-  it('34 条（28 条取自 ReMAP 和设施模型，6 条取自官方故障快恢清单），标识唯一', () => { expect(FAULT_MODES).toHaveLength(34); expect(Object.keys(MODE)).toHaveLength(34); expect(FAULT_MODES.filter((m) => m.src?.startsWith('官方'))).toHaveLength(6); });
+  it('35 条（29 条取自 ReMAP 和设施模型，6 条取自官方故障快恢清单），标识唯一', () => { expect(FAULT_MODES).toHaveLength(35); expect(Object.keys(MODE)).toHaveLength(35); expect(FAULT_MODES.filter((m) => m.src?.startsWith('官方'))).toHaveLength(6); });
   it('层、注入位置、类型都在已知范围内', () => {
     const layers = LAYERS.map((l) => l.id);
     for (const m of FAULT_MODES) { expect(layers).toContain(m.layer); expect(AT).toContain(m.at); expect(['hard', 'slow', 'sdc']).toContain(m.type); }
@@ -18,10 +18,10 @@ describe('故障模式库', () => {
 });
 
 describe('可靠性机制库', () => {
-  it('35 条，标识唯一', () => { expect(MECHANISMS).toHaveLength(35); expect(Object.keys(MECH)).toHaveLength(35); });
+  it('36 条，标识唯一', () => { expect(MECHANISMS).toHaveLength(36); expect(Object.keys(MECH)).toHaveLength(36); });
   it('六类的条数', () => {
     const n = Object.fromEntries(MCLASS.map((c) => [c.id, MECHANISMS.filter((m) => m.cls === c.id).length]));
-    expect(n).toEqual({ protect: 12, detect: 6, recover: 8, contain: 5, ckpt: 3, maint: 1 });
+    expect(n).toEqual({ protect: 13, detect: 6, recover: 8, contain: 5, ckpt: 3, maint: 1 });
   });
   it('成功率和检出率在 0 和 1 之间，耗时为正', () => {
     for (const m of MECHANISMS) { if (m.p != null) { expect(m.p).toBeGreaterThan(0); expect(m.p).toBeLessThanOrEqual(1); } if (m.real != null) expect(m.real).toBeGreaterThan(0); }

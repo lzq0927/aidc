@@ -11,7 +11,7 @@ import { gBox, gCyl, gCylZ, _m, _p, _qI, _s, _c, _c2, clamp01, smooth, pctS, C_F
 export const INSIDE = { rack: 1, ic: 1, cdu: 1, ups: 1, sto: 1 };
 const NODE_Y = (n) => 0.46 + n * 0.235 + (n >= 4 ? 0.15 : 0);
 const SLED_OUT = 0.72;
-const UPS_MODE = { online: '在线（双变换）', battery: '锂电放电', unstable: '输出电压波动', fault: '故障隔离', dead: '输出中断' };
+const UPS_MODE = { online: '在线（双变换）', battery: '锂电放电', bypass: '静态旁路（逆变器已关闭，无锂电后备）', unstable: '输出电压波动', fault: '故障隔离', dead: '输出中断' };
 const BAYS = [-2.5, 0, 2.5];
 
 // 折线上的流动粒子（设备内部的冷却液 / 电能流向）
@@ -568,6 +568,7 @@ export const interiorMethods = {
     for (let i = 0; i < 30; i++) {
       if (md === 'online') _c.setHex(0x35b56a);
       else if (md === 'battery') _c.setHex(0xf5a020);
+      else if (md === 'bypass') _c.setHex(0xe5383b).multiplyScalar(0.45);   // 逆变器关闭：功率模块不工作，电从旁路走
       else if (md === 'unstable') _c.setHex(Math.sin(T * 17 + i * 2.1) > 0 ? 0xe5383b : 0xf5a020);
       else if (md === 'fault') _c.setHex(0xe5383b).multiplyScalar(0.55 + 0.45 * Math.sin(T * 5) ** 2);
       else _c.setHex(0x30353c);
@@ -578,7 +579,7 @@ export const interiorMethods = {
     this.upsSw[0].material.color.setHex(inOK ? 0x35b56a : 0x596370);
     this.upsSw[1].material.color.setHex(md === 'fault' || md === 'dead' ? 0xe5383b : md === 'unstable' ? (Math.sin(T * 20) > 0 ? 0xe5383b : 0xf5a020) : 0x35b56a);
     const s = fl.userData; s.k = ((s.k || 0) + dt * (0.25 + 0.3 * (u.load / UPS_CAP))) % 1;
-    runFlow(fl, 0, 24, P.IN, s.k, _c.setHex(C_SRC), inOK && md === 'online');
+    runFlow(fl, 0, 24, P.IN, s.k, _c.setHex(C_SRC), inOK && (md === 'online' || md === 'bypass'));
     runFlow(fl, 24, 10, P.DC1, s.k, _c.setHex(0xf5a020), md === 'battery');
     runFlow(fl, 34, 10, P.DC2, s.k, _c.setHex(0xf5a020), md === 'battery');
     runFlow(fl, 44, 28, P.OUT, md === 'unstable' ? s.k + Math.random() * 0.02 : s.k, _c.setHex(md === 'unstable' ? C_RED : feed), u.feedOK || (md === 'unstable' && Math.sin(T * 38) > -0.2));

@@ -386,6 +386,7 @@ function chartIdOf(s) {
   if (s.cluster) return 'cluster:' + s.id;
   if (s.mech === 'D-DEGR' && s.sn) return 'freq:' + s.sn;
   if (job && s.mech === 'D-SLA' && job.kind === 'train') return 'stime:' + job.id;   // 训练变慢：直接看每个 step 的耗时
+  if (job && s.mech === 'D-HARD' && job.kind === 'train' && s.id[0] === 'e') return 'steps:' + job.id;   // 整个超节点掉电：监控上看到的是 step 数不再增长
   if (job) return prog(job);
   if (s.cls === 'fault') {
     if (!c) return null;
@@ -418,6 +419,8 @@ function chartDef(id) {
     // 每个 step 的耗时：降频后从 1.0 秒涨到 1.4 秒左右；加载检查点期间任务停着、没有 step，曲线断开；重算期间耗时是正常的，但算的是回滚丢掉的旧进度（图上用底色标出来）。
     // 不画累计进度，是因为横轴按阶段分段缩放以后，累计曲线的斜率在各段之间不能直接比
     case 'stime': return job && { title: `每个 step 的耗时 · ${job.name}`, unit: '秒', min: STEP_SEC * 0.9, max: STEP_SEC * 1.5, digits: 1, series: [{ key: 'stime_' + job.id, label: 'step 耗时', color: '#d98613' }], phases: 'ph_' + job.id };
+    // 已完成的 step 数：正常时每秒涨 1，任务中断后走平。只用在"训练中断"那一步，时间短，横轴不分段
+    case 'steps': return job && { title: `已完成的 step 数 · ${job.name}`, unit: 'step', auto: true, span: 24, digits: 0, series: [{ key: 'prog_' + job.id, label: 'step 数', color: '#2b7fd9' }] };
     case 'cluster': { const st = steps.find((x) => x.id === id.slice(8)); return st && st.cluster && { kind: 'cluster', title: `NPU 频率聚类 · 超节点 ${st.cluster.sn}`, cluster: st.cluster }; }
     case 'lat': return job && { title: `P99 时延 · ${job.name}`, unit: 'ms', min: 0, max: 300, series: [{ key: 'lat_' + job.id, label: 'P99' }] };
   }
@@ -480,14 +483,14 @@ function renderSteps(list) {
   const box = $('#steps'); box.innerHTML = '';
   list.forEach((s, i) => {
     const li = el('li', 'step' + (s === cur ? ' cur' : '') + (s === open ? ' open' : ''), '<i></i><div class="step-head"><small></small><b></b><em></em></div>');
-    li.dataset.c = s.cls; li.dataset.st = s.st;
+    li.dataset.c = s.cls; li.dataset.st = s.st; if (s.bad) li.dataset.bad = '1';
     li.firstChild.textContent = i + 1;
     const [sm, b, em] = li.children[1].children;
     sm.textContent = s.stage; b.textContent = s.title; em.textContent = s.st === 'run' ? '进行中' : s.st === 'fail' ? '✗ 失败' : s.st === 'ok' && s.cls !== 'result' && s.res ? '✓' : '';
     if (s === open) {
       const add = (cls, text) => { const p = el('p', cls); p.textContent = text; li.appendChild(p); };
       if (s.desc) add('desc', s.desc);
-      if (s.res) add('res', `${s.st === 'fail' ? '✗' : '✓'} ${s.res}`);
+      if (s.res) add('res', `${s.st === 'fail' || s.bad ? '✗' : '✓'} ${s.res}`);   // bad = 这一步里的保护动作没有成功（例如转旁路失败）
       const par = s.cls === 'impact' ? '' : parOf(s.mech);
       if (par) add('par', par);
       li.appendChild(el('div', 'step-chart'));

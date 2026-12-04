@@ -1,6 +1,7 @@
 // 把一次故障讲成几步：故障 → 发现 → 保护 / 降级 → 恢复 → 结果。
 // 只读仿真对象（事件、恢复阶梯记录、本次故障的汇总），不依赖界面；界面和命令行测试用同一份。
 // 只讲主线：同一件事的几条记录并成一步（故障 + 保护隔离 + 监控告警；接管 + 过载），带 hide 的记录只进"全部事件"。
+// 同一个 POD 里同时出的同一种故障（A、B 两路 UPS）并成一步；一次掉电中断了好几个业务时，只跟着最重要的那个训练任务讲，其余的带一句。
 //
 // 仿真写事件时用这几个字段告诉这里怎么讲（没有这些字段的事件只进"全部事件"）：
 //   mech   这一步用的机制编号，标题取机制的短名
@@ -18,7 +19,7 @@ export type StepClass = 'fault' | 'detect' | 'protect' | 'degrade' | 'impact' | 
 export interface Step {
   id: string; t: number; t1?: number; cls: StepClass; stage: string; title: string; desc: string; res?: string;
   comp: string | null; mech?: string | null; cluster?: unknown; st: 'fault' | 'ok-fault' | 'run' | 'ok' | 'fail';
-  job?: string | null; from?: string; to?: string; sn?: string; parts?: string[]; chart?: string | null;
+  job?: string | null; from?: string; to?: string; sn?: string; parts?: string[]; chart?: string | null; mode?: string; pod?: string | null; bad?: boolean;
 }
 const INC_MECH = new Set(['D-HARD', 'R-REPLAY', 'R-PROCESS', 'R-ELASTIC', 'R-CKPT', 'R-MANUAL', 'R-SDC', 'I-LB', 'R-MIGRATE']);   // 恢复阶梯里的这些步骤由 incident 记录给出，事件里不带 flow 的不重复算
 export const CLS_NAME: Record<StepClass, string> = { fault: '故障', detect: '监控发现', protect: '冗余接管', degrade: '降级运行', impact: '业务影响', recover: '恢复', result: '结果' };
@@ -48,23 +49,35 @@ const INC_TEXT: Record<string, (inc: any, x: any) => string> = {
 const body = (msg: string) => msg.replace(/^[^：。，；（]{2,10}：/, '');
 
 // 和不出故障相比，训练进度落后了多少（折成时间）
+// A、B 两路说的是同一件事时并成一句（"UPS-A …A 路…" + "UPS-B …B 路…" → "UPS-A、UPS-B …A、B 两路…"）
+const pairUp = (parts: string[]) => {
+  const norm = (s: string) => s.replace(/UPS-[AB]/g, 'UPS-?').replace(/[AB] 路/g, '? 路'), out: string[] = [];
+  for (const p of parts) {
+    const k = out.findIndex((q) => q !== p && norm(q) === norm(p) && !q.includes('、UPS-'));
+    if (k < 0) out.push(p); else out[k] = out[k].replace(/UPS-([AB])/g, (_m, a) => `UPS-${a}、UPS-${a === 'A' ? 'B' : 'A'}`).replace(/([AB]) 路/g, 'A、B 两路');
+  }
+  return out;
+};
 const behind = (j: any) => { const sec = (j.ideal - j.step) * STEP_SEC; return sec >= 30 ? `；和不出故障相比，进度一共落后约 ${fmtReal(Math.round(sec / 10) * 10)}` : ''; };
 
 export function buildSteps(sim: any): Step[] {
-  const ep = sim.ep, out: Step[] = [];
+  const ep = sim.ep; let out: Step[] = [];
   if (ep.state === 'none') return out;
   const T0 = ep.start - 0.01, byKey = new Map<string, Step>(), faults = new Map<string, Step>();
   for (const e of sim.events) {
     const t = e.t + sim.t0;
     if (t < T0 || e.hide) continue;
     if (e.phase === 'fault') {
-      const m = MODE[e.mode];
-      const s: Step = { id: 'f' + e.id, t, cls: 'fault', stage: '故障', title: e.msg, desc: m ? `${m.symptom}。${m.effect}。` : '', comp: e.comp, st: 'fault', parts: [] };
+      const m = MODE[e.mode], c = sim.comps[String(e.comp).split('/')[0]], pod = c ? c.pod : null;
+      // 同一个 POD 里同一时刻的同一种故障：并成一步，标题里把对象列出来
+      const twin = m && pod ? out.find((s) => s.cls === 'fault' && s.mode === m.id && s.pod === pod && t - s.t < 1) : null;
+      if (twin) { twin.title = twin.title.replace('：', `、${c.short || c.name}：`); faults.set(e.comp, twin); continue; }
+      const s: Step = { id: 'f' + e.id, t, cls: 'fault', stage: '故障', title: e.msg, desc: m ? `${m.symptom}。${m.effect}。` : '', comp: e.comp, st: 'fault', parts: [], mode: m ? m.id : undefined, pod };
       faults.set(e.comp, s); out.push(s);
       continue;
     }
     // 保护隔离、监控告警并到它所属的故障那一步里
-    if (e.join === 'fault' && faults.has(e.comp)) { const f = faults.get(e.comp)!, parts = (f.parts ||= []); parts.push(body(e.msg)); f.res = parts.join('；'); f.st = 'ok-fault'; continue; }
+    if (e.join === 'fault' && faults.has(e.comp)) { const f = faults.get(e.comp)!, parts = (f.parts ||= []); parts.push(body(e.msg)); f.res = pairUp(parts).join('；'); f.st = 'ok-fault'; if (e.ok === false) f.bad = true; continue; }
     if (e.story) { out.push({ id: 's' + e.id, t, cls: e.cls || 'protect', stage: e.cls === 'recover' ? '恢复' : '保护动作', title: e.story, desc: body(e.msg), comp: e.comp, st: 'ok' }); continue; }
     // 同一个机制的后续动作（柴发并机之后 ATS 切换）并到那一步的结果里
     if (e.join && byKey.has(e.join)) { const o = byKey.get(e.join)!; o.res = o.res ? `${o.res}；${body(e.msg)}` : body(e.msg); o.t1 = t; if (o.st === 'run') o.st = 'ok'; continue; }
@@ -91,6 +104,18 @@ export function buildSteps(sim: any): Step[] {
     });
   }
   out.sort((a, b) => a.t - b.t);
+  // 一次故障中断了好几个业务（整个 POD 掉电）：只跟着最重要的那个训练任务讲，其余业务的去向在它倒换那一步里带一句
+  const evJob = (s: Step) => (s.id[0] === 'e' ? sim.jobs.find((j: any) => j.id === s.comp) : null);
+  const hit: any[] = [...new Set(out.map(evJob).filter(Boolean))];
+  if (hit.length > 1) {
+    const lead = [...hit].sort((a, b) => (a.kind === 'train' ? 0 : 1) - (b.kind === 'train' ? 0 : 1) || a.prio - b.prio)[0];
+    const rest = hit.filter((j) => j !== lead), mig = out.find((s) => evJob(s) === lead && s.mech === 'R-MIGRATE');
+    if (mig) {
+      const where = rest.map((j) => { const m = out.find((s) => evJob(s) === j && s.mech === 'R-MIGRATE' && s.to); return `${j.name} → ${m ? `超节点 ${m.to}` : '排队等热备'}`; });
+      mig.res = [mig.res, `同时中断的另外 ${rest.length} 个业务也各自倒换：${where.join('，')}`].filter(Boolean).join('；');
+    }
+    out = out.filter((s) => { const j = evJob(s); return !j || j === lead; });
+  }
   if (ep.state === 'contained' || ep.state === 'recovered') {
     const t = ep.start + (ep.hit && ep.svcRec != null ? ep.svcRec : ep.conRec ?? ep.redRec ?? 0);
     // 这次故障里被处理的那个业务（倒换 / 回滚 / 恢复阶梯的对象）

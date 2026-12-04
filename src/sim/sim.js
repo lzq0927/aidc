@@ -90,7 +90,7 @@ const MONITOR = {
 };
 
 const MODE_TEXT = {
-  online: '在线（双变换）', battery: '锂电放电', unstable: '输出不稳定', fault: '故障隔离', dead: '输出中断',
+  online: '在线（双变换）', battery: '锂电放电', bypass: '静态旁路（无锂电后备）', unstable: '输出不稳定', fault: '故障隔离', dead: '输出中断',
   standby: '备用', starting: '启动中', running: '运行', cooldown: '冷却停机中', nopower: '失电停机',
 };
 
@@ -125,7 +125,9 @@ function makeJobs() {
   return jobs;
 }
 // 组合注入：同时注入多个故障（只是注入清单，不含任何预设过程）
+// 每条故障 = [注入位置, 故障模式, 相对第一条延迟多少秒]；后两项可省
 export const PRESETS = [
+  { id: 'grid_ups', title: '市电中断，锂电放电中 POD-1 两路 UPS 故障', pod: '1', faults: [['utility'], ['ups_1_A', 'UPSINV-hard', 15], ['ups_1_B', 'UPSINV-hard', 15]] },
   { id: 'pod', title: 'POD-5 A/B 两路 UPS 同时故障', pod: '5', faults: [['ups_5_A'], ['ups_5_B']] },
   { id: 'utility_gen', title: '市电中断 + 柴发 G2 无法启动', pod: null, faults: [['utility'], ['gen2']] },
   { id: 'ups_chiller', title: 'POD-1 UPS-A 故障 + 冷机 CH-1 故障', pod: '1', faults: [['ups_1_A'], ['ch_1_1']] },
@@ -312,13 +314,13 @@ export class Sim {
       return c;
     }
     if (!c.injectable || c.fault) return null;
-    c.fault = true; c.faultSeq = (c.faultSeq || 0) + 1;
+    c.fault = true; c.faultSeq = (c.faultSeq || 0) + 1; c.fmode = m ? m.id : null;
     this.beginEpisode(c.name, c.pod, c.layer);
     this.log('fault', c.id, `${c.name}：${m ? m.name : FAULT_DESC[c.type] || '故障'}`, m ? { mode: m.id } : null);
     // 监控发现：动环 / 冷站群控 / 网管等监控系统在几秒内告警并定位到故障设备
     const mon = MONITOR[c.type];
     // 定位之后故障设备退出运行（3D 里变灰）；UPS 由自己的保护断路器隔离，见 stepPower
-    if (mon) { const seq = c.faultSeq; this.schedule(tDemo(MECH['D-FAC'].real), () => { if (c.fault && c.faultSeq === seq) { this.hit('D-FAC', true); c.isolated = true; this.log('action', c.id, `监控告警：${mon[0]}告警（${mon[1]}），定位到 ${c.short || c.name}`, { mech: 'D-FAC', join: 'fault' }); } }); }
+    if (mon) { const seq = c.faultSeq; this.schedule(tDemo(MECH['D-FAC'].real), () => { if (c.fault && c.faultSeq === seq) { this.hit('D-FAC', true); c.isolated = c.mode !== 'bypass'; this.log('action', c.id, `监控告警：${mon[0]}告警（${c.fmode === 'UPSINV-hard' ? (c.mode === 'bypass' ? '逆变器故障，已转旁路' : '逆变器故障，无输出') : mon[1]}），定位到 ${c.short || c.name}`, { mech: 'D-FAC', join: 'fault' }); } }); }
     if (this.on('M-REPAIR')) { const seq = c.faultSeq; this.schedule(tDemo(MECH['M-REPAIR'].real), () => { if (c.fault && c.faultSeq === seq) { this.hit('M-REPAIR', true); this.repair(c.id, '已现场更换'); } }); }
     return c;
   }
@@ -330,7 +332,7 @@ export class Sim {
     if (c.type === 'ic' && c.devs && path.includes('/d')) { const d = +path.split('/d')[1]; if (c.devs[d]) { c.devs[d] = false; this.log('recover', c.id, `${c.name} 互联设备 ${d + 1} ${how}`, how.includes('更换') ? { mech: 'M-REPAIR' } : null); } return; }
     if (c.type === 'ic' && c.devs && !c.fault) { c.devs.forEach((v, d) => v && this.repair(`${c.id}/d${d}`, how)); return; }
     if (!c.fault) return;
-    c.fault = false; c.isolated = false;
+    c.fault = false; c.isolated = false; c.fmode = null;
     // 市电不是换出来的：按"恢复供电"讲
     if (c.type === 'utility') { this.log('recover', c.id, `${c.name}恢复供电`, how.includes('更换') ? { mech: 'M-REPAIR', title: '市电恢复' } : null); return; }
     this.log('recover', c.id, `${c.name} ${how}`, how.includes('更换') ? { mech: 'M-REPAIR' } : null);
@@ -344,10 +346,15 @@ export class Sim {
     return c.type === 'rack' ? c.uf.some((x) => !x.cleared && x.path.startsWith(path)) : !!c.fault;
   }
 
+  // 按清单注入。带延迟的那几条排到之后的时刻（例如市电中断 15 秒后 UPS 故障）
+  injectPreset(p) {
+    for (const [t, m, delay] of p.faults) { if (delay > 0) this.schedule(delay, () => this.inject(t, m)); else this.inject(t, m); }
+  }
+
   runPreset(p) {
     this.reset();
     this.log('info', p.faults[0][0], `组合注入：${p.title}`);
-    this.schedule(SC_START, () => p.faults.forEach(([t, m]) => this.inject(t, m)));
+    this.schedule(SC_START, () => this.injectPreset(p));
   }
 
   // 按故障模式库的 FIT 加权，随机挑一条计算 / 网络类故障注入到正在承载业务的超节点上
@@ -406,9 +413,6 @@ export class Sim {
       if (g.mode === 'running') gensRunning++;
       g.status = { standby: 'standby', starting: 'active', running: 'ok', cooldown: 'active', fault: 'fault' }[g.mode];
     }
-    this.edge('gen_start', this.gens.some((g) => g.mode === 'starting'),
-      () => { for (const g of this.gens) if (!g.fault) g.tk = this.t; this.log('action', 'gen1', `柴发收到市电失压信号，自动启动（约 ${GEN_START}s）`, { mech: 'P-GEN', flow: 'run' }); });
-    this.edge('gen_off', !utilOK && !this.on('P-GEN'), () => this.log('impact', 'gen1', '柴发自启动已关闭：市电中断后只能靠锂电支撑'));
     this.edge('gen_run', gensRunning >= GEN_NEED,
       () => { this.hit('P-GEN', true); this.log('action', 'gen1', `${gensRunning} 组柴发并机成功，电压建立（需 ${GEN_NEED} 组${this.gens.some((g) => g.fault) ? '，故障机组由备用机组补位' : ''}，N+1）`, { mech: 'P-GEN', flow: 'done' }); });
     this.edge('gen_cool', this.gens.some((g) => g.mode === 'cooldown'), null,
@@ -420,7 +424,11 @@ export class Sim {
     const mv = c.mv, wasLive = mv.live;
     const src = mv.fault ? 'none' : utilOK ? 'utility' : gensRunning >= GEN_NEED ? 'gen' : 'none';
     if (src !== mv.source) {
-      if (src === 'gen') { mv.tk = this.t; this.log('action', 'mv', 'ATS 切换至柴发供电，中压母线恢复带电', { mech: 'P-GEN', join: 'P-GEN|gen1' }); }
+      if (src === 'gen') {
+        // 输出已经关断并保持的 UPS 不会因为柴发并上而自动恢复
+        const dark = PODS.filter((p) => this.pods[p].upss.every((u) => u.lock));
+        mv.tk = this.t; this.log('action', 'mv', `ATS 切换至柴发供电，中压母线恢复带电${dark.length ? `。${dark.map((p) => `POD-${p}`).join('、')} 的两套 UPS 输出已经关断并保持，柴发并上后不会自动恢复，要等人工处理` : ''}`, { mech: 'P-GEN', join: 'P-GEN|gen1' });
+      }
       else if (src === 'utility') this.log('recover', 'mv', '市电恢复，ATS 切回市电供电');
       else this.log('impact', 'mv', '中压母线失电，各 POD 变压器输入中断');
       mv.source = src;
@@ -430,8 +438,16 @@ export class Sim {
     // 中压级事件会让所有 UPS 同时动作：合并成一条日志
     const bulk = !mv.live || !wasLive;
     this.edge('ups_bulk', !mv.live,
-      () => { this.hit('P-2N', true); for (const u of this.upss) if (!u.fault) u.tk = this.t; this.log('action', 'ups_1_A', `全部 ${this.upss.length} 套 UPS 输入中断，无缝转锂电放电，IT 负载不中断`, { mech: 'P-2N' }); },
+      () => {
+        this.hit('P-2N', true); for (const u of this.upss) if (!u.fault) u.tk = this.t;
+        this.log('action', 'ups_1_A', `全部 ${this.upss.length} 套 UPS 输入中断，转锂电放电。UPS 是双变换在线式，负载一直由逆变器供电：电源从市电换成锂电不需要切换动作，输出没有中断（0 毫秒）。锂电满载可以放电 ${fmtReal(BAT_AUTONOMY)}，用来等柴发并机`, { mech: 'P-2N' });
+        // 几秒后看一眼业务监控：有没有业务受影响（算出来的，不是预设的）
+        this.schedule(5, () => { if (!c.mv.live && this.jobs.every((j) => j.status === 'ok')) this.log('info', 'ups_1_A', `锂电放电 5 秒，业务监控没有告警：${this.jobs.length} 个业务全部正常，训练任务每个 step 的耗时没有变化`, { join: 'P-2N|ups_1_A' }); });
+      },
       () => this.log('recover', 'ups_1_A', 'UPS 输入恢复，转回双变换在线模式，锂电回充'));
+    this.edge('gen_start', this.gens.some((g) => g.mode === 'starting'),
+      () => { for (const g of this.gens) if (!g.fault) g.tk = this.t; this.log('action', 'gen1', `柴发收到市电失压信号，自动启动。${N_GEN} 组机组起机、并机、带载约 ${GEN_START} 秒，这段时间全园区靠锂电供电`, { mech: 'P-GEN', flow: 'run' }); });
+    this.edge('gen_off', !utilOK && !this.on('P-GEN'), () => this.log('impact', 'gen1', '柴发自启动已关闭：市电中断后只能靠锂电支撑'));
 
     for (const p of PODS) {
       const pod = this.pods[p];
@@ -444,15 +460,30 @@ export class Sim {
         const inputOK = pod.txs[u.side].live;
         // 过载跳闸的 UPS：另一路恢复供电后自动重新合闸
         if (u.tripped && pod.upss.some((x) => x !== u && x.feedOK)) u.tripped = false;
-        if (u.fault || u.tripped) {
+        if (u.fault && u.fmode === 'UPSINV-hard') {
+          // 逆变器故障：输入有电就切到静态旁路（负载不断电，但没有锂电后备）；输入没有电，旁路也没有电，输出中断并保持关断
+          if (u.mode !== 'bypass' && u.mode !== 'dead') {
+            if (inputOK) {
+              u.mode = 'bypass'; u.tk = this.t; this.hit('P-BYP', true);
+              this.log('action', u.id, `转静态旁路：UPS-${u.side} 逆变器关闭，10 毫秒内切到静态旁路，由${mv.source === 'gen' ? '柴发' : '市电'}直接供电，${u.side} 路不断电。旁路期间没有锂电后备，输入一断这一路就掉电`, { mech: 'P-BYP', join: 'fault' });
+            } else {
+              const why = !utilOK ? (this.gens.some((g) => g.mode === 'starting') ? '市电已经中断，柴发还没有并上' : '市电已经中断，柴发没有带上负载') : pod.txs[u.side].fault ? `变压器 TX-${u.side} 已经失电` : '中压母线已经失电';
+              u.mode = 'dead'; u.lock = true; this.hit('P-BYP', false);
+              this.log('impact', u.id, `UPS-${u.side} 逆变器关闭，转静态旁路失败（${why}，旁路没有电），${u.side} 路输出中断`, { mech: 'P-BYP', ok: false, join: 'fault' });
+            }
+          } else if (u.mode === 'bypass' && !inputOK) {
+            u.mode = 'dead'; u.lock = true;
+            this.log('impact', u.id, `UPS-${u.side} 正由旁路供电，输入中断后没有锂电后备，${u.side} 路输出中断`);
+          }
+        } else if (u.fault || u.tripped) {
           if (u.mode !== 'unstable' && u.mode !== 'fault') { u.mode = 'unstable'; u.timer = UPS_UNSTABLE; }
           else if (u.mode === 'unstable') {
             u.timer -= dt;
             if (u.timer <= 0) { u.mode = 'fault'; u.isolated = true; this.log('action', u.id, `保护动作：UPS-${u.side} 输出断路器跳闸，已从母线上隔离`, u.fault ? { story: '故障隔离', cls: 'protect', join: 'fault' } : null); }
           }
         } else {
-          if (u.mode === 'unstable' || u.mode === 'fault') {
-            u.mode = inputOK ? 'online' : 'battery'; u.isolated = false;
+          if (u.mode === 'unstable' || u.mode === 'fault' || u.mode === 'bypass' || u.lock) {
+            u.mode = inputOK ? 'online' : 'battery'; u.isolated = false; u.lock = false;
             this.log('recover', u.id, `${u.name} 重新并网，${u.side} 路母线恢复供电`);
           }
           if (inputOK) {
@@ -470,11 +501,12 @@ export class Sim {
           }
         }
         u.volt = u.mode === 'online' ? 400 + rnd(1.2)
+          : u.mode === 'bypass' ? 400 + rnd(4)
           : u.mode === 'battery' ? 397 + rnd(1.5)
             : u.mode === 'unstable' ? clamp(352 + 46 * Math.sin(t * 11) + 22 * Math.sin(t * 23.7) + rnd(8), 250, 430)
               : 0;
-        u.feedOK = u.mode === 'online' || u.mode === 'battery';
-        u.status = { online: 'ok', battery: 'warn', unstable: 'fault', fault: 'fault', dead: 'off' }[u.mode];
+        u.feedOK = u.mode === 'online' || u.mode === 'battery' || u.mode === 'bypass';
+        u.status = u.fault ? 'fault' : { online: 'ok', battery: 'warn', unstable: 'fault', fault: 'fault', dead: 'off' }[u.mode];
         const bat = c[`bat_${p}_${u.side}`];
         bat.status = u.mode === 'battery' ? 'warn' : u.mode === 'dead' ? 'off' : u.soc < 0.995 ? 'active' : 'ok';
       }
@@ -503,7 +535,7 @@ export class Sim {
         },
         () => feeds.length === 2 && this.log('recover', pod.upss[0].id, `POD-${p} 恢复 A/B 双路供电，每套 UPS 负载率回到 ${pct(loadK)}，2N 冗余恢复`));
       this.edge(`feed0_${p}`, feeds.length === 0,
-        () => this.log('impact', pod.racks[0].id, `POD-${p} A/B 双路失电，整个 POD 的机柜掉电（故障域限定在本 POD）`),
+        () => { const fu = pod.upss.find((u) => u.fault); this.log('impact', fu ? fu.id : pod.racks[0].id, `POD-${p} A/B 两路都没有电，整个 POD 掉电：${pod.sns.length} 个超节点、${num(pod.racks.length * NPU_PER_RACK)} 张 NPU 全部下电。其他 POD 不受影响`, fu ? { join: 'fault' } : null); },
         () => this.log('recover', pod.racks[0].id, `POD-${p} 恢复供电，机柜重新上电`));
       // UPS 过载：超过额定容量后只能短时运行，超时保护跳闸
       const over = feeds.length === 1 && loadK > 1.0;

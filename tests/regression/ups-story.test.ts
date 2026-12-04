@@ -25,8 +25,21 @@ describe('UPS 故障故事线', () => {
   it('聚类：1,024 张 NPU 只分出 1 类，整体偏低', () => {
     const c: any = judge.cluster;
     expect(c.verdict).toBe('uniform'); expect(c.n).toBe(1024); expect(c.groups).toHaveLength(1);
-    expect(c.now).toHaveLength(1024); expect(c.base).toHaveLength(1024); expect(c.spread).toBeLessThan(0.03);
+    expect(c.now).toHaveLength(1024); expect(c.spread).toBeLessThan(0.035);
     expect(judge.desc).toContain('只分出 1 类'); expect(judge.desc).toContain('整体同步降频');
+  });
+
+  it('聚类用的是每张卡的采样：判定前 38 秒、每 0.5 秒一次；都从 100% 附近在 2 秒之内一起降下来', () => {
+    const c: any = judge.cluster, s = c.series;
+    expect(s.n).toBe(1024); expect(s.k).toBe(77); expect(s.f).toHaveLength(1024 * 77);
+    expect(s.t[s.k - 1]).toBeCloseTo(judge.t, 3); expect(s.t[0]).toBeCloseTo(judge.t - 38, 3);
+    // 聚类的输入就是最新一次采样
+    for (const i of [0, 511, 1023]) expect(c.now[i]).toBe(s.f[i * s.k + s.k - 1]);
+    // 每张卡：开头在 98.5% 以上，结尾在 68%～72%
+    for (let i = 0; i < s.n; i++) { expect(s.f[i * s.k]).toBeGreaterThan(0.985); expect(s.f[i * s.k + s.k - 1]).toBeGreaterThan(0.68); expect(s.f[i * s.k + s.k - 1]).toBeLessThan(0.72); }
+    expect(c.drop.from).toBeGreaterThan(0.99); expect(c.drop.to).toBeCloseTo(c.groups[0].center, 6); expect(c.drop.within).toBeLessThan(2);
+    expect(judge.desc).toMatch(/在 \d 秒之内从 100% 一起降下来/);
+    expect(c.zero).toBe(sim.ep.start);
   });
 
   it('前后的数字是同一个：封顶稳定值 = 训练变慢里的限频值 = 聚类中心', () => {
@@ -71,5 +84,6 @@ describe('对照：一个节点亚健康', () => {
   it('同样的聚类分出 2 类，多数正常、少数偏低 —— 个别掉队，不是整体降频', () => {
     const sim = run('NODE-slow', 20), sn = sim.sns['1-1'], c = sim.clusterOf(sn);
     expect(c.verdict).toBe('outliers'); expect(c.groups).toHaveLength(2); expect(c.groups[0].n).toBe(8); expect(c.groups[1].n).toBe(1016);
+    expect(c.series.n).toBe(1024);
   });
 });

@@ -63,6 +63,7 @@ export const FAULT_MODES: FaultMode[] = [
   // ---------- 供电 ----------
   M('POWER-hard', 'power', '机柜（柜级供电 / 整柜）', 'rack', 'hard', '整柜掉电', 166.7, { persist: 'persistent', replay: false, process: false, elastic: false, symptom: '柜内电源框保护后掉电', effect: '整柜 64 个 rank 失联，任务暂停' }),
   M('UPS-hard', 'power', 'UPS', 'ups', 'hard', 'UPS 并机系统故障', null, { symptom: '输出电压波动，随后保护跳闸隔离', effect: '本 POD 失去一路供电（2N → N）' }),
+  M('UPSINV-hard', 'power', 'UPS', 'ups', 'hard', 'UPS 逆变器故障', null, { symptom: '逆变器保护关闭，UPS 在 10 毫秒内切到静态旁路，由输入电源直接供电；输入没有电时旁路也没有电，输出中断', effect: '输入有电时这一路不断电，只是失去锂电后备；锂电放电期间发生，这一路直接掉电' }),
   M('TX-hard', 'power', '变压器', 'tx', 'hard', '变压器故障跳闸', null, { symptom: '变压器保护跳闸', effect: '下游 UPS 输入中断' }),
   M('UTIL-hard', 'power', '市电 / 变电站', 'utility', 'hard', '市电中断', null, { symptom: '110kV 进线失压', effect: '全园区中压母线失电' }),
   M('GEN-hard', 'power', '柴发并机组', 'gen', 'hard', '柴发无法启动', null, { symptom: '机组启动失败', effect: '市电中断时可并机的机组减少' }),
@@ -99,9 +100,10 @@ export interface Mechanism {
 const R = (id: string, cls: MechClass, layer: Layer, name: string, desc: string, o: Partial<Mechanism> = {}): Mechanism => ({ id, cls, layer, name, desc, on: true, toggle: false, src: '', ...o });
 export const MECHANISMS: Mechanism[] = [
   // 冗余保护
-  R('P-2N', 'protect', 'power', 'UPS 2N + 屋面锂电', '每个 POD A/B 两路变压器和 UPS，各自能带约 77% 的峰值负载；UPS 输入中断时锂电无缝放电'),
+  R('P-2N', 'protect', 'power', 'UPS 2N + 屋面锂电', '每个 POD A/B 两路变压器和 UPS，各自能带约 77% 的峰值负载。UPS 是双变换在线式，负载一直由逆变器供电：输入中断时电源从市电换成锂电，不需要切换动作，输出不中断（0 毫秒）；锂电满载可放电 10 分钟，用来等柴发并机'),
+  R('P-BYP', 'protect', 'power', 'UPS 静态旁路', '逆变器故障或过载超时后，UPS 在 10 毫秒内切到静态旁路，由输入电源（市电或柴发）直接供电，负载不断电；旁路期间没有锂电后备。输入电源没有电时旁路也没有电，输出中断并保持关断，等人工处理'),
   R('P-OVL', 'protect', 'power', 'UPS 短时过载能力', '超过额定容量后还能短时运行：125% 以内 10 分钟，150% 以内 1 分钟，超时保护跳闸。这段时间留给功率封顶把负载降下来', { real: 60 }),
-  R('P-GEN', 'protect', 'power', '柴发 N+1 自启动 + ATS', '市电失压后柴发自动启动并机（4 组，需 3 组），ATS 切到柴发', { toggle: true }),
+  R('P-GEN', 'protect', 'power', '柴发 N+1 自启动 + ATS', '市电失压后柴发自动启动并机（4 组，需 3 组），约 30 秒后 ATS 切到柴发。这 30 秒里全园区靠 UPS 锂电供电', { toggle: true }),
   R('P-PSU', 'protect', 'power', '机柜电源框 A/B 双输入', '柜内电源框同时接 A/B 两路，平时各带一半；一路失电时另一路无缝带起全部负载，那一路 UPS 的负载随之翻倍'),
   R('C-STANDBY', 'protect', 'cooling', '冷机 / 冷却塔 N+1 自动投入', '每 POD 4 台冷机 3 用 1 备，运行机组故障时备机自动启动', { toggle: true }),
   R('C-PUMP', 'protect', 'cooling', 'CDU 双泵升速接管', '两台泵并联各 50%，一台停转时另一台升到 100%', { toggle: true }),
@@ -115,7 +117,7 @@ export const MECHANISMS: Mechanism[] = [
   R('D-FAC', 'detect', 'power', '设施监控告警', '动环监控、冷站群控、网管、存储管理持续采集电压、流量、端口和心跳，设施故障约 2 秒内告警并定位到设备', { p: 1, real: 2 }),
   R('D-SLA', 'detect', 'compute', '业务性能监控', '持续监控训练每个 step 的耗时和推理服务的时延；明显变慢、超出 SLA 时告警', { p: 1, real: 4 }),
   R('D-DEGR', 'detect', 'compute', '集群劣化检测（NPU 频率聚类）', '任务每个 step 的耗时持续高于正常值时，对超节点内全部 NPU 的频率聚类（相差 3 个百分点以内归为一类）。分出两类、少数偏低，是个别卡掉队，交给亚健康检测去隔离；只有一类而且整体偏低，是所有卡同步降频，原因在公共的供电或冷却上，隔离节点解决不了，触发整任务倒换', { p: 1, real: 30 }),
-  R('D-HARD', 'detect', 'compute', '中断检测（心跳 / 错误日志）', '中断类故障一定会被发现；10 秒内检出，超时兜底 60 秒', { p: 1, real: 10, late: 60, src: 'ReMAP D-HARD' }),
+  R('D-HARD', 'detect', 'compute', '中断检测（心跳 / 错误日志）', '中断类故障一定会被发现；10 秒内检出，超时兜底 60 秒。整个超节点掉电时，监控上先看到训练的 step 数不再增长，心跳连续 10 秒超时后判定任务中断', { p: 1, real: 10, late: 60, src: 'ReMAP D-HARD' }),
   R('D-SLOW', 'detect', 'compute', '亚健康检测', '比较各 rank 的 step 耗时找出掉队者；检出率 80%，5 分钟检出；漏检的要到 24 小时后才被发现', { toggle: true, p: 0.8, real: 300, late: 86400, src: 'ReMAP D-SLOW' }),
   R('D-SDC', 'detect', 'compute', '静默故障在线检测', '在线校验发现静默错误；检出率 90%，10 秒检出；漏检的要到 48 小时后（精度异常）才被发现', { toggle: true, p: 0.9, real: 10, late: 172800, src: 'ReMAP D-SDC' }),
   // 恢复阶梯

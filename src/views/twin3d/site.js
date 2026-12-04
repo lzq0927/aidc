@@ -222,7 +222,7 @@ export const siteMethods = {
         { r: 0.13, mat, color: col, state: () => ({ on: c.mv.live, speed: 1 }) });
       // 变压器 → UPS
       this.line(R, 'power', L([[sx * 10.5, 0.5, -6.1, 2], [sx * 10.5, 0.5, 1.6, 2]]),
-        { mat, color: col, spacing: 0.7, state: () => ({ on: tx.live && u.mode === 'online', speed: 0.5 + u.load / UPS_CAP, dens: u.load / UPS_CAP }) });
+        { mat, color: col, spacing: 0.7, state: () => ({ on: tx.live && (u.mode === 'online' || u.mode === 'bypass'), speed: 0.5 + u.load / UPS_CAP, dens: u.load / UPS_CAP }) });
       // 屋面锂电 → UPS
       this.line(R, 'power', L([[sx * 2, 0.5, -8, 3], [sx * 1.4, 0.5, -8, 3], [sx * 1.4, 0.6, -8, 2], [sx * 1.4, 0.6, 2.5, 2], [sx * 2, 0.6, 2.5, 2]]),
         { mat: m.cabBat, color: 0xf5a020, state: () => ({ on: u.mode === 'battery', speed: 1.2 }) });

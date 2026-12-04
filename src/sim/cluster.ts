@@ -45,16 +45,67 @@ export function clusterFreq(values: ArrayLike<number>, eps = CLUSTER_EPS): Clust
 
 /** 每张卡固定的个体差异，范围 −1 … 1，中间多两头少。同一张卡每次取到的值相同（不占用仿真的随机数序列）。 */
 export function npuDeviation(index: number): number {
-  const h = (x: number) => { let t = (x + 0x6d2b79f5) | 0; t = Math.imul(t ^ (t >>> 15), 1 | t); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-  return h(index * 2 + 1) + h(index * 2 + 2) - 1;
+  return hash(index * 2 + 1) + hash(index * 2 + 2) - 1;
 }
+
+const hash = (x: number) => { let t = (x + 0x6d2b79f5) | 0; t = Math.imul(t ^ (t >>> 15), 1 | t); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
 /**
  * 一张卡实测到的频率。limit 是下发给它的频率上限（1 = 不限）。
- * 不限频时各卡都贴着额定频率，差异很小；被功率封顶压住时，各卡的负载和温度不同，落点会散开一些。
+ * 不限频时各卡都贴着额定频率，差异很小；被功率封顶压住时，各卡的负载和温度不同，落点围着上限散开约 ±1.8%。两种情况之间平滑过渡。
  */
 export function measuredFreq(limit: number, index: number): number {
   if (!(limit > 0)) return 0;
-  const d = npuDeviation(index);
-  return limit >= 0.98 ? limit * (1 - 0.008 * Math.abs(d)) : limit * (1 + 0.02 * d);
+  const d = npuDeviation(index), k = Math.max(0, Math.min(1, (1 - limit) / 0.05));   // k：0 = 贴着额定，1 = 被压住
+  return Math.min(1, limit * (1 - 0.008 * Math.abs(d) * (1 - k) + 0.018 * d * k));
+}
+
+/**
+ * 限频指令到这张卡生效，比整个超节点的平均时刻早或晚多少秒。
+ * 指令经每个节点的管理控制器下发，同一个节点的 8 张卡几乎同时生效，节点之间前后差一秒以内。
+ */
+export function npuDelay(index: number): number {
+  return (hash((index >> 3) * 7 + 3) - 0.5) * 1.0 + (hash(index * 5 + 11) - 0.5) * 0.16;
+}
+
+export interface FreqTrace { t: ArrayLike<number>; f: ArrayLike<number> }   // 超节点的频率上限随时间的变化（f 是占额定的比例）
+export interface NpuSeries { t: Float32Array; f: Float32Array; n: number; k: number }   // f 按卡排列：第 i 张卡第 j 个采样在 f[i * k + j]
+
+/**
+ * 每张卡在一段时间里的频率采样（每 step 秒一次，从 t0 到 t1）。
+ * trace：超节点的频率上限怎么变的；ratio：每张卡现在的频率相对超节点平均值的比例（亚健康的卡低于 1，掉电或被隔离的是 NaN）。
+ * 每张卡跟着 trace 走，但各自早晚一点（npuDelay），落点各有差异（measuredFreq），每次采样再带 ±0.3% 的读数抖动。
+ */
+export function npuSeries(trace: FreqTrace, ratio: ArrayLike<number>, seq: number, t0: number, t1: number, step = 0.5): NpuSeries {
+  const k = Math.max(2, Math.round((t1 - t0) / step) + 1), n = ratio.length, t = new Float32Array(k), f = new Float32Array(n * k).fill(NaN);
+  for (let j = 0; j < k; j++) t[j] = t1 - (k - 1 - j) * step;
+  const m = trace.t.length;
+  const at = (x: number) => {   // trace 在时刻 x 的值，线性插值，两头取端点
+    if (!m) return 1; if (x <= trace.t[0]) return trace.f[0]; if (x >= trace.t[m - 1]) return trace.f[m - 1];
+    let lo = 0, hi = m - 1; while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (trace.t[mid] <= x) lo = mid; else hi = mid; }
+    const a = trace.t[lo], b = trace.t[hi]; return trace.f[lo] + (trace.f[hi] - trace.f[lo]) * (b > a ? (x - a) / (b - a) : 0);
+  };
+  for (let i = 0; i < n; i++) {
+    const r = ratio[i]; if (!(r > 0)) continue;
+    const id = seq * 1024 + i, d = npuDelay(id);
+    for (let j = 0; j < k; j++) f[i * k + j] = Math.min(1, measuredFreq(Math.min(1, r * at(t[j] - d)), id) * (1 + 0.006 * (hash(id * 131 + j * 17 + 5) - 0.5)));
+  }
+  return { t, f, n, k };
+}
+
+/**
+ * 从采样里看"是不是一起降下来的"：降之前在多少（from）、现在在多少（to）、各卡降到一半的时刻前后差多少秒（within）。
+ * 没有明显下降（不到 5 个点）时返回 null。
+ */
+export function dropStats(s: NpuSeries): { from: number; to: number; within: number } | null {
+  let a = 0, b = 0, c = 0; const cross: number[] = [];
+  for (let i = 0; i < s.n; i++) {
+    const v0 = s.f[i * s.k], v1 = s.f[i * s.k + s.k - 1]; if (!(v0 > 0) || !(v1 > 0)) continue;
+    a += v0; b += v1; c++;
+    const half = (v0 + v1) / 2; if (v0 - v1 < 0.05) continue;
+    for (let j = 1; j < s.k; j++) if (s.f[i * s.k + j] <= half) { cross.push(s.t[j]); break; }
+  }
+  if (!c || a / c - b / c < 0.05 || !cross.length) return null;
+  cross.sort((x, y) => x - y);
+  return { from: a / c, to: b / c, within: cross[cross.length - 1] - cross[0] };
 }

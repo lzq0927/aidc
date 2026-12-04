@@ -561,11 +561,27 @@ exports[`故障回归 · 启用现场更换 > UPS-hard 1`] = `
 }
 `;
 
+exports[`故障回归 · 启用现场更换 > UPSINV-hard 1`] = `
+{
+  "alarms": 0,
+  "contained": 0,
+  "events": 5,
+  "mechs": [
+    "D-FAC",
+    "M-REPAIR",
+    "P-BYP",
+  ],
+  "podOk": 16,
+  "recovered": 7200,
+  "state": "recovered",
+}
+`;
+
 exports[`故障回归 · 启用现场更换 > UTIL-hard 1`] = `
 {
   "alarms": 0,
   "contained": 440,
-  "events": 16,
+  "events": 17,
   "mechs": [
     "D-FAC",
     "M-REPAIR",
@@ -605,8 +621,8 @@ exports[`故障回归 · 启用现场更换 > 组合：POD-1 UPS-A 故障 + 冷�
 exports[`故障回归 · 启用现场更换 > 组合：POD-5 A/B 两路 UPS 同时故障 1`] = `
 {
   "alarms": 0,
-  "contained": 760,
-  "events": 30,
+  "contained": 770,
+  "events": 32,
   "mechs": [
     "D-FAC",
     "D-HARD",
@@ -625,7 +641,7 @@ exports[`故障回归 · 启用现场更换 > 组合：市电中断 + 柴发 G2 
 {
   "alarms": 0,
   "contained": 440,
-  "events": 19,
+  "events": 20,
   "mechs": [
     "D-FAC",
     "M-REPAIR",
@@ -634,6 +650,28 @@ exports[`故障回归 · 启用现场更换 > 组合：市电中断 + 柴发 G2 
   ],
   "podOk": 16,
   "recovered": 7200,
+  "state": "recovered",
+}
+`;
+
+exports[`故障回归 · 启用现场更换 > 组合：市电中断，锂电放电中 POD-1 两路 UPS 故障 1`] = `
+{
+  "alarms": 0,
+  "contained": 840,
+  "events": 52,
+  "mechs": [
+    "D-FAC",
+    "D-HARD",
+    "I-PRIO",
+    "M-REPAIR",
+    "P-2N",
+    "P-BYP",
+    "P-GEN",
+    "R-CKPT",
+    "R-MIGRATE",
+  ],
+  "podOk": 16,
+  "recovered": 7220,
   "state": "recovered",
 }
 `;

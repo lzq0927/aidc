@@ -159,7 +159,7 @@ export class Chart {
  * 把记录下来的阶段编号（0 正常，1 降速，2 故障处理中，3 加载检查点，4 重算）切成首尾相接的几段，给 Chart.draw 的 range.segs 用。
  * 各阶段时长相差不大（不到 4 倍）时返回 null，照常按等比例画。
  */
-const PHASE = { 1: ['降速', 'rgba(217,134,19,0.11)'], 2: ['故障处理', 'rgba(120,130,140,0.13)'], 3: ['加载检查点', 'rgba(120,130,140,0.13)'], 4: ['重算', 'rgba(43,127,217,0.09)'] };
+const PHASE = { 1: ['降速', 'rgba(217,134,19,0.11)'], 2: ['故障处理', 'rgba(120,130,140,0.13)'], 3: ['加载检查点', 'rgba(120,130,140,0.13)'], 4: ['重算', 'rgba(43,127,217,0.09)'], 5: ['任务中断', 'rgba(229,56,59,0.08)'] };
 export function phaseSegs(hist, key, t0, t1) {
   const ph = hist.data[key], ht = hist.t; if (!ph) return null;
   const runs = [];
@@ -181,41 +181,72 @@ export function phaseSegs(hist, key, t0, t1) {
 }
 
 /**
- * NPU 频率聚类图：每个点是一张 NPU，横向按机柜排开，纵轴是频率。灰点是正常时，彩色点是现在。
- * 所有卡一起降，彩色点是一条平的带；个别卡掉队，会多出一小撮偏低的点。
- * cluster = { now, base, groups, n, verdict }（仿真里 clusterOf 的结果）
+ * NPU 频率聚类图：每条线是一张 NPU 的频率随时间的变化。
+ * 所有卡一起降：一大束线从同一个高度同时折下来，落到同一个高度，还是一束；个别卡掉队：只有几条线离开大部队。
+ * 线的颜色跟着频率走（接近额定是蓝色，降下来是橙色）。淡的是全部的卡，深的是抽出来的几十张，便于看清单张卡的走势。
+ * 右边的小柱是最新一次采样的分布，也就是聚类看到的东西：一个峰就是一类。
+ * 降频只有两三秒，判定要看三十秒，所以横轴分成两段：降下来的那几秒放大，后面稳住的部分压短，时间都标真实值。
+ * cluster = { series: { t, f, n, k }, groups, n, drop, zero }（仿真里 clusterOf 的结果；zero 是故障注入的时刻）
  */
 export class ClusterChart {
   constructor(parent, { title, cluster }) {
     this.cluster = cluster;
     const el = (this.el = document.createElement('div'));
-    el.className = 'chart';
-    const low = cluster.groups.filter((q) => q.center < 0.95), col = (q) => (q.center < 0.95 ? '#d98613' : '#2b7fd9');
-    el.innerHTML = `<div class="chart-head"><b>${title}</b><span class="unit">% 额定频率</span></div><div class="chart-legend"><span><i style="background:#9aa3ad"></i>正常时</span>`
-      + cluster.groups.map((q) => `<span><i style="background:${col(q)}"></i>现在 · ${q.n.toLocaleString('en-US')} 张在 <em>${Math.round(q.center * 100)}%</em></span>`).join('')
-      + `<span>分出 <em>${cluster.groups.length}</em> 类${low.length ? '' : '，都正常'}</span></div><canvas></canvas>`;
+    el.className = 'chart cluster';
+    const num = (v) => v.toLocaleString('en-US'), p = (v) => `${Math.round(v * 100)}%`, d = cluster.drop;
+    el.innerHTML = `<div class="chart-head"><b>${title}</b><span class="unit">% 额定频率 · 横轴分段缩放</span></div><div class="chart-legend"><span>每条线是一张 NPU，共 <em>${num(cluster.n)}</em> 张</span>`
+      + (d ? `<span>降频前 <em>${p(d.from)}</em></span>` : '')
+      + cluster.groups.map((q) => `<span><i style="background:${q.center < 0.95 ? '#d98613' : '#2b7fd9'}"></i>现在 ${num(q.n)} 张在 <em>${p(q.center)}</em></span>`).join('')
+      + `<span>分出 <em>${cluster.groups.length}</em> 类</span></div><canvas></canvas>`;
     parent.appendChild(el);
     this.canvas = el.querySelector('canvas');
+    this.drawn = '';
   }
 
   draw() {
     const cv = this.canvas, dpr = Math.min(devicePixelRatio || 1, 2), w = cv.clientWidth, h = cv.clientHeight;
     if (!w || !h) return;
-    if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    const key = `${w}x${h}@${dpr}`; if (key === this.drawn) return;   // 数据是判定那一刻的快照，尺寸不变就不用重画
+    this.drawn = key;
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
     const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
-    const { now, base, groups } = this.cluster, N = now.length, cabs = Math.round(N / 64);
-    let lo = 1; for (let i = 0; i < N; i++) if (now[i] < lo) lo = now[i];
-    lo = Math.max(0, Math.floor((lo - 0.06) * 10) / 10); const hi = 1.04;
-    const L = 30, R = 4, T = 5, B = 13, X = (i) => L + ((i + 0.5) / N) * (w - L - R), Y = (v) => T + (1 - (v - lo) / (hi - lo)) * (h - T - B);
-    // 机柜：隔一个铺一层很浅的底色
-    for (let c = 0; c < cabs; c += 2) { g.fillStyle = 'rgba(20,26,34,0.035)'; g.fillRect(L + (c / cabs) * (w - L - R), T, (w - L - R) / cabs, h - T - B); }
+    const { series: S, zero } = this.cluster, { t, f, n: N, k: K } = S;
+    // 纵轴范围
+    let lo = 1; for (let i = 0; i < f.length; i++) if (f[i] < lo) lo = f[i];
+    lo = Math.max(0, Math.floor((lo - 0.04) * 20) / 20); const hi = 1.03;
+    const L = 30, HIST = 34, R = 4 + HIST, T = 6, B = 14, PW = w - L - R, Y = (v) => T + (1 - (v - lo) / (hi - lo)) * (h - T - B);
+    // 横轴：找到开始下降的时刻，把它前 2 秒到后 5 秒放大到 58% 的宽度
+    const mean = (j) => { let s = 0, c = 0; for (let i = 0; i < N; i++) { const v = f[i * K + j]; if (v === v) { s += v; c++; } } return c ? s / c : NaN; };
+    const m0 = mean(0); let jd = -1; for (let j = 1; j < K; j++) if (mean(j) < m0 - 0.02) { jd = j; break; }
+    const t0 = t[0], t1 = t[K - 1], za = jd > 0 ? Math.max(t0, t[jd] - 2) : t0, zb = jd > 0 ? Math.min(t1, t[jd] + 5) : t1;
+    const split = jd > 0 && t1 - zb > 6, pre = za - t0, wPre = split ? Math.min(0.1, pre / 20) : 0, wZoom = split ? 0.58 : 1;
+    const X = (x) => L + PW * (!split ? (x - t0) / (t1 - t0)
+      : x < za ? (wPre * (x - t0)) / Math.max(1e-9, pre)
+        : x <= zb ? wPre + (wZoom * (x - za)) / (zb - za)
+          : wPre + wZoom + ((1 - wPre - wZoom) * (x - zb)) / (t1 - zb));
+    // 网格和纵轴
     g.font = '9.5px system-ui'; g.textBaseline = 'middle'; g.textAlign = 'right';
-    for (const v of [lo, (lo + 1) / 2, 1]) { const y = Y(v); g.strokeStyle = 'rgba(20,26,34,0.08)'; g.lineWidth = 1; g.beginPath(); g.moveTo(L, y); g.lineTo(w - R, y); g.stroke(); g.fillStyle = 'rgba(96,106,118,0.9)'; g.fillText(String(Math.round(v * 100)), L - 4, y); }
-    const dot = (i, v, color, r) => { g.fillStyle = color; g.beginPath(); g.arc(X(i), Y(v), r, 0, Math.PI * 2); g.fill(); };
-    if (base) for (let i = 0; i < N; i++) if (base[i] > 0 && now[i] === now[i]) dot(i, base[i], 'rgba(130,140,150,0.4)', 0.9);
-    for (let i = 0; i < N; i++) { const v = now[i]; if (!(v > 0)) continue; const q = groups.find((x) => v >= x.min - 1e-6 && v <= x.max + 1e-6); dot(i, v, q && q.center < 0.95 ? 'rgba(217,134,19,0.85)' : 'rgba(43,127,217,0.8)', 1.1); }
-    g.font = '9px system-ui'; g.textBaseline = 'alphabetic'; g.fillStyle = 'rgba(96,106,118,0.9)';
-    g.textAlign = 'left'; g.fillText('计算柜 1', L + 1, h - 2); g.textAlign = 'right'; g.fillText(String(cabs), w - R - 1, h - 2);
-    g.textAlign = 'center'; g.fillText('每个点是一张 NPU，按机柜排开', L + (w - L - R) / 2, h - 2);
+    for (const v of [lo, (lo + 1) / 2, 1]) { const y = Y(v); g.strokeStyle = 'rgba(20,26,34,0.08)'; g.lineWidth = 1; g.beginPath(); g.moveTo(L, y); g.lineTo(L + PW, y); g.stroke(); g.fillStyle = 'rgba(96,106,118,0.9)'; g.fillText(String(Math.round(v * 100)), L - 4, y); }
+    if (split) { g.fillStyle = 'rgba(20,26,34,0.035)'; g.fillRect(X(zb), T, L + PW - X(zb), h - T - B); }   // 压短的那一段铺一层浅底色
+    // 线的颜色跟着频率走
+    const grad = (alpha) => { const q = g.createLinearGradient(0, Y(1), 0, Y(lo)), stop = (v) => Math.max(0, Math.min(1, (1 - v) / (1 - lo))); q.addColorStop(0, `rgba(43,127,217,${alpha})`); q.addColorStop(stop(0.96), `rgba(43,127,217,${alpha})`); q.addColorStop(stop(0.88), `rgba(217,134,19,${alpha})`); q.addColorStop(1, `rgba(217,134,19,${alpha})`); return q; };
+    const line = (i) => { let pen = false; g.beginPath(); for (let j = 0; j < K; j++) { const v = f[i * K + j]; if (v !== v) { pen = false; continue; } const x = X(t[j]), y = Y(v); pen ? g.lineTo(x, y) : g.moveTo(x, y); pen = true; } g.stroke(); };
+    g.lineJoin = 'round'; g.lineWidth = 1; g.strokeStyle = grad(0.045);
+    for (let i = 0; i < N; i++) line(i);
+    g.lineWidth = 0.8; g.strokeStyle = grad(0.8);
+    for (let i = 5; i < N; i += 27) line(i);   // 抽出约 40 张，分布在各个机柜
+    // 右边：最新一次采样的分布（每 1 个百分点一格）
+    const bins = new Map(); let top = 0;
+    for (let i = 0; i < N; i++) { const v = f[i * K + K - 1]; if (v !== v) continue; const b = Math.round(v * 100), c = (bins.get(b) || 0) + 1; bins.set(b, c); if (c > top) top = c; }
+    const x0 = L + PW + 4, bh = Math.max(1.5, Math.abs(Y(0.01) - Y(0)) - 0.5);
+    for (const [b, c] of bins) { g.fillStyle = b < 95 ? 'rgba(217,134,19,0.8)' : 'rgba(43,127,217,0.8)'; g.fillRect(x0, Y(b / 100) - bh / 2, Math.max(1.5, (c / top) * (HIST - 8)), bh); }
+    g.strokeStyle = 'rgba(96,106,118,0.5)'; g.lineWidth = 1; g.beginPath(); g.moveTo(x0 - 0.5, T); g.lineTo(x0 - 0.5, h - B); g.stroke();
+    // 横轴：真实时间（相对故障注入）
+    const lab = (x) => { const s = Math.round(x - zero); return s === 0 ? '注入' : `${s > 0 ? '+' : ''}${s}s`; };
+    g.font = '9px system-ui'; g.textBaseline = 'alphabetic'; g.fillStyle = 'rgba(96,106,118,0.9)'; g.textAlign = 'center';
+    const ticks = split ? [za, za + 2, (za + 2 + zb) / 2, zb, t1] : [t0, (t0 + t1) / 2, t1];
+    let lastX = -99;
+    for (const x of ticks) { const px = X(x); if (px - lastX < 26) continue; lastX = px; g.strokeStyle = 'rgba(96,106,118,0.55)'; g.beginPath(); g.moveTo(px, h - B); g.lineTo(px, h - B + 3); g.stroke(); g.fillText(lab(x), Math.min(L + PW - 10, Math.max(L + 8, px)), h - 2); }
+    g.textAlign = 'center'; g.fillText('现在', x0 + HIST / 2 - 2, h - 2);
   }
 }

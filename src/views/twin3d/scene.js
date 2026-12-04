@@ -1134,7 +1134,7 @@ export class Twin {
   metricOf(comp) {
     const c = this.sim.comps, st = comp.status;
     switch (comp.type) {
-      case 'ups': return comp.mode === 'fault' ? '故障隔离 0V' : comp.mode === 'dead' ? '输出中断' : `${comp.volt.toFixed(0)}V · 负载 ${Math.round((comp.load / UPS_CAP) * 100)}%${comp.mode === 'battery' ? ' · 锂电放电' : comp.mode === 'unstable' ? ' · 电压波动' : ''}`;
+      case 'ups': return comp.mode === 'fault' ? '故障隔离 0V' : comp.mode === 'dead' ? '输出中断' : `${comp.volt.toFixed(0)}V · 负载 ${Math.round((comp.load / UPS_CAP) * 100)}%${comp.mode === 'battery' ? ' · 锂电放电' : comp.mode === 'bypass' ? ' · 旁路供电' : comp.mode === 'unstable' ? ' · 电压波动' : ''}`;
       case 'bat': { const u = c[comp.ups]; return `SOC ${Math.round(u.soc * 100)}%${u.mode === 'battery' ? ' · 放电' : u.soc < 0.995 ? ' · 回充' : ''}`; }
       case 'gen': case 'chiller': case 'tower': return MODE_SHORT[comp.mode];
       case 'mv': return { utility: '市电供电', gen: '柴发供电', none: '失电' }[comp.source];
@@ -1205,7 +1205,7 @@ export class Twin {
       this.labelOf(v).visible = true;
       // 标注尽量短：故障只写"故障"，接管只写接管后的关键数；完整读数在选中或悬停时才给
       v.metricEl.textContent = v.id === this.selected || !v.pod ? this.metricOf(comp)
-        : st === 'fault' ? (v.kind === 'rack' ? this.metricOf(comp) : comp.isolated ? '已隔离' : '故障')
+        : st === 'fault' ? (v.kind === 'rack' || (comp.type === 'ups' && (comp.mode === 'bypass' || comp.mode === 'dead')) ? this.metricOf(comp) : comp.isolated ? '已隔离' : '故障')
           : v.taking ? (comp.type !== 'ups' ? '接管' : comp.mode === 'battery' ? '锂电放电' : `接管 · 负载 ${Math.round((comp.load / UPS_CAP) * 100)}%`) : this.metricOf(comp);
       if (v.taking && st !== 'fault') v.el.dataset.st = 'active'; else v.el.dataset.st = st === 'fault' && comp.isolated ? 'off' : st;
     }
