@@ -2,11 +2,11 @@ import './style.css';
 import { Sim, PRESETS, PODS, BUILDINGS, SN_PER_POD, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, UPS_CAP, STATUS_TEXT } from '../../sim/sim.js';
 import { LAYERS, FTYPE, FAULT_MODES, MODE, MODE_OF_TYPE, MCLASS, MECHANISMS, MECH, fmtReal } from '../../data/library.ts';
 import { mountWorkbench } from '../workbench/Workbench.tsx';
-import { parseUnit, JOB_STATE, NODES_PER_SN, CORES_PER_NPU } from '../../sim/workload.js';
+import { parseUnit, JOB_STATE, NODES_PER_SN, CORES_PER_NPU, STEP_SEC } from '../../sim/workload.js';
 import { buildSteps } from '../../sim/story.ts';
 import { viewOf } from '../../sim/view.ts';
 import { Twin, STATUS_COLOR } from '../twin3d/scene.js';
-import { Chart } from '../shared/charts.js';
+import { Chart, ClusterChart, phaseSegs } from '../shared/charts.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
@@ -278,7 +278,7 @@ function updateJobs() {
     const r = jobRows[j.id]; if (!r) continue;
     r.dataset.st = j.status; r.classList.toggle('sel', selected === j.id);
     r.children[2].textContent = `${j.sn} · ${j.inc ? j.inc.cur.name : JOB_STATE[j.state]}`;
-    r.children[3].textContent = j.kind === 'train' ? `step ${num(Math.floor(j.step))}${j.speed > 0.05 && j.speed < 0.97 ? ` · step 耗时 ×${(1 / j.speed).toFixed(1)}` : ''}` : `P99 ${Math.round(j.latency)}ms`;
+    r.children[3].textContent = j.kind === 'train' ? `step ${num(Math.floor(j.step))}${j.speed > 0.05 && j.speed < 0.97 ? ` · 每 step ${(STEP_SEC / j.speed).toFixed(1)} 秒` : ''}` : `P99 ${Math.round(j.latency)}ms`;
   }
 }
 function refreshLib(force) {
@@ -377,12 +377,13 @@ const STEP_DWELL = 4.5;   // 每一步出现后至少停留的时间（秒，1×
 let steps = [], shown = [], stepSig = '', storyKey = '', storyClock = 0, nextReveal = 0, stepMode = true, drawnSig = '', focusKey = '', pSnap = null, openId = null, stepChart = null;
 const shownIds = new Set(), stepSeen = new Set();
 const locate = (comp) => { userMoved(); twin.select(comp); twin.focus(comp, true); };
-// 每一步对应哪张曲线：讲供电的看 UPS，讲降频的看 NPU 频率，讲训练变慢、倒换、回滚和恢复的看训练进度
+// 每一步对应哪张曲线：讲供电的看 UPS，讲降频的看 NPU 频率，讲训练变慢的看 step 耗时，聚类判定看每张 NPU 的频率分布。训练任务从变慢到恢复一直看每个 step 的耗时（不显示吞吐量）
 function chartIdOf(s) {
   const p = sim.ep.pod || curPod, base = String(s.comp ?? '').split('/')[0], c = sim.comps[base];
   const job = sim.jobs.find((j) => j.id === (s.job || base)), pp = (c && c.pod) || p;
-  const prog = (j) => (j ? (j.kind === 'train' ? 'step:' : 'lat:') + j.id : null);
+  const prog = (j) => (j ? (j.kind === 'train' ? 'stime:' : 'lat:') + j.id : null);
   if (s.cls === 'result') return prog(job);
+  if (s.cluster) return 'cluster:' + s.id;
   if (s.mech === 'D-DEGR' && s.sn) return 'freq:' + s.sn;
   if (job && s.mech === 'D-SLA' && job.kind === 'train') return 'stime:' + job.id;   // 训练变慢：直接看每个 step 的耗时
   if (job) return prog(job);
@@ -414,9 +415,10 @@ function chartDef(id) {
     case 'freq': return { title: `NPU 频率 · 超节点 ${key}`, unit: '% 额定', min: 0, max: 100, series: [{ key: 'freq_' + key, label: 'NPU 频率' }] };
     case 'tfws': return { title: `一次侧供水温度 · POD-${key}`, unit: '°C', min: 20, max: 40, digits: 1, series: [{ key: 'tfws_' + key, label: '供水' }] };
     case 'flow': return { title: `CDU 二次侧流量 · 超节点 ${key}`, unit: '%', min: 0, max: 100, series: [{ key: 'flow_' + key, label: '流量' }] };
-    // 训练进度：实线是实际进度，虚线是不出故障时本该到的进度，两条线之间涂色的部分就是落后的量。降频后每个 step 变慢，实线斜率变平；加载检查点和重算期间实线走平，重算完接着上升（画的是已经达到过的最远进度，不画回滚时往回掉的那一下）
-    case 'step': return job && { title: `训练进度 · ${job.name}`, unit: 'step', auto: true, span: 24, series: [{ key: 'ideal_' + job.id, label: '不出故障时', color: '#98a0a8', dash: true }, { key: 'prog_' + job.id, label: '实际进度', color: '#2b7fd9' }], band: ['prog_' + job.id, 'ideal_' + job.id] };
-    case 'stime': return job && { title: `每个 step 的耗时 · ${job.name}`, unit: '% 正常值', min: 80, max: 160, series: [{ key: 'stime_' + job.id, label: 'step 耗时', color: '#d98613' }] };
+    // 每个 step 的耗时：降频后从 1.0 秒涨到 1.4 秒左右；加载检查点期间任务停着、没有 step，曲线断开；重算期间耗时是正常的，但算的是回滚丢掉的旧进度（图上用底色标出来）。
+    // 不画累计进度，是因为横轴按阶段分段缩放以后，累计曲线的斜率在各段之间不能直接比
+    case 'stime': return job && { title: `每个 step 的耗时 · ${job.name}`, unit: '秒', min: STEP_SEC * 0.9, max: STEP_SEC * 1.5, digits: 1, series: [{ key: 'stime_' + job.id, label: 'step 耗时', color: '#d98613' }], phases: 'ph_' + job.id };
+    case 'cluster': { const st = steps.find((x) => x.id === id.slice(8)); return st && st.cluster && { kind: 'cluster', title: `NPU 频率聚类 · 超节点 ${st.cluster.sn}`, cluster: st.cluster }; }
     case 'lat': return job && { title: `P99 时延 · ${job.name}`, unit: 'ms', min: 0, max: 300, series: [{ key: 'lat_' + job.id, label: 'P99' }] };
   }
   return null;
@@ -506,13 +508,14 @@ function renderStepChart(list, open) {
   if (!stepChart || stepChart.id !== open.chart) {
     const def = chartDef(open.chart);
     if (!def) { stepChart = null; return; }
-    stepChart = { id: open.chart, chart: new Chart(host, { ...def, legend: 'short' }) }; pSnap = null;
+    stepChart = { id: open.chart, def, chart: def.kind === 'cluster' ? new ClusterChart(host, def) : new Chart(host, { ...def, legend: 'short' }) }; pSnap = null;
   } else if (stepChart.chart.el.parentNode !== host) host.appendChild(stepChart.chart.el);
+  if (stepChart.def.kind === 'cluster') { stepChart.chart.draw(); return; }   // 聚类图是判定那一刻的快照，不随时间变
   // 处置完成几秒后把这段曲线定格，便于对照；再次注入时重新开始
   let hist = sim.hist, end = sim.t;
   const done = ep.state === 'recovered' || ep.state === 'contained', doneT = ep.state === 'recovered' && ep.conRec == null ? ep.redRec : ep.conRec ?? ep.redRec;
   if (done && !pendingStep()) {
-    if (!pSnap && sim.t > ep.start + doneT + 6) pSnap = { end: sim.t, t: hist.t.slice(), data: Object.fromEntries(Object.entries(hist.data).filter(([k]) => /^(v|load|soc)_ups_/.test(k) || /^(freq|flow|tfws|thr|step|ideal|prog|stime|lat)_/.test(k)).map(([k, v]) => [k, v.slice()])) };
+    if (!pSnap && sim.t > ep.start + doneT + 6) pSnap = { end: sim.t, t: hist.t.slice(), data: Object.fromEntries(Object.entries(hist.data).filter(([k]) => /^(v|load|soc)_ups_/.test(k) || /^(freq|flow|tfws|thr|step|ideal|prog|stime|lat|ph)_/.test(k)).map(([k, v]) => [k, v.slice()])) };
     if (pSnap) { hist = pSnap; end = pSnap.end; }
   } else pSnap = null;
   // 每一步只看它自己那一段：从注入前几秒到下一步开始（当前步骤、最后一步看到此刻）。这样降频后变慢的那一段不会被后面长时间的停顿压扁
@@ -521,7 +524,9 @@ function renderStepChart(list, open) {
   if (next) t1 = Math.min(t1, Math.max(next.t, open.t1 ?? 0, open.t) + 1);
   const t0 = Math.max(ep.start - Math.max(3, (t1 - ep.start) * 0.04), hist.t[0] || 0);
   const pins = list.map((s, i) => ({ s, n: i + 1 })).filter((x) => x.s.chart === open.chart && x.s.t <= t1).map((x) => ({ t: x.s.t, n: x.n, color: CLS_COLOR[x.s.cls], cur: x.s === open }));
-  stepChart.chart.draw(hist, { t0, t1, zero: ep.start, pins });
+  // 训练任务的曲线：各阶段时长差得多时（30 秒的降速和十几分钟的恢复），横轴按阶段分段缩放
+  const segs = stepChart.def.phases ? phaseSegs(hist, stepChart.def.phases, t0, t1) : null;
+  stepChart.chart.draw(hist, { t0, t1, zero: ep.start, pins, segs });
 }
 
 let evShown = 0, evReset = -1;

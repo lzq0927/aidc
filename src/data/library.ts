@@ -114,7 +114,7 @@ export const MECHANISMS: Mechanism[] = [
   // 检测
   R('D-FAC', 'detect', 'power', '设施监控告警', '动环监控、冷站群控、网管、存储管理持续采集电压、流量、端口和心跳，设施故障约 2 秒内告警并定位到设备', { p: 1, real: 2 }),
   R('D-SLA', 'detect', 'compute', '业务性能监控', '持续监控训练每个 step 的耗时和推理服务的时延；明显变慢、超出 SLA 时告警', { p: 1, real: 4 }),
-  R('D-DEGR', 'detect', 'compute', '集群劣化检测', '比较超节点内各 NPU 的频率和各 rank 的 step 耗时：整个超节点一起变慢（普遍降频、多个机柜不可用），而不是个别 rank 掉队，就判定为集群劣化。隔离节点解决不了，触发整任务倒换', { p: 1, real: 30 }),
+  R('D-DEGR', 'detect', 'compute', '集群劣化检测（NPU 频率聚类）', '任务每个 step 的耗时持续高于正常值时，对超节点内全部 NPU 的频率聚类（相差 3 个百分点以内归为一类）。分出两类、少数偏低，是个别卡掉队，交给亚健康检测去隔离；只有一类而且整体偏低，是所有卡同步降频，原因在公共的供电或冷却上，隔离节点解决不了，触发整任务倒换', { p: 1, real: 30 }),
   R('D-HARD', 'detect', 'compute', '中断检测（心跳 / 错误日志）', '中断类故障一定会被发现；10 秒内检出，超时兜底 60 秒', { p: 1, real: 10, late: 60, src: 'ReMAP D-HARD' }),
   R('D-SLOW', 'detect', 'compute', '亚健康检测', '比较各 rank 的 step 耗时找出掉队者；检出率 80%，5 分钟检出；漏检的要到 24 小时后才被发现', { toggle: true, p: 0.8, real: 300, late: 86400, src: 'ReMAP D-SLOW' }),
   R('D-SDC', 'detect', 'compute', '静默故障在线检测', '在线校验发现静默错误；检出率 90%，10 秒检出；漏检的要到 48 小时后（精度异常）才被发现', { toggle: true, p: 0.9, real: 10, late: 172800, src: 'ReMAP D-SDC' }),

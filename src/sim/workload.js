@@ -8,11 +8,13 @@
 import { MODE, MECH, tDemo, fmtReal } from '../data/library.ts';
 import { simulate as flowSave, simulateLoad as flowLoad, defaults as flowDefaults } from './flow/ckptflow.ts';
 import { derive } from '../model/profile.ts';
+import { clusterFreq, measuredFreq } from './cluster.ts';
 import { ATLAS950 } from '../data/profiles.ts';
 
 export const NODES_PER_SN = derive(ATLAS950).nodes;   // 16 柜 × 8 节点 = 128；一个节点（8 NPU）是训练的一个 DP 域 / 推理的一组副本
 export const CORES_PER_NPU = 36;          // 每个 NPU（昇腾 950DT）的 AI 子系统数：2 个 AI Die × 18，每个含 1 个 Cube Core + 2 个 Vector Core
-const STEP_RATE = 4;                      // 满速时每秒完成的 step 数（假设）
+const STEP_RATE = 1;                      // 满速时每秒完成的 step 数：千卡规模的大模型训练一个 step 在 1 秒量级（假设）
+export const STEP_SEC = 1 / STEP_RATE;    // 正常时一个 step 的耗时，秒
 // 检查点参数全部取自机制库（ReMAP）：保存间隔 10 分钟、每次保存阻塞 4 秒、恢复（加载）5 分钟；CKPT 回滚优化后是 2 分钟 / 0.1 秒 / 5 分钟。
 // 保存间隔 every、每次保存的阻塞 block、加载时间 restore，都是真实秒数
 const ckOf = (every, block, restore) => ({ every: tDemo(every), block: (tDemo(every) * block) / every, restore: tDemo(restore), real: { every, block, restore } });
@@ -26,7 +28,7 @@ export const flowTimes = () => (FLOW ||= (() => { const p = { ...flowDefaults(),
 // 加载检查点之后要把上次保存以来的进度重算一遍，重算完才算恢复。r = ckptRollback() 的返回值
 const mins = (sec) => fmtReal(Math.max(10, Math.round(sec / 10) * 10));
 const ckptWords = (ck, r) => `检查点每 ${fmtReal(ck.real.every)}保存一次，上一次是约 ${mins(r.ago)}前保存的。`
-  + (r.lost > 0 ? `加载检查点 ${fmtReal(ck.real.restore)}，再重算这段进度约 ${mins(r.redo)}，训练一共受影响约 ${mins(ck.real.restore + r.redo)}` : `加载检查点 ${fmtReal(ck.real.restore)}，没有要重算的进度`);
+  + (r.lost > 0 ? `重新拉起全部 rank、建立通信、读回检查点共 ${fmtReal(ck.real.restore)}，再把这段进度重算一遍约 ${mins(r.redo)}，训练一共受影响约 ${mins(ck.real.restore + r.redo)}` : `重新拉起全部 rank、建立通信、读回检查点共 ${fmtReal(ck.real.restore)}，没有要重算的进度`);
 // 回滚丢掉的 step 数折成真实时间（一个保存间隔内按线性折算）
 const lostText = (lost, ck) => (lost > 0 ? `丢失 ${lost} step（约 ${fmtReal(Math.max(10, Math.round(((lost / STEP_RATE / ck.every) * ck.real.every) / 10) * 10))}的训练进度）` : '不丢进度');
 const pct = (v) => `${Math.round(v * 100)}%`;
@@ -444,11 +446,14 @@ export const workloadMethods = {
           } else {
             // 集群劣化检测：整个超节点一起变慢（普遍降频 / 机柜不可用），不是个别 rank 掉队，隔离节点解决不了，只能把任务整体迁走
             this.edge(`degr_${j.id}`, true, () => {
-              const ok = cur.racks.filter((r) => r.powered && !r.fault && !r.off), all = ok.length === cur.racks.length && ok.every((r) => r.limit < 0.97);
+              const ok = cur.racks.filter((r) => r.powered && !r.fault && !r.off);
+              // 对超节点里每张 NPU 的频率聚类：只有一类而且整体偏低 = 所有卡同步降频，原因在公共的供电或冷却上
+              const cl = this.clusterOf(cur), g = cl.groups[0], num = (n) => n.toLocaleString('en-US');
               this.hit('D-DEGR', true);
-              this.log('action', j.id, all
-                ? `集群劣化检测：超节点 ${j.sn} 的 ${(ok.length * 64).toLocaleString('en-US')} 张 NPU 全部降频到 ${pct(cur.freq)}，所有 rank 一起变慢，不是个别节点掉队。判定为集群劣化：隔离节点解决不了，需要把 ${j.name} 迁走`
-                : `集群劣化检测：超节点 ${j.sn} 可用算力只剩 ${pct(cap)}（${ok.length}/${cur.racks.length} 柜可用），不是个别节点的问题。判定为集群劣化：需要把 ${j.name} 迁走`, { mech: 'D-DEGR', sn: j.sn });
+              this.log('action', j.id, cl.verdict === 'uniform'
+                ? `整体降频判定：${j.name} 每个 step 的耗时连续 ${fmtReal(MECH['D-DEGR'].real)}高于正常值。对超节点 ${j.sn} 的 ${num(cl.n)} 张 NPU 按频率聚类：只分出 1 类，中心 ${pct(g.center)}，最高和最低只差 ${Math.max(1, Math.round(cl.spread * 100))} 个点，没有掉队的卡。这是整体同步降频（所有卡一起降、降幅一样），${capped ? `和 POD-${pod.id} 正在执行的功率封顶对得上` : '原因在公共的供电或冷却上'}。不是个别节点的问题，隔离节点解决不了，需要把任务整体迁走`
+                : `集群劣化检测：超节点 ${j.sn} 可用算力只剩 ${pct(cap)}（${ok.length}/${cur.racks.length} 柜可用），不是个别节点的问题。判定为集群劣化：需要把 ${j.name} 迁走`,
+              { mech: 'D-DEGR', sn: j.sn, cluster: cl, ...(cl.verdict === 'uniform' ? { title: '聚类判定：整体同步降频' } : null) });
             });
             const tgt = this.findTarget(j, cap);
             if (tgt) {
@@ -458,7 +463,8 @@ export const workloadMethods = {
                 // 检查点是按固定间隔周期保存的（ReMAP：每 10 分钟一次）。倒换不会临时加存，只能回到最近一次保存的进度，那之后的 step 要重算
                 this.moveJob(j, tgt); j.state = 'migrating'; j.timer = j.total = ck.restore; this.hit('R-MIGRATE', true);
                 const rb = this.ckptRollback(j, ck); link.from = j.from;
-                this.log('action', j.id, `任务倒换：把 ${j.name} 从超节点 ${j.from} 倒换到 POD-${this.sns[tgt].pod} 的热备超节点 ${tgt}，在那里从检查点恢复`, { mech: 'R-MIGRATE', flow: 'done', ...link });
+                if (capped) pod.migKey = `R-MIGRATE|${j.id}`;
+                this.log('action', j.id, `任务倒换：停掉超节点 ${j.from} 上的 ${j.name}，在 POD-${this.sns[tgt].pod} 的热备超节点 ${tgt} 重新拉起${capped ? `。故障的 UPS 要等现场更换，限频短时间内解除不了，原地等不划算；POD-${this.sns[tgt].pod} 是另一个供电域，不受这次限频影响` : ''}`, { mech: 'R-MIGRATE', flow: 'done', ...link });
                 this.log('action', j.id, `CKPT 回滚：在超节点 ${tgt} 回到最近一次检查点。${ckptWords(ck, rb)}`, { mech: 'R-CKPT', flow: 'run', ...link });
               } else {
                 j.state = 'scaling'; j.timer = j.total = 60;   // 推理副本在目标超节点拉起约 1 分钟（假设）
@@ -531,8 +537,10 @@ export const workloadMethods = {
       // 同步训练：每个 step 等最慢的 rank（降频的机柜、亚健康的核、互联带宽）
       j.speed = minF * slowF * cur.net;
       j.thr = active ? j.speed * Math.min(j.width, ok.length / rs.length) : 0;
+      let saving = false;   // 这一步是不是花在周期保存上
       if (j.state === 'running') {
         if (j.saving > 0) {
+          saving = true;
           j.saving -= dt;
           if (j.saving <= 0) {
             if (ck.durable > 0) { if (j.pend) this.settlePending(j, false); j.pend = { step: j.step, clean: !j.dirty, at: this.t + ck.durable }; }
@@ -553,11 +561,13 @@ export const workloadMethods = {
           }
         }
       }
-      if (this.ep.state !== 'none') j.ideal += STEP_RATE * dt;
-      if (j.state === 'running' && j.speed > 0.05) j.stime = 100 / j.speed;   // 每个 step 的耗时（正常 = 100%）；停顿期间保持上一个值
+      if (this.ep.state !== 'none' && !saving) j.ideal += STEP_RATE * dt;   // 周期保存的那几秒，不出故障时同样要停，不算落后
+      if (j.state === 'running' && j.speed > 0.05) j.stime = STEP_SEC / j.speed;   // 每个 step 的耗时（秒）；停顿期间保持上一个值
+      // 任务所处的阶段，画曲线时用来分段：0 正常，1 降速，2 故障处理中，3 加载检查点（或等待重新拉起），4 重算
+      j.phase = j.state === 'running' ? (j.redo > 0 ? 4 : j.thr < 0.9 ? 1 : 0) : j.state === 'incident' ? 2 : 3;
       if (j.step > j.hw || this.ep.state === 'none') j.hw = j.step;   // 曲线上画的进度：已经达到过的最远位置。回滚时不往回掉，加载和重算期间走平，重算完接着上升
       j.value = j.thr * j.base;
-      j.loss = 1.6 + 6 * Math.exp(-j.step / 4000) + (j.dirty ? Math.min(3, 0.012 * (j.step - j.dirty.step)) : 0);
+      j.loss = 1.6 + 6 * Math.exp(-j.step / 1000) + (j.dirty ? Math.min(3, 0.012 * (j.step - j.dirty.step)) : 0);
     } else {
       const active = j.state === 'running' || j.state === 'scaling' || j.state === 'incident';
       const alive = Math.max(0, j.width - (j.state === 'incident' ? 0 : deadNodes / NODES_PER_SN));
@@ -579,15 +589,17 @@ export const workloadMethods = {
     // 吞吐降级 / 恢复事件
     if (j.state === 'running' && j.thr < 0.9) {
       j.degT += dt;
-      if (j.degT > 1 && !j.degLogged) {
+      // 功率封顶还在往下压频率时先不报，等它稳住（最多等 6 秒），这样报出来的数和后面看到的一致
+      const settling = pod.capFreq < 0.98 && pod.feeds > 0 && !pod.capOK && j.degT < 6;
+      if (j.degT > 1 && !settling && !j.degLogged) {
         j.degLogged = true;
         // 业务监控发现业务变慢（每个 POD 只把第一条记为"监控发现"，避免同一原因刷出一排）
         const seen = (this.ep.sla ||= new Set()), first = !seen.has(pod.id); seen.add(pod.id);
         if (first) this.hit('D-SLA', true);
-        const capped = pod.capFreq < 0.98 && pod.feeds > 0, k = j.speed > 0.05 ? (1 / j.speed).toFixed(1) : '';
+        const capped = pod.capFreq < 0.98 && pod.feeds > 0, k = j.speed > 0.05 ? (STEP_SEC / j.speed).toFixed(1) : '';
         // 训练：NPU 降频 → 每个 step 的耗时变长 → 训练进度曲线的斜率变平
         this.log('impact', j.id, train && slowF < 1 ? `训练变慢：${j.name} 每个 step 的耗时变长：有 rank 掉队，同步训练全任务都在等它`
-          : train ? `训练变慢：${capped ? `NPU 被限频到 ${pct(pod.capFreq)}，` : ''}${j.name} 每个 step 的耗时变成原来的 ${k} 倍，训练进度曲线变平`
+          : train ? `训练变慢：${capped ? `NPU 被限频到 ${pct(pod.capFreq)}，` : ''}${j.name} 是同步训练，所有 rank 一起变慢：每个 step 的耗时从 ${STEP_SEC.toFixed(1)} 秒变成 ${k} 秒`
             : `服务变慢：${j.name} 处理能力降到 ${pct(j.thr)}，时延上升${capped ? `。NPU 被限频到 ${pct(pod.capFreq)}` : ''}`, first ? { mech: 'D-SLA', title: train ? '训练变慢' : '服务变慢', cls: 'impact', sn: j.sn } : null);
       }
     } else if (j.state === 'running' && j.thr >= 0.92) {
@@ -613,6 +625,20 @@ export const workloadMethods = {
 
   // ---------------- 机柜内各单元的状态（3D 内部视图与详情面板用）----------------
   // 返回 8 个节点，每个节点 8 个 NPU：st = ok / standby / off / fault / slow / sdc / iso
+  // 超节点里每张 NPU 实测到的频率（占额定的比例），按 柜 → 节点 → 卡 排列；掉电或节点已被隔离的是 NaN
+  npuFreqs(sn) {
+    const out = new Float32Array(sn.racks.length * 64).fill(NaN), seq = (+sn.pod - 1) * 4 + (+sn.k - 1);   // seq：超节点的序号，让每张卡有自己固定的个体差异
+    sn.racks.forEach((r, ri) => {
+      this.rackUnits(r).forEach((nd, n) => { if (nd.iso) return; nd.npu.forEach((x, k) => { const i = ri * 64 + n * 8 + k; if (x.freq > 0) out[i] = measuredFreq(x.freq, seq * 1024 + i); }); });
+    });
+    return out;
+  },
+  /** 对一个超节点的 NPU 频率聚类。返回聚类结果，带上每张卡的频率（画图用）。 */
+  clusterOf(sn) {
+    const now = this.npuFreqs(sn), seq = (+sn.pod - 1) * 4 + (+sn.k - 1);
+    return { ...clusterFreq(now), now, base: Float32Array.from(now, (_, i) => measuredFreq(1, seq * 1024 + i)), sn: sn.id };   // base：不限频时这张卡的频率，画图时作对照
+  },
+
   rackUnits(r) {
     const sn = this.sns[r.sn], alive = r.powered && !r.fault && !r.off, base = r.idx * 8;
     const def = !alive ? 'off' : r.limit < 0.97 ? 'warn' : r.util < 0.05 ? 'standby' : 'ok';

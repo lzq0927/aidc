@@ -498,7 +498,7 @@ export class Sim {
       this.edge(`feed1_${p}`, feeds.length === 1,
         () => {
           feeds[0].tk = this.t; this.hit('P-2N', true); this.hit('P-PSU', true);
-          this.log('action', feeds[0].id, `电源框切换：${lost} 路失电，POD-${p} 的机柜电源框自动切到 ${feeds[0].side} 路，IT 不断电。UPS-${feeds[0].side} 独自带全部负载，负载率 ${pct(loadK / 2)} → ${pct(loadK)}`
+          this.log('action', feeds[0].id, `电源框切换：机柜电源框里 A、B 两路电源模块平时各带一半负载。${lost} 路失电后，${feeds[0].side} 路的电源模块立即带满，IT 不断电。UPS-${feeds[0].side} 独自带 POD-${p} 的全部负载，负载率 ${pct(loadK / 2)} → ${pct(loadK)}`
             + (loadK > 1 ? `，超过额定容量：靠短时过载能力最多撑 ${fmtReal(loadK <= 1.25 ? 600 : 60)}，超时会跳闸${this.on('I-PCAP') ? '' : '。功率封顶已关闭，没有机制把负载降下来'}` : ''), { mech: 'P-PSU' });
         },
         () => feeds.length === 2 && this.log('recover', pod.upss[0].id, `POD-${p} 恢复 A/B 双路供电，每套 UPS 负载率回到 ${pct(loadK)}，2N 冗余恢复`));
@@ -525,7 +525,7 @@ export class Sim {
         if (need < pod.capFreq - 0.004) {
           pod.relT = 0; pod.capT += dt;
           if (pod.capFreq < 0.999 || pod.capT >= CAP_DETECT) {
-            if (pod.capFreq >= 0.999) this.log('action', (pod.capAt = hero()), `功率封顶启动：UPS-${feeds[0].side} 过载，功率封顶控制器向 POD-${p} 的 ${num(pod.racks.length * NPU_PER_RACK)} 张 NPU 卡下发限频，目标频率 ${pct(need)}，把负载压回额定以内`, { mech: 'I-PCAP', flow: 'run' });
+            if (pod.capFreq >= 0.999) this.log('action', (pod.capAt = hero()), `功率封顶启动：UPS-${feeds[0].side} 过载，功率封顶控制器向 POD-${p} 的 ${num(pod.racks.length * NPU_PER_RACK)} 张 NPU 卡下发限频，把 UPS-${feeds[0].side} 的负载压回额定容量以内`, { mech: 'I-PCAP', flow: 'run' });
             pod.capFreq = Math.max(need, pod.capFreq - dt * CAP_DOWN);
           }
         } else {
@@ -534,13 +534,15 @@ export class Sim {
         }
       }
       // 封顶到位：NPU 频率降到目标值，UPS 负载回到额定以内
+      // 频率在目标值上稳住 2 秒才算到位，这样报出来的数和后面看到的一致
+      pod.capStable = pod.capFreq < 0.98 && Math.abs(pod.capFreq - need) < 0.004 ? (pod.capStable || 0) + dt : 0;
       if (pod.capFreq >= 0.98 || !feeds.length) pod.capOK = false;
-      else if (!pod.capOK && !over && Math.abs(pod.capFreq - need) < 0.02) {
+      else if (!pod.capOK && !over && pod.capStable >= 2) {
         pod.capOK = true; this.hit('I-PCAP', true);
-        this.log('action', pod.capAt || pod.racks[0].id, `功率封顶到位：NPU 频率降到 ${pct(pod.capFreq)}，UPS-${feeds[0].side} 负载率回到 ${pct(loadK)}，不再过载`, { mech: 'I-PCAP', flow: 'done' });
+        this.log('action', pod.capAt || pod.racks[0].id, `功率封顶到位：POD-${p} 的 NPU 频率稳定在 ${pct(pod.capFreq)}，UPS-${feeds[0].side} 负载率回到 ${pct(loadK)}，不再过载`, { mech: 'I-PCAP', flow: 'done' });
       }
       this.edge(`capoff_${p}`, pod.capFreq < 0.98 && feeds.length > 0, null,
-        () => feeds.length > 0 && this.log('recover', pod.racks[0].id, `功率封顶解除：POD-${p} 负载降到单路 UPS 容量以内（${feeds.length === 1 ? `UPS-${feeds[0].side} 负载率 ${pct(loadK)}` : '双路供电已恢复'}），NPU 恢复满频，留在本 POD 的业务恢复正常速度`));
+        () => feeds.length > 0 && this.log('recover', pod.racks[0].id, `功率封顶解除：POD-${p} 负载降到单路 UPS 容量以内（${feeds.length === 1 ? `UPS-${feeds[0].side} 负载率 ${pct(loadK)}` : '双路供电已恢复'}），NPU 恢复满频，留在本 POD 的业务恢复正常速度`, pod.migKey ? { join: pod.migKey } : null));
     }
   }
 
@@ -819,7 +821,7 @@ export class Sim {
         put('temp_' + sn.id, sn.temp);
         put('flow_' + sn.id, sn.cdu.flow * 100);
       }
-      for (const j of this.jobs) { put('thr_' + j.id, j.thr * 100); if (j.kind === 'train') { put('loss_' + j.id, j.loss + (Math.random() - 0.5) * 0.05); put('step_' + j.id, j.step); put('ideal_' + j.id, j.ideal); put('prog_' + j.id, j.hw); put('stime_' + j.id, j.stime); } else { put('lat_' + j.id, j.latency); put('err_' + j.id, j.errRate * 100); } }
+      for (const j of this.jobs) { put('thr_' + j.id, j.thr * 100); if (j.kind === 'train') { put('loss_' + j.id, j.loss + (Math.random() - 0.5) * 0.05); put('step_' + j.id, j.step); put('ideal_' + j.id, j.ideal); put('prog_' + j.id, j.hw); put('stime_' + j.id, j.state === 'running' ? j.stime * (1 + (Math.random() - 0.5) * 0.024) : NaN); put('ph_' + j.id, j.phase || 0); } else { put('lat_' + j.id, j.latency); put('err_' + j.id, j.errRate * 100); } }
       put('sla', k.sla * 100);
       put('it', this.itPower / 1000);
       if (h.t.length > HIST_MAX) { h.t.splice(0, 500); for (const key in h.data) h.data[key].splice(0, 500); }

@@ -10,13 +10,14 @@
 //   story  不属于任何机制的一步，值是标题；cls 指定它的分类
 //   title  覆盖机制短名的标题
 //   hide   不讲
-import { MECH, MODE } from '../data/library.ts';
+import { MECH, MODE, fmtReal } from '../data/library.ts';
+import { STEP_SEC } from './workload.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type StepClass = 'fault' | 'detect' | 'protect' | 'degrade' | 'impact' | 'recover' | 'result';
 export interface Step {
   id: string; t: number; t1?: number; cls: StepClass; stage: string; title: string; desc: string; res?: string;
-  comp: string | null; mech?: string | null; st: 'fault' | 'ok-fault' | 'run' | 'ok' | 'fail';
+  comp: string | null; mech?: string | null; cluster?: unknown; st: 'fault' | 'ok-fault' | 'run' | 'ok' | 'fail';
   job?: string | null; from?: string; to?: string; sn?: string; parts?: string[]; chart?: string | null;
 }
 const INC_MECH = new Set(['D-HARD', 'R-REPLAY', 'R-PROCESS', 'R-ELASTIC', 'R-CKPT', 'R-MANUAL', 'R-SDC', 'I-LB', 'R-MIGRATE']);   // 恢复阶梯里的这些步骤由 incident 记录给出，事件里不带 flow 的不重复算
@@ -46,6 +47,9 @@ const INC_TEXT: Record<string, (inc: any, x: any) => string> = {
 // 步骤说明里去掉事件开头和标题重复的短标签（"功率封顶启动：…"）
 const body = (msg: string) => msg.replace(/^[^：。，；（]{2,10}：/, '');
 
+// 和不出故障相比，训练进度落后了多少（折成时间）
+const behind = (j: any) => { const sec = (j.ideal - j.step) * STEP_SEC; return sec >= 30 ? `；和不出故障相比，进度一共落后约 ${fmtReal(Math.round(sec / 10) * 10)}` : ''; };
+
 export function buildSteps(sim: any): Step[] {
   const ep = sim.ep, out: Step[] = [];
   if (ep.state === 'none') return out;
@@ -70,7 +74,7 @@ export function buildSteps(sim: any): Step[] {
     if (old && old.st === 'run') { if (e.flow !== 'run') { old.st = e.ok === false ? 'fail' : 'ok'; old.t1 = t; old.res = body(e.msg); } continue; }
     if (old && e.flow !== 'run') continue;
     const cls: StepClass = e.cls || clsOf(e.mech);
-    const s: Step = { id: 'e' + e.id, t, cls, stage: CLS_NAME[cls], title: e.title || SHORT[e.mech] || MECH[e.mech].name, desc: body(e.msg), comp: e.comp, mech: e.mech, st: e.flow === 'run' ? 'run' : e.ok === false ? 'fail' : 'ok', from: e.from, to: e.to, sn: e.sn };
+    const s: Step = { id: 'e' + e.id, t, cls, stage: CLS_NAME[cls], title: e.title || SHORT[e.mech] || MECH[e.mech].name, desc: body(e.msg), comp: e.comp, mech: e.mech, st: e.flow === 'run' ? 'run' : e.ok === false ? 'fail' : 'ok', from: e.from, to: e.to, sn: e.sn, cluster: e.cluster };
     byKey.set(k, s); out.push(s);
   }
   // 恢复阶梯：每一级一步，带成功 / 失败
@@ -94,7 +98,7 @@ export function buildSteps(sim: any): Step[] {
     const hero = [...out].reverse().map((s) => sim.jobs.find((j: any) => j.id === (s.job || s.comp))).find(Boolean);
     out.push({
       id: 'result', t, cls: 'result', stage: '结果', title: ep.hit ? '业务恢复' : '业务无感', st: 'ok', comp: null, job: hero ? hero.id : null,
-      desc: (ep.hit ? (hero ? `${hero.name} 在超节点 ${hero.sn} 正常运行${hero.kind === 'train' ? '，训练速度恢复' : ''}。` : '全部业务回到 SLA 以内。') : '业务全程没有受影响。')
+      desc: (ep.hit ? (hero ? `${hero.name} 在超节点 ${hero.sn} 正常运行${hero.kind === 'train' ? `，训练速度恢复${behind(hero)}` : ''}。` : '全部业务回到 SLA 以内。') : '业务全程没有受影响。')
         + (ep.state === 'recovered' ? '故障已消除，冗余恢复。' : kinds.length && kinds.every((k) => k === 'utility') ? '市电没有恢复，园区由柴发持续供电。' : '故障件保持隔离，系统在降级冗余下运行，等待更换。'),
     });
   }
