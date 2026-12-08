@@ -4,6 +4,7 @@ AI 数据中心的 3D 数字孪生、故障注入仿真和 2D 设计仿真工作
 
 - 设计文档：[docs/design](docs/design/README.md)
 - 实施进度：[docs/design/08 第 6 节](docs/design/08-验证与实施计划.md)
+- 备份卡策略：[交互报告](public/reports/spare-cards/index.html) · [复核记录](reports/spare-cards/REVIEW.md) · [计算与维护](reports/spare-cards/README.md)
 
 ## 运行
 
@@ -18,6 +19,8 @@ npm run dev
 ```
 
 打开终端里显示的地址。顶栏"设计工作台"进入 2D 工作台，也可以直接打开 `#/workbench/net`。
+
+备份卡策略报告位于 `/reports/spare-cards/index.html`，构建时随 `public/` 一起复制。也可直接打开该 HTML 离线阅读、切换配置、下载内嵌的数据和复算脚本。修改报告源文件后运行 `npm run report:build`，用 `npm run report:test` 校验（需 Python 3，无第三方 Python 依赖）。
 
 ## 检查
 

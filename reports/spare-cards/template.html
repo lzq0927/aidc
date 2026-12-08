@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="499,712张主训练卡的备卡策略复核：日窗精确概率、年度解析界限、配置比较和成本敏感性。">
+  <meta name="color-scheme" content="light">
+  <title>备份卡策略分析报告 · AIDC</title>
+  <style>@@STYLE@@</style>
+</head>
+<body>
+<a class="skip" href="#main">跳至正文</a>
+<header class="mast">
+  <div class="wrap topbar"><a class="brand" href="../../../">AIDC<span>可靠性研究</span></a><span class="edition">RESEARCH NOTE 01 · 2026.12.08</span><button class="button ghost" id="print">打印 / 保存 PDF <span aria-hidden="true">↗</span></button></div>
+  <div class="wrap hero">
+    <div><div class="eyebrow">CAPACITY × RELIABILITY</div><h1>备份卡策略<br>分析报告<span class="title-dot">.</span></h1><p class="lead">同一个 99.9% 目标，<br>一天与一年，需要不同的库存。</p><p class="hero-note">固定主训练卡规模，从独立故障出发，比较本域备卡的保障能力、成本与技术边界。</p></div>
+    <div class="hero-conclusion"><div class="small-label">4K 域 / 全年无短缺目标 ≥99.9%</div><div class="hero-number">56<span>张 / 域</span></div><div class="hero-rule"></div><p><strong>7 组 × 8 张</strong>，是既定模型下已证明的最小统一配置。</p><div class="hero-stats"><div><b>6,832</b><span>全群备卡 / 122 个域</span></div><div><b>1.367<span>%</span></b><span>备卡 ÷ 主训练卡</span></div></div><p class="hero-foot">48 张满足日目标；年度满足率仅在 98.1914%～98.3049% 之间。</p></div>
+  </div>
+  <div class="wrap assumptions-strip"><span><i></i>499,712 张主卡</span><span>约 40 次单卡故障 / 天</span><span>8 卡整组占用 24 小时</span><span>备卡另配 · 本域使用</span></div>
+</header>
+<nav class="nav" aria-label="报告目录"><div class="wrap"><a href="#review">复核结论</a><a href="#explorer">配置对比</a><a href="#risk">概率与证明</a><a href="#strategy">降本与敏感性</a><a href="#model">模型与推导</a><a href="#validation">落地验证</a></div></nav>
+<main class="wrap" id="main">
+  <noscript><div class="notice">当前为离线静态阅读模式。默认配置、全部数据表与推导均可阅读；启用 JavaScript 后可切换规模、库存并导出数据。</div></noscript>
+  <section class="review" id="review">
+    <div class="review-title"><span class="check-mark" aria-hidden="true">✓</span><div><div class="eyebrow">REVIEW RESULT</div><h2>核心结论成立，适用条件要一起读。</h2></div></div>
+    <p>六档规模的日窗概率、年度界限和最小组数均经独立复算一致。56 张的结论依赖<strong>独立泊松故障、固定归还时间、合格亲和组</strong>，不是对实际训练可用度的承诺。</p>
+    <div class="review-items"><p><span>01 / 复现已补齐</span>原附件只有 HTML，引用的计算脚本未附带。本版附公式、脚本、数据与自动校验。</p><p><span>02 / 口径已修正</span>最小组数函数显式包含域数 M；将维修窗口 T 与保障时间 H 分开标注。</p><p><span>03 / 证据已标明</span>故障率、归还周期来自原报告假设，未提供现场观测；4K 表示共享域，不是已核验的硬件规格。</p></div>
+  </section>
+
+  <section class="section" id="explorer">
+    <div class="section-head"><div><span class="section-index">01 / 配置对比</span><h2>域越大，共享库存越充分。</h2><p>保持主训练卡总量不变，比较两种保障时间下的最小统一配置。</p></div><span class="data-label">主卡固定 · 备卡另配</span></div>
+    <div class="explorer">
+      <aside class="config">
+        <label class="field-label" for="size">每域主训练卡数</label><select id="size">@@SIZE_OPTIONS@@</select>
+        <div class="field-label" id="horizon-label">保障时间 · 全群目标 99.9%</div><div class="seg" role="group" aria-labelledby="horizon-label"><button data-horizon="day" aria-pressed="false">连续 24 小时</button><button data-horizon="year" aria-pressed="true">连续 365 天</button></div>
+        <div class="stock-heading"><label class="field-label" for="stock">试算每域库存</label><button class="text-button" id="reset-stock">回到最小配置</button></div>
+        <div class="stepper"><button id="less-stock" aria-label="减少一组备卡">−</button><output id="stock" for="size">7<span>组 × 8 张</span></output><button id="more-stock" aria-label="增加一组备卡">＋</button></div>
+        <p class="config-note">每次调整一整组。仅比较库存保障，未计入共因故障、激活失败或备卡自身失效。</p>
+        <div class="scope"><span>统计范围</span><b id="domain-count">122 个独立本域</b><p>从稳态开始，允许观察前已有占备；全程需求超过库存即记为短缺。</p></div>
+      </aside>
+      <div class="results">
+        <div class="metrics" aria-live="polite" aria-atomic="true"><div><span>单域备卡</span><b id="live-domain">56<small> 张</small></b></div><div><span>全群备卡</span><b id="live-total">6,832<small> 张</small></b></div><div><span>备卡 / 主卡</span><b id="live-ratio">1.367<small>%</small></b></div></div>
+        <div class="proof" id="proof" data-status="pass" role="status"><b id="proof-title">已证明达标 · 最小配置</b><p id="proof-detail">全年满足率下界 99.915342% ≥ 99.9%；少一组的上界 98.304878% &lt; 99.9%。</p></div>
+        <p class="budget-note" id="budget-note">当前含备卡的物理卡总量为 506,544 张；本规模从日目标升级至年度目标，最小库存增加 976 张（16.7%）。</p>
+        <div class="figure-head"><div><h3 id="scale-title">全群备卡总量</h3><p id="scale-subtitle">相同的 499,712 张主卡，不同的库存分散程度</p></div><div class="seg compact" aria-label="比较指标" role="group"><button data-metric="total" aria-pressed="true">全群总量</button><button data-metric="domain" aria-pressed="false">单域数量</button></div></div>
+        <div class="legend"><span><i class="key day"></i>24 小时目标</span><span><i class="key year"></i>全年目标</span><span class="legend-note">均为各规模的最小配置</span></div>
+        <figure class="scale-figure"><div id="scale-chart" class="scale-chart">@@SCALE_CHART@@</div><figcaption id="scale-caption">同一线性刻度 · 单位：张。点击任一档位可切换所选规模。</figcaption></figure>
+      </div>
+    </div>
+    <details class="data-details"><summary>查看六档规模的完整配置表</summary><div class="table-scroll"><table><caption>日与年度目标均为全群全程无短缺概率 ≥99.9%。库存占比的分母为主训练卡数。</caption><thead><tr><th scope="col">主卡 / 域</th><th scope="col">域数</th><th scope="col">日 · 备卡 / 域</th><th scope="col">日 · 全群备卡</th><th scope="col">日 · 占比</th><th scope="col">年 · 备卡 / 域</th><th scope="col">年 · 全群备卡</th><th scope="col">年 · 占比</th></tr></thead><tbody>@@SCALE_ROWS@@</tbody></table></div></details>
+  </section>
+
+  <section class="section" id="risk">
+    <div class="section-head"><div><span class="section-index">02 / 概率与证明</span><h2>把接近 100% 的差异，放到风险尺度上看。</h2><p>满足率越高，短缺风险越低。下图用对数轴显示“至少一次短缺”的概率。</p></div><span class="data-label" id="risk-scope">4,096 卡域 · 全年</span></div>
+    <div class="risk-layout"><div class="risk-main"><div class="risk-key"><span><i class="interval-key"></i><span id="interval-label">年度风险的解析上下界</span></span><span><i class="target-key"></i>目标上限 0.1%</span></div><figure><div id="risk-chart" class="risk-chart">@@RISK_CHART@@</div><figcaption id="risk-caption">区间整体位于目标线左侧才可保证达标；整体位于右侧可证明不足。该区间不是仿真置信区间，也不代表区间中点是精确概率。</figcaption></figure></div><aside class="risk-aside"><span class="eyebrow">如何读这张图</span><h3>先看边界，<br>再作配置判断。</h3><div class="decision-key"><span class="badge pass">已证明达标</span><p>风险上界 ≤ 0.1%</p><span class="badge fail">已证明不足</span><p>风险下界 &gt; 0.1%</p><span class="badge uncertain">界限不足以判定</span><p>区间跨越目标线，需进一步求解</p></div></aside></div>
+    <div class="table-scroll"><table id="risk-table"><caption id="risk-table-caption">4K 域的库存比较 · 年度概率使用解析界限</caption><thead><tr><th scope="col">单域库存</th><th scope="col">全群备卡</th><th scope="col">24 小时满足率</th><th scope="col">全年满足率区间</th><th scope="col">当前目标</th></tr></thead><tbody>@@RISK_ROWS@@</tbody></table></div>
+    <div class="time-explainer"><div><span class="eyebrow">三个不同的量</span><h3>时点、日窗、全年，<br>不能互相替代。</h3></div><ol><li><b>任意时点库存充足</b><span>只检查某一刻的占用量</span></li><li><b>连续 24 小时从未短缺</b><span>检查整段时间的最大占用</span></li><li><b>连续 365 天从未短缺</b><span>承受全年多轮极端到达</span></li></ol></div>
+    <p class="note">相邻日窗共享在修故障，不能直接用日满足率的 365 次方作年度精确值。若假设独立，0.999³⁶⁵ ≈ 69.41%，只用于说明风险累积；本报告用日窗联合界和上穿次数界计算年度范围。</p>
+  </section>
+
+  <section class="section" id="strategy">
+    <div class="section-head"><div><span class="section-index">03 / 降本与敏感性</span><h2>改变哪个参数，才真正减少库存？</h2><p>以 4K 域、全年 99.9% 为基准，每次只改变一个条件；各项收益不能直接相加。</p></div><span class="data-label">基线 6,832 张</span></div>
+    <div class="sensitivity-chart" aria-label="降本方案的库存与相对节省">@@SENSITIVITY@@</div>
+    <div class="strategy-notes"><div><span class="small-label">改善占备周期</span><h3>计时到“可重新分配”。</h3><p>缩短恢复停顿，不等于缩短备卡占用。T 包含检测、隔离、维修、重新准入的完整周期；收益存在整数台阶。</p></div><div><span class="small-label">缩小替换粒度</span><h3>健康卡需要真正归还。</h3><p>若坏卡占用 T、其余 7 张仅占用 τ，平均占用为 Λ(T + 7τ)。峰值需求要重新建模，不能直接用平均值决定库存。</p></div><div><span class="small-label">回收空闲产能</span><h3>可抢占任务提高利用率。</h3><p>平均占备约 320 张，6,832 张库存中平均约 95.3% 未被维修占用。运行可抢占作业可以改善利用率，物理库存仍需保留。</p></div></div>
+    <div class="stress-box"><div><span class="eyebrow">ASSUMPTION STRESS TEST</span><h3>56 张的余量，能覆盖多大的输入变化？</h3><p>保持每域 56 张不变，单独改变故障率或占备周期。</p></div><div class="table-scroll"><table><thead><tr><th scope="col">场景</th><th scope="col">56 张 · 全年满足率区间</th><th scope="col">达标所需最小库存 / 域</th></tr></thead><tbody>@@STRESS_ROWS@@</tbody></table></div><p class="note">故障率增加 25% 时，56 张可证明不足，需增至 64 张。规划前应校准现场故障率与完整占备周期；这些扰动场景同样使用固定归还、独立故障假设。</p></div>
+  </section>
+
+  <section class="section" id="model">
+    <div class="section-head"><div><span class="section-index">04 / 模型与推导</span><h2>把结论追溯到输入和公式。</h2><p>以下“可证明”均指本模型内的解析界限；数值由标准库双精度浮点复算，显示值经过四舍五入。</p></div><span class="data-label">无仿真拟合 · 可离线复算</span></div>
+    <div class="model-grid"><dl><div><dt>N · 主卡总数</dt><dd>499,712 张；六档规模均为满配</dd></div><div><dt>K · 本域主卡</dt><dd>128～4,096 张；M = N/K 个域</dd></div><div><dt>λ₀ · 单卡故障率</dt><dd>40 / 500,000 = 0.00008 次 / 卡 / 天</dd></div><div><dt>g · 占备粒度</dt><dd>每次独立故障占用一组 8 张</dd></div></dl><dl><div><dt>T · 完整占备时间</dt><dd>固定 1 天，并行归还、无排队</dd></div><div><dt>H · 保障时间</dt><dd>1 天或 365 天，稳态起始</dd></div><div><dt>p · 全群目标</dt><dd>所有域在整个 H 内无短缺 ≥99.9%</dd></div><div><dt>有效库存</dt><dd>每域统一组数、亲和可用、不跨域借卡</dd></div></dl></div>
+    <p class="note">4K 是本报告用于比较的抽象共享域规模。仓库的 Atlas 950 基础形态是 1,024 卡；合并为更大共享域是否具备通信、调度与故障隔离能力，需要另行验证。</p>
+    <div class="formula prominent">B<sub>total</sub> = (N/K) · g · s* (μ, H/T, M, p)<span>μ = λ₀KT。全群目标还取决于域数 M，不能只用单域负载 μ 推出全群最小库存。</span></div>
+    <details><summary>01 · 连续需求与精确 T 窗口公式</summary><div class="detail-body"><p>单域到达过程 A 为泊松过程，λ = Kλ₀。X(t) = A(t) − A(t−T) 是未受容量截断的占备需求；有 s 组时，X(t) &gt; s 即短缺。单一时点 X(t) ~ Poisson(μ)，全程事件由 max X(t) 决定。</p><div class="formula">p<sub>i</sub> = e<sup>−μ</sup>μ<sup>i</sup>/i!； u<sub>s</sub> = Σ<sub>i&gt;s</sub>p<sub>i</sub><br>q<sub>s</sub>(μ) = 2u<sub>s</sub> − u<sub>s</sub>² + Σ<sub>0≤i,j≤s; i+j≥s+1</sub> p<sub>i</sub>p<sub>j</sub> C(i+j,s+1)/C(i+j,i)<br>P<sub>T</sub> = [1−q<sub>s</sub>(μ)]<sup>M</sup></div><p>初始在修 i 组和新增 j 次到达独立，且都服从 Poisson(μ)。2u−u² 计入端点越界；求和项用随机路径反射计数处理“端点安全、中途越界”。此精确式仅直接适用于 <strong>H=T</strong>。在 6/12 小时归还的敏感性场景中，导出的 window_safe 是对应的 6/12 小时窗口（H=T），不能标成 24 小时概率。</p></div></details>
+    <details><summary>02 · 年度下界与独立窗口上界</summary><div class="detail-body"><p>令 C 为 [0,H] 内从 s 组上穿至 s+1 组的次数。稳态上穿强度 ν 精确可算，但不假设 C 本身服从泊松分布。</p><div class="formula">ν = Mλp<sub>s</sub>； q₀ = 1−(1−u<sub>s</sub>)<sup>M</sup>； m = E[C] = Hν<br>P<sub>H</sub> ≥ max{0, 1−⌈H/T⌉(1−P<sub>T</sub>), 1−q₀−Hν}<br>P<sub>H</sub> ≤ P<sub>T</sub><sup>⌊(H/T+1)/2⌋</sup> <span>H≥T。基线 H=365、T=1 时，独立窗口数为 183。</span></div><p>下界分别来自日窗联合界和“初始缺口 + 期内上穿”的一阶矩界。上界选取 0、2T、4T… 开始的完整 T 窗口，所依赖的过去 T 与当前 T 的到达区间不重叠。</p></div></details>
+    <details><summary>03 · 补齐年度二阶上穿界的完整推导</summary><div class="detail-body"><p>对同域相隔 0&lt;t&lt;T 的两次指定到达，令其余到达分别落在 (−T,t−T]、(t−T,0)、(0,t) 三段，计数为 B、A、D。两次都上穿要求 B+A=s、A+D+1=s。因此 A=c，B=s−c，D=s−c−1，其中 0≤c&lt;s。</p><div class="formula">J(t) = e<sup>−λ(T+t)</sup> Σ<sub>c=0…s−1</sub> [λ(T−t)]<sup>c</sup>(λt)<sup>2s−2c−1</sup> / [c!(s−c)!(s−c−1)!]<br>E[C(C−1)]/2 = m²/2 + Mλ² ∫₀ᵀ (H−t)[J(t)−p<sub>s</sub>²] dt</div><p>相隔 t≥T 或跨域的两次到达独立。对相邻事件，用 e<sup>−λt</sup>≤1 将 J(t) 放大，再按 Beta 积分逐项求出解析上界。保留 (H−t) 因子并减去已计入的独立重叠项，得到：</p><div class="formula">W = m²/2 − M(λp<sub>s</sub>)²(HT−T²/2)<br>+ Mλe<sup>−μ</sup> Σ<sub>c=0…s−1</sub> μ<sup>2s−c</sup>(2s−2c−1)! / [(s−c)!(s−c−1)!(2s−c)!]<br>· [H−T(2s−2c)/(2s−c+1)]<br>P<sub>H</sub> ≤ min{P<sub>T</sub><sup>⌊(H/T+1)/2⌋</sup>, 1−max(0,m−W)}</div><p>最后一步使用 Bonferroni 不等式 P(C≥1)≥m−W；即使遗漏初始缺口，它仍给出合法的安全概率上界。512 卡域、4 组时，m≈0.001642640318，W≈0.000015073965，全年满足率上界约 99.837243%，可证明不足。</p></div></details>
+    <details><summary>04 · 最小组数的必要性与充分性</summary><div class="detail-body"><p>库存增加时满足率单调提高。若 s 组的下界≥99.9%，且 s−1 组的上界&lt;99.9%，即可证明 s 为最小统一配置。若两界跨越目标，只能标记“未判定”，不能将首个下界达标值直接称为精确最小值。</p><div class="table-scroll"><table><thead><tr><th>主卡 / 域</th><th>所选组数</th><th>所选 · 年度下界</th><th>少一组 · 年度上界</th><th>结论</th></tr></thead><tbody>@@PROOF_ROWS@@</tbody></table></div><p>当 μ 很小时，q<sub>s</sub>(μ) ~ (s+2)μ<sup>s+1</sup>/(s+1)!。这解释库存整数台阶，但主表使用完整公式，不用渐近式代替计算。</p></div></details>
+    <details><summary>05 · 固定归还时间为何不能直接套出生死亡链？</summary><div class="detail-body"><p>只记录占用组数 X(t) 不构成普通连续时间马尔科夫链，下一次归还还取决于每组剩余占用时间。应记录完整剩余时间或做事件仿真。将固定 24 小时替换为均值 24 小时的指数分布，会改变全程风险，不能作为等价模型。</p></div></details>
+  </section>
+
+  <section class="section" id="validation">
+    <div class="section-head"><div><span class="section-index">05 / 从模型走向实施</span><h2>库存足够，只是恢复链条的第一步。</h2><p>恢复成功率、激活时延和训练产出需要各自的证据，不能用库存概率代替。</p></div></div>
+    <div class="validation-grid"><div><span class="validation-number">1</span><h3>校准占备输入</h3><p>记录域、故障时间、实际占用组数、健康卡释放与整组归还时间、维修并发和共因标签。</p><b>验证 λ、g、T 及尾部</b></div><div><span class="validation-number">2</span><h3>验证可兑现库存</h3><p>按可调度的合格 8 卡组计数；覆盖亲和性碎片、备卡故障、交换机与供电共因失效。</p><b>验证有效组数与隔离边界</b></div><div><span class="validation-number">3</span><h3>验收恢复后的产出</h3><p>在故障突发、可抢占作业满载和网络拥塞下测量激活 P99/P99.9、step 时间与收敛一致性。</p><b>验证时延、MFU 与任务结果</b></div></div>
+    <p class="note">如果归还时间存在长尾或维修排队，需用真实持有时间与并发约束重新计算连续窗口风险。零次仿真短缺不代表零风险；可采用重要性抽样或条件抽样验证稀有事件。</p>
+    <details><summary>恢复链条与共享备份池的技术边界</summary><div class="detail-body"><div class="table-scroll"><table class="boundary-table"><caption>下列条件不在独立卡级库存模型的保障范围内，应单独验证。</caption><thead><tr><th scope="col">问题</th><th scope="col">对库存结论的影响</th><th scope="col">需要验证的能力</th></tr></thead><tbody>
+      <tr><th scope="row">亲和性碎片</th><td>56 张空闲卡不一定能组成 7 个合格 8 卡组。</td><td>按满足 TP/EP 映射和通信路径约束的可调度组计数。</td></tr>
+      <tr><th scope="row">整域共因故障</th><td>交换机、供电或控制面可能让主卡和本域备卡同时不可达。</td><td>验证独立故障域、双路径及跨域恢复，不能仅增加同域卡数。</td></tr>
+      <tr><th scope="row">跨域共享</th><td>两域池化收益以可互借、通信等价为前提；同时失效未计入。</td><td>验证跨域状态获取、带宽与训练 SLO，保持训练故障隔离边界。</td></tr>
+      <tr><th scope="row">抢占与激活长尾</th><td>有库存但无法及时交付，仍会造成恢复停顿。</td><td>计入抢占退出、环境复位、状态就绪和通信恢复，按实际关键路径测量 P99/P99.9。</td></tr>
+      <tr><th scope="row">备卡健康与维修排队</th><td>名义库存大于合格库存，实际占备可能超过固定 24 小时。</td><td>持续准入、巡检、补充；记录完整归还分布和维修并发限制。</td></tr>
+      <tr><th scope="row">恢复后吞吐</th><td>作业重启不等于训练产出恢复。</td><td>验证恢复后的 MFU、step 时间分位数与收敛一致性。</td></tr>
+    </tbody></table></div><p>保持主训练卡数不变、本域即时替换且不能借卡时，物理备用库存不能为零。可抢占作业能减少专用闲置产能；减少物理库存则需要缩小替换粒度、共享借卡或弹性缩容，并重新核算吞吐和恢复代价。</p></div></details>
+    <div class="reproduce"><div><span class="eyebrow">REPRODUCIBLE BY DESIGN</span><h3>每个数字，都可以重新算一遍。</h3><p>本报告离线可读，无外部字体或 CDN。下载两份脚本放在同一目录，使用 Python 3 标准库复算。</p><code>python3 calculate.py --output data.json</code></div><div class="downloads"><a class="button" href="data.json" download id="download-data">完整数据 JSON <span aria-hidden="true">↓</span></a><button class="button" id="download-csv">当前配置表 CSV <span aria-hidden="true">↓</span></button><a href="calculate.py" download>计算脚本 calculate.py ↗</a><a href="annual_bounds.py" download>二阶界限 annual_bounds.py ↗</a></div></div>
+  </section>
+</main>
+<footer class="wrap footer"><span>AIDC / 备份卡策略分析报告</span><p>复核版 · 2026.12.08 · 场景输入来自原报告假设，非厂商实测。<br>结论限于独立泊松、固定归还时间和均匀本域配置；不包含共因失效与恢复链条风险。</p><a href="#">回到顶部 ↑</a></footer>
+<script type="application/json" id="model-data">@@DATA@@</script>
+<script>@@SCRIPT@@</script>
+</body>
+</html>

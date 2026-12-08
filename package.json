@@ -8,6 +8,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run tests/unit",
     "test:regression": "vitest run tests/regression",
+    "report:build": "node reports/spare-cards/build.mjs",
+    "report:test": "python3 -m unittest discover -s tests/reports -v && node reports/spare-cards/build.mjs --check",
     "check": "tsc --noEmit && vitest run && vite build"
   },
   "keywords": [],
