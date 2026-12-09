@@ -6,12 +6,13 @@ import { COMM_DEFAULTS, type CommParams } from '../../sim/flow/comm.ts';
 import type { FailedSet, SupernodeProfile } from '../../model/profile.ts';
 import { ATLAS950, variant } from '../../data/profiles.ts';
 import type { ImportReport } from '../../io/remap.ts';
-import { MODE } from '../../data/library.ts';
+import { FAULT_MODES, MODE } from '../../data/library.ts';
+import { SPARE_DEFAULTS, type SpareUi } from '../../sim/flow/spare.ts';
 
-export const TABS = [['net', '组网详图'], ['cab', '计算柜内部'], ['path', '通信路径'], ['fault', '故障域'], ['flow', '检查点流量'], ['comm', '训练通信'], ['compare', '方案对比'], ['spec', '规格与来源']] as const;
+export const TABS = [['net', '组网详图'], ['cab', '计算柜内部'], ['path', '通信路径'], ['fault', '故障域'], ['flow', '检查点流量'], ['comm', '训练通信'], ['spare', '备份容量'], ['compare', '方案对比'], ['spec', '规格与来源']] as const;
 export type Tab = (typeof TABS)[number][0];
 
-export interface Scheme { id: string; name: string; cabinets: number; l2PerIcab: 4 | 8; failed: FailedSet; flow: Params; comm: CommParams; createdAt: string }
+export interface Scheme { id: string; name: string; cabinets: number; l2PerIcab: 4 | 8; failed: FailedSet; flow: Params; comm: CommParams; spare?: SpareUi; createdAt: string }
 export interface State {
   tab: Tab;
   cabinets: number;            // 1 / 4 / 8 / 16 个计算柜
@@ -19,6 +20,7 @@ export interface State {
   failed: FailedSet;           // 在组网图上标的失效，流量仿真和训练通信都用它
   flow: Params;
   comm: CommParams;
+  spare: SpareUi;              // 备份容量页的参数
   schemes: Scheme[];
   remap: ImportReport | null;  // 导入的 ReMAP 模型给出的对照值
 }
@@ -26,7 +28,7 @@ export interface State {
 const KEY = 'aidc.workbench.schemes.v1';
 const loadSchemes = (): Scheme[] => { try { const v = JSON.parse(localStorage.getItem(KEY) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
 
-let state: State = { tab: 'net', cabinets: 16, l2PerIcab: 4, failed: {}, flow: flowDefaults(), comm: { ...COMM_DEFAULTS }, schemes: typeof localStorage === 'undefined' ? [] : loadSchemes(), remap: null };
+let state: State = { tab: 'net', cabinets: 16, l2PerIcab: 4, failed: {}, flow: flowDefaults(), comm: { ...COMM_DEFAULTS }, spare: { ...SPARE_DEFAULTS }, schemes: typeof localStorage === 'undefined' ? [] : loadSchemes(), remap: null };
 const subs = new Set<() => void>();
 
 export const getState = () => state;
@@ -49,6 +51,8 @@ export function applyRemapFit(): number {
   setState({ remap: { ...rep, applied: true } as ImportReport & { applied: boolean } });
   return n;
 }
+/** 故障模式库里每卡 FIT 的合计（没有 FIT 的设施级条目不计）。备份容量页用它做默认故障率。 */
+export const libraryFit = () => FAULT_MODES.reduce((a, m) => a + (m.fit ?? 0), 0);
 /** 当前的超节点形态。 */
 export const profileOf = (s: Pick<State, 'cabinets' | 'l2PerIcab' | 'flow'>): SupernodeProfile => variant(ATLAS950, { cabinets: s.cabinets, nics: s.flow.nic === 16 ? 16 : 8, l2PerInterconnectCabinet: s.l2PerIcab });
 
@@ -59,13 +63,13 @@ export function toggleFailed(kind: keyof FailedSet, id: string | number) {
 }
 
 export function saveScheme(name: string) {
-  const s = state, sc: Scheme = { id: `s${Date.now().toString(36)}`, name: name.trim() || `方案 ${s.schemes.length + 1}`, cabinets: s.cabinets, l2PerIcab: s.l2PerIcab, failed: structuredClone(s.failed), flow: { ...s.flow }, comm: { ...s.comm }, createdAt: new Date().toISOString() };
+  const s = state, sc: Scheme = { id: `s${Date.now().toString(36)}`, name: name.trim() || `方案 ${s.schemes.length + 1}`, cabinets: s.cabinets, l2PerIcab: s.l2PerIcab, failed: structuredClone(s.failed), flow: { ...s.flow }, comm: { ...s.comm }, spare: { ...s.spare }, createdAt: new Date().toISOString() };
   setState({ schemes: [...s.schemes, sc] });
   return sc;
 }
 export const removeScheme = (id: string) => setState((s) => ({ schemes: s.schemes.filter((x) => x.id !== id) }));
 /** 把保存的方案载回当前状态。换规模会清空失效集合，所以失效集合放在第二步写。 */
 export function loadScheme(sc: Scheme) {
-  setState({ cabinets: sc.cabinets, l2PerIcab: sc.l2PerIcab, flow: { ...sc.flow }, comm: { ...sc.comm } });
+  setState({ cabinets: sc.cabinets, l2PerIcab: sc.l2PerIcab, flow: { ...sc.flow }, comm: { ...sc.comm }, spare: { ...SPARE_DEFAULTS, ...sc.spare } });   // 旧方案没有存备份参数，按默认
   setState({ failed: structuredClone(sc.failed) });
 }

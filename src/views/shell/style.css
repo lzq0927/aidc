@@ -392,5 +392,8 @@ body:has(#story:not(.hidden)) { --r: 420px; }
 #sn950 .wb-t th { font-weight: 600; font-size: 12px; color: var(--muted); background: #f6f8fa; } .wb-t .ref { color: var(--muted); background: #fafbfc; }
 .wb-t.cmp td, .wb-t.cmp th { min-width: 150px; font-variant-numeric: tabular-nums; } .wb-t.cmp th .ops { display: block; font-weight: 400; } .wb-t.cmp th .ops button { margin-right: 8px; }
 .wb-scroll { overflow-x: auto; }
+#sn950 .wb-t tr.on td { background: #eef4fb; } #sn950 .wb-t tr.pick { cursor: pointer; } #sn950 .wb-t tr.pick:not(.on):hover td { background: #f6f8fa; }
+.wb-main .wb-t { font-variant-numeric: tabular-nums; margin-top: 8px; } .wb-t .barcell { width: 30%; min-width: 120px; } .wb-bar { display: block; height: 10px; min-width: 2px; border-radius: 0 4px 4px 0; background: #2b7fd9; }
+.ck-par label > span .link { margin-left: auto; }
 .wb-chart { width: 100%; max-width: 640px; background: #fff; border: 1px solid var(--line); border-radius: 10px; } .wb-chart text { font-size: 10.5px; fill: var(--muted); }
 .wb-acts { display: flex; gap: 8px; flex-wrap: wrap; } .wb-acts button { font: inherit; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); cursor: pointer; } .wb-acts button:hover { border-color: #9aa3ad; }

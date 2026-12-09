@@ -8,6 +8,7 @@ import { buildEvidence, validateEvidence } from '../../io/evidence.ts';
 import { importReport, parseRemapModel, topologyForRemap } from '../../io/remap.ts';
 import { TopologyTab } from './TopologyTab.tsx';
 import { CommTab, CompareTab, FlowTab, LegacyTab } from './Tabs.tsx';
+import { SpareTab } from './SpareTab.tsx';
 import { TABS, failedCount, getState, hooks, profileOf, saveScheme, setState, useStore, type Tab } from './store.ts';
 
 const download = (name: string, text: string) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
@@ -49,7 +50,7 @@ function Workbench({ onClose }: { onClose: () => void }) {
     </header>
     <nav className="wb-tabs">{TABS.map(([id, n]) => <button key={id} className={tab === id ? 'on' : ''} onClick={() => setState({ tab: id })}>{n}</button>)}{msg && <span className="wb-msg">{msg}</span>}</nav>
     <div className="wb-body" data-tab={tab}>
-      {tab === 'net' ? <TopologyTab /> : tab === 'flow' ? <FlowTab /> : tab === 'comm' ? <CommTab /> : tab === 'compare' ? <CompareTab /> : <LegacyTab tab={tab} />}
+      {tab === 'net' ? <TopologyTab /> : tab === 'flow' ? <FlowTab /> : tab === 'comm' ? <CommTab /> : tab === 'spare' ? <SpareTab /> : tab === 'compare' ? <CompareTab /> : <LegacyTab tab={tab} />}
     </div>
   </>;
 }

@@ -2,11 +2,12 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { commStep, speedCurve, type CommParams } from '../../sim/flow/comm.ts';
 import { simulate, simulateLoad, avgRework, type Params } from '../../sim/flow/ckptflow.ts';
+import { SPARE_DEFAULTS, sizeSpare, spareParams, type SpareUi } from '../../sim/flow/spare.ts';
 import { topology, type FailedSet } from '../../model/profile.ts';
 import { ATLAS950, variant } from '../../data/profiles.ts';
 import { mountLegacyTab } from './sn950.js';
 import { mountCkpt } from './ckptview.js';
-import { applyRemapFit, failedCount, getState, loadScheme, profileOf, removeScheme, setState, useStore, type Scheme } from './store.ts';
+import { applyRemapFit, failedCount, getState, libraryFit, loadScheme, profileOf, removeScheme, setState, useStore, type Scheme } from './store.ts';
 
 const fmtT = (s: number) => (!Number.isFinite(s) ? '无法完成' : s < 1 ? `${(s * 1000).toFixed(0)} 毫秒` : s < 100 ? `${s.toFixed(1)} 秒` : `${(s / 60).toFixed(1)} 分钟`);
 const pc = (v: number, n = 2) => `${(v * 100).toFixed(n)}%`;
@@ -81,19 +82,21 @@ export function CommTab() {
 }
 
 // ---------- 方案对比 ----------
-function evalScheme(sc: Pick<Scheme, 'cabinets' | 'l2PerIcab' | 'failed' | 'flow' | 'comm'>) {
+type SchemeLike = Pick<Scheme, 'cabinets' | 'l2PerIcab' | 'failed' | 'flow' | 'comm'> & { spare?: SpareUi };
+function evalScheme(sc: SchemeLike) {
   const flow = { ...sc.flow, cabs: sc.cabinets, failed: failedCount(sc.failed) ? sc.failed : undefined } as Params, save = simulate(flow), load = simulateLoad(flow), re = avgRework(save);
   const net = commStep(variant(ATLAS950, { cabinets: sc.cabinets, nics: sc.flow.nic === 16 ? 16 : 8, l2PerInterconnectCabinet: sc.l2PerIcab }), sc.comm, sc.failed as FailedSet);
-  return { save, load, re, net };
+  const sp = { ...SPARE_DEFAULTS, ...sc.spare }, spare = sizeSpare(spareParams(sp, libraryFit()));
+  return { save, load, re, net, sp, spare };
 }
 const BUF = { none: '不缓冲', node: '本节点内存', cab: '本柜内存池', sn: '超节点内存池' } as Record<string, string>, TGT = { ssd: '本地 SSD', biz: '远端 · 业务面', param: '远端 · 参数面', mem: '内存池' } as Record<string, string>;
 const WL = { host: 'Host 内存带宽', buf: '缓冲容量', link: '落盘链路', up: '出柜带宽' } as Record<string, string>, DL = { link: '节点落盘链路', backend: '存储后端' } as Record<string, string>;
 
 export function CompareTab() {
-  const s = useStore((x) => x), cur = useMemo(() => evalScheme(s), [s.cabinets, s.l2PerIcab, s.failed, s.flow, s.comm]);
-  const cols = useMemo(() => s.schemes.map((sc) => ({ sc, r: evalScheme(sc) })), [s.schemes]);
+  const s = useStore((x) => x), cur = useMemo(() => evalScheme(s), [s.cabinets, s.l2PerIcab, s.failed, s.flow, s.comm, s.spare, s.remap]);
+  const cols = useMemo(() => s.schemes.map((sc) => ({ sc, r: evalScheme(sc) })), [s.schemes, s.remap]);
   const rm = s.remap?.checkpoint, base = { overhead: rm?.overhead ?? 4 / 604, restart: rm?.restartSec ?? 600, rework: rm?.reworkSec ?? 300 }, meas = { overhead: rm?.measure?.overhead ?? 0.1 / 120, restart: rm?.measure?.restartSec ?? 300, rework: rm?.measure?.reworkSec ?? 60 };
-  const all = [{ name: '当前（未保存）', sc: s as Pick<Scheme, 'cabinets' | 'l2PerIcab' | 'failed' | 'flow' | 'comm'>, r: cur, id: '' }, ...cols.map(({ sc, r }) => ({ name: sc.name, sc, r, id: sc.id }))];
+  const all = [{ name: '当前（未保存）', sc: s as SchemeLike, r: cur, id: '' }, ...cols.map(({ sc, r }) => ({ name: sc.name, sc, r, id: sc.id }))];
   const row = (label: string, a: string, b: string, f: (x: (typeof all)[number]) => React.ReactNode, note?: string) => <tr><td>{label}{note && <span className="sub">{note}</span>}</td><td className="ref">{a}</td><td className="ref">{b}</td>{all.map((x) => <td key={x.id || 'cur'}>{f(x)}</td>)}</tr>;
   // 缓冲容量扫描：当前方案下，每节点缓冲从 16 GB 到 1024 GB，训练停顿怎么变
   const sweep = useMemo(() => [16, 32, 64, 96, 128, 192, 256, 384, 512, 768, 1024].map((v) => ({ v, t: simulate({ ...s.flow, cabs: s.cabinets, bufCap: v, buffer: s.flow.buffer === 'none' ? 'node' : s.flow.buffer }).tBlock })), [s.flow, s.cabinets]);
@@ -117,6 +120,7 @@ export function CompareTab() {
       {row('写入卡在', '—', '—', (x) => WL[x.r.save.writeLimit])}
       {row('排空卡在', '—', '—', (x) => DL[x.r.save.drainLimit])}
       {row('训练速度', '—', '—', (x) => (x.r.net.bottleneck === 'broken' ? '中断' : pc(x.r.net.speed)), '网络失效以后')}
+      {row('卡级备份', '—', '—', (x) => <>{x.r.spare.groups} 组 × {x.r.sp.group} 张 / 域<span className="sub">全群 {Math.round(x.r.spare.totalSpares).toLocaleString('en-US')} 张（{pc(x.r.spare.ratio)}）· {x.r.sp.domain.toLocaleString('en-US')} 卡一个域</span></>, '备份容量页的参数')}
     </tbody></table></div>
     {s.remap && <><h4>导入的 ReMAP 模型：{s.remap.model}</h4>
       <table className="wb-t"><tbody>
