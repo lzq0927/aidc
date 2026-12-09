@@ -123,7 +123,15 @@ export interface SpareUi {
   holdHours: number;
   horizonDays: number;
   target: number;
+  // 以下是多指标评估（sparing.ts）用的：倒换方式和恢复
+  onShort: 'block' | 'shrink';   // 备卡不够时：任务停下来等 / 降配继续跑
+  shrinkCards: number;           // 降配时每个没有备卡顶上的故障让任务少用几张卡
+  detectS: number;               // 从故障发生到叫停任务（秒）
+  activateS: number;             // 备卡平时跑可抢占作业时，每次故障多等的回收时间（秒）
+  standby: number;               // 热备域（整域备份）个数
+  domainMtbfH: number | null;    // 整域共因故障的平均间隔（小时 / 域）；null = 不考虑
+  domainHoldH: number;           // 整域故障的修复时间（小时）
 }
-export const SPARE_DEFAULTS: SpareUi = { supernodes: 64, domain: 1024, fit: null, group: 8, holdHours: 24, horizonDays: 365, target: 0.999 };
+export const SPARE_DEFAULTS: SpareUi = { supernodes: 64, domain: 1024, fit: null, group: 8, holdHours: 24, horizonDays: 365, target: 0.999, onShort: 'block', shrinkCards: 64, detectS: 60, activateS: 0, standby: 0, domainMtbfH: null, domainHoldH: 24 };
 export const CARDS_PER_SUPERNODE = 1024;
 export const spareParams = (u: SpareUi, libraryFit: number): SpareParams => ({ cards: u.supernodes * CARDS_PER_SUPERNODE, domain: u.domain, ratePerCardDay: fitToPerDay(u.fit ?? libraryFit), group: u.group, holdDays: u.holdHours / 24, horizonDays: u.horizonDays, target: u.target });

@@ -1,8 +1,11 @@
-// 备份容量：卡级备份要配多少。左边改参数，中间看"配几组才够""备份域划多大""改一个因素能省多少"。
-// 计算在 src/sim/flow/spare.ts；故障率默认取故障模式库里每卡 FIT 的合计。
+// 备份容量：卡级备份要配多少。左边改参数，中间看"配几组才够""备份域划多大""改一个因素能省多少"，
+// 再把备卡放回训练有效产出里看：闲置、阻塞、重启重算各占多少，换一种倒换方式会怎样。
+// 库存概率在 src/sim/flow/spare.ts，有效产出在 src/sim/flow/sparing.ts；故障率默认取故障模式库里每卡 FIT 的合计，检查点参数取自"检查点流量"页。
 import { useMemo } from 'react';
 import { CARDS_PER_SUPERNODE, evalSpare, sizeSpare, spareParams, type SpareEval, type SpareParams, type SpareUi } from '../../sim/flow/spare.ts';
-import { libraryFit, setState, useStore } from './store.ts';
+import { META_TABLE, bestCkptPeriod, bestGroups, evalDomain, evalSparing, metaCase, type Ckpt, type DomainSparing, type SparingResult } from '../../sim/flow/sparing.ts';
+import { simulate, simulateLoad, type Params } from '../../sim/flow/ckptflow.ts';
+import { failedCount, libraryFit, setState, useStore } from './store.ts';
 
 const fmtN = (n: number) => Math.round(n).toLocaleString('en-US');
 /** 满足率：小数位随"离 100% 多远"变化；dir < 0 向下取（下界），> 0 向上取（上界），保证写出来的不等式成立。 */
@@ -21,6 +24,15 @@ const goal = (x: number) => `${+(100 * x).toFixed(4)}%`;
 const hold = (h: number) => (h < 48 ? `${h} 小时` : `${+(h / 24).toFixed(1)} 天`);
 const range = (e: SpareEval) => (e.exact ? prob(e.lower) : `${prob(e.lower, -1)} ～ ${prob(e.upper, 1)}`);
 const verdict = (e: SpareEval, target: number) => (e.lower >= target ? '达标' : e.upper < target ? '不达标' : '无法判定');
+
+const pct = (x: number, d = 2) => `${(100 * x).toFixed(d)}%`;
+/** 一年里累计多长时间。 */
+function perYear(frac: number): string {
+  const h = frac * 8760; if (h <= 0) return '0';
+  return h >= 48 ? `${(h / 24).toFixed(1)} 天` : h >= 1 ? `${h.toFixed(1)} 小时` : h * 60 >= 1 ? `${(h * 60).toFixed(1)} 分钟` : h * 3600 >= 1 ? `${(h * 3600).toFixed(0)} 秒` : '不到 1 秒';
+}
+const secs = (s: number) => (s >= 90 ? `${+(s / 60).toFixed(1)} 分钟` : `${+s.toFixed(1)} 秒`);
+const delta = (x: number, base: number) => (Math.abs(x / base - 1) < 5e-5 ? '持平' : `${x > base ? '+' : '−'}${(100 * Math.abs(x / base - 1)).toFixed(2)}%`);
 
 const DOMAINS: [number, string][] = [[64, '一个计算柜'], [256, '4 个计算柜'], [512, '8 个计算柜'], [1024, '一个超节点'], [2048, '两个超节点共用'], [4096, '一个 POD（4 个超节点）共用']];
 const SITES: [number, string][] = [[16, '16 个'], [64, '64 个（当前园区）'], [128, '128 个'], [256, '256 个'], [488, '488 个（约 50 万卡）']];
@@ -52,6 +64,35 @@ export function SpareTab() {
   const ticks = Array.from({ length: -floor + 1 }, (_, i) => -i).filter((d) => -floor <= 6 || d % 2 === 0);
   const maxTotal = Math.max(...byDomain.map((x) => x.r.totalSpares), 1);
 
+  // ---- 放回训练产出里看 ----
+  const flow = useStore((s) => s.flow), cabinets = useStore((s) => s.cabinets), failed = useStore((s) => s.failed);
+  const ck: Ckpt = useMemo(() => {
+    const f = { ...flow, cabs: cabinets, failed: failedCount(failed) ? failed : undefined } as Params, sv = simulate(f), ld = simulateLoad(f);
+    return { periodS: f.interval, saveS: Number.isFinite(sv.tBlock) ? sv.tBlock : f.interval, detectS: u.detectS, restartS: Number.isFinite(ld.restore) ? ld.restore : 3600 };
+  }, [flow, cabinets, failed, u.detectS]);
+  const shrinkCards = Math.max(u.shrinkCards, u.group);
+  const dom = (o: Partial<DomainSparing> = {}): DomainSparing => ({ cards: p.cards, domain: p.domain, ratePerCardDay: p.ratePerCardDay, group: p.group, holdDays: p.holdDays, groups: cur.groups, ckpt: ck,
+    onShort: u.onShort, shrinkCards, standbyDomains: u.standby, domainMtbfH: u.domainMtbfH ?? undefined, domainHoldH: u.domainHoldH, activateS: u.activateS, ...o });
+  const gp = useMemo(() => {
+    const now = evalDomain(dom()), opt = bestGroups(dom()), rungs = ladder.map((e) => ({ e, r: evalDomain(dom({ groups: e.groups })) }));
+    const modes: { name: string; note: string; r: SparingResult }[] = [
+      { name: `整组替换 · ${cur.groups} 组（按无短缺目标）`, note: '当前配置', r: now },
+      { name: `整组替换 · ${opt.groups} 组（每张物理卡产出最高）`, note: '多配一组的闲置，正好抵不上它减少的阻塞', r: opt.result },
+      { name: `整组替换 · ${opt.groups} 组，用完以后降配`, note: `备卡不够时不停下等，每个没顶上的故障少用 ${fmtN(shrinkCards)} 张卡`, r: evalDomain(dom({ groups: opt.groups, onShort: 'shrink' })) },
+      ...[u.group, 64, 256, 1024].filter((c, i, a) => c >= u.group && a.indexOf(c) === i).map((c) => ({ name: `不配备卡，降配运行 · 每次少用 ${fmtN(c)} 张`, note: c === u.group ? '只退出坏卡所在的组；要求任务能在缺组的情况下继续跑' : c === 64 ? '整柜退出' : c === 1024 ? '整个超节点退出' : '', r: evalDomain(dom({ groups: 0, onShort: 'shrink', shrinkCards: c })) })),
+    ];
+    const rate = 1 / (now.jobMtbfH * 3600), bestT = bestCkptPeriod(rate, ck, u.activateS, 30);
+    const chain: { name: string; r: SparingResult }[] = [
+      { name: `保存间隔减半（${secs(ck.periodS / 2)}）`, r: evalDomain(dom({ ckpt: { ...ck, periodS: ck.periodS / 2 } })) },
+      { name: `保存间隔取最优（${secs(bestT)}）`, r: evalDomain(dom({ ckpt: { ...ck, periodS: bestT } })) },
+      { name: `重启时间减半（${secs(ck.restartS / 2)}）`, r: evalDomain(dom({ ckpt: { ...ck, restartS: ck.restartS / 2 } })) },
+      { name: `检测时间减到 10 秒`, r: evalDomain(dom({ ckpt: { ...ck, detectS: Math.min(10, ck.detectS) } })) },
+      { name: '故障率减半', r: evalDomain(dom({ ratePerCardDay: p.ratePerCardDay / 2 })) },
+    ];
+    return { now, opt, rungs, modes, chain };
+  }, [p, cur.groups, ladder, ck, u.onShort, shrinkCards, u.standby, u.domainMtbfH, u.domainHoldH, u.activateS, u.group]);
+  const paper = useMemo(() => META_TABLE.map((row) => ({ row, r: evalSparing(metaCase(row.block, row.intra, { tpsHw: row.tpsHw, tpsModel: row.tpsModel })) })), []);
+
   return <div className="wb-two">
     <aside className="ck-par"><h4>集群和备份域</h4>
       <label title="主训练卡总数 = 超节点数 × 1,024。默认场景是 2 栋楼 × 8 个 POD × 4 个超节点"><span>超节点数<i className="src" data-tag="假设">假设</i></span>
@@ -70,7 +111,22 @@ export function SpareTab() {
         <select value={u.horizonDays} onChange={(e) => set({ horizonDays: +e.target.value })}><option value={1}>24 小时</option><option value={30}>30 天</option><option value={365}>全年</option></select></label>
       <label title="保障时间内所有域始终有备卡可用的概率"><span>全程无短缺的概率</span>
         <select value={u.target} onChange={(e) => set({ target: +e.target.value })}><option value={0.99}>≥ 99%</option><option value={0.999}>≥ 99.9%</option><option value={0.9999}>≥ 99.99%</option></select></label>
-      <p className="hint">全群平均每天 {(cards * p.ratePerCardDay).toFixed(1)} 次单卡故障。故障率滑块和占用时间滑块是对数刻度。</p>
+      <h4>倒换方式和恢复</h4>
+      <label title="域内备卡用完以后怎么办。停下等：任务阻塞到有一组归还；降配：任务少用一部分卡继续跑，需要训练框架支持弹性缩容"><span>备卡不够时<i className="src" data-tag="假设">假设</i></span>
+        <select value={u.onShort} onChange={(e) => set({ onShort: e.target.value as SpareUi['onShort'] })}><option value="block">任务停下来等</option><option value="shrink">降配继续跑</option></select></label>
+      <label title="降配时，每个没有备卡顶上的故障让任务少用几张卡。并行组要整组退出时，填组的大小"><span>降配粒度<i className="src" data-tag="假设">假设</i></span>
+        <select value={shrinkCards} onChange={(e) => set({ shrinkCards: +e.target.value })}>{[u.group, 64, 256, 1024].filter((c, i, a) => c >= u.group && a.indexOf(c) === i).map((c) => <option key={c} value={c}>每次少用 {fmtN(c)} 张</option>)}</select></label>
+      <label title="从故障发生到确认并叫停任务。官方对若干链路类故障是超过 5 秒上报；这里是整条链路的假设值"><span>故障检测<i className="src" data-tag="假设">假设</i></span>
+        <select value={u.detectS} onChange={(e) => set({ detectS: +e.target.value })}>{[10, 30, 60, 180, 300].map((x) => <option key={x} value={x}>{secs(x)}</option>)}</select></label>
+      <label title="备卡平时在跑可抢占作业时，每次故障要先把它们腾出来。专用备卡填 0"><span>备卡回收等待<i className="src" data-tag="假设">假设</i></span>
+        <select value={u.activateS} onChange={(e) => set({ activateS: +e.target.value })}>{[0, 60, 120, 600, 1200].map((x) => <option key={x} value={x}>{x ? secs(x) : '0（专用备卡）'}</option>)}</select></label>
+      <label title="互联柜、供电、冷却这类让整个备份域同时不可用的故障，按一个域算的平均间隔。故障库里这类条目没有 FIT，需要按项目填"><span>整域故障<i className="src" data-tag="假设">假设</i></span>
+        <select value={u.domainMtbfH ?? 0} onChange={(e) => set({ domainMtbfH: +e.target.value || null })}><option value={0}>不考虑</option>{[1000000, 200000, 50000, 10000].map((x) => <option key={x} value={x}>每个域 {fmtN(x)} 小时一次</option>)}</select></label>
+      {u.domainMtbfH != null && <><label title="整域故障从发生到恢复可用"><span>整域故障修复<i className="src" data-tag="假设">假设</i></span>
+        <select value={u.domainHoldH} onChange={(e) => set({ domainHoldH: +e.target.value })}>{[1, 4, 24, 72].map((x) => <option key={x} value={x}>{x} 小时</option>)}</select></label>
+      <label title="整域备份：平时空着，哪个域整体不可用就顶上。全群共用"><span>热备域<i className="src" data-tag="假设">假设</i></span>
+        <select value={u.standby} onChange={(e) => set({ standby: +e.target.value })}>{[0, 1, 2, 4].map((x) => <option key={x} value={x}>{x} 个</option>)}</select></label></>}
+      <p className="hint">全群平均每天 {(cards * p.ratePerCardDay).toFixed(1)} 次单卡故障。故障率滑块和占用时间滑块是对数刻度。检查点取自"检查点流量"页：{secs(ck.periodS)}保存一次，保存时训练停 {secs(ck.saveS)}，重启 {secs(ck.restartS)}。<button className="link" onClick={() => setState({ tab: 'flow' })}>去改</button></p>
     </aside>
     <main className="wb-main">
       <div className="wb-cards">
@@ -108,8 +164,35 @@ export function SpareTab() {
         <tr className="on"><td>当前</td><td>{cur.groups} 组 × {u.group} 张</td><td>{fmtN(cur.totalSpares)}</td><td>—</td></tr>
         {what.map((x) => <tr key={x.name}><td>{x.name}{x.note && <span className="sub">{x.note}</span>}</td><td>{x.r.groups} 组 × {x.q.group} 张</td><td>{fmtN(x.r.totalSpares)}</td><td>{cur.totalSpares ? `${x.r.totalSpares <= cur.totalSpares ? '−' : '+'}${(100 * Math.abs(1 - x.r.totalSpares / cur.totalSpares)).toFixed(1)}%` : '—'}</td></tr>)}
       </tbody></table>
+      <h4>放回训练产出里看</h4>
+      <div className="wb-cards">
+        <div><b>任务中断间隔</b><em>{secs(gp.now.jobMtbfH * 3600)}</em><span>同步训练，任何一张在用的卡故障都回到最近的检查点</span></div>
+        <div><b>检查点效率</b><em>{pct(gp.now.ckptEff, 1)}</em><span>其余 {pct(1 - gp.now.ckptEff, 1)} 花在保存、检测、重启和重算上</span></div>
+        <div><b>有效训练时间占比</b><em>{pct(gp.now.cett, 1)}</em><span>在用 {pct(gp.now.workShare)} × 不阻塞 {prob(1 - gp.now.blocked)}{gp.now.shrinkLoss > 0 ? ` × 不降配 ${prob(1 - gp.now.shrinkLoss)}` : ''} × 检查点 {pct(gp.now.ckptEff, 1)}</span></div>
+        <div><b>每卡产出最高</b><em>{gp.opt.groups} 组</em><span>{gp.opt.groups === cur.groups ? '和按无短缺目标配的一样' : `按无短缺目标是 ${cur.groups} 组；差的 ${Math.abs(cur.groups - gp.opt.groups)} 组换来的是"全程一次都不短缺"`}</span></div>
+      </div>
+      <table className="wb-t"><thead><tr><th>每域配置</th><th>全程无短缺的概率</th><th>一年里等备卡</th><th>备卡 / 物理卡</th><th>有效训练时间占比</th><th>有效产出（等效卡）</th><th>每张物理卡的产出</th></tr></thead><tbody>
+        {gp.rungs.map(({ e, r }) => <tr key={e.groups} className={e.groups === cur.groups ? 'on' : ''}><td>{e.groups} 组 / {e.groups * u.group} 张{e.groups === gp.opt.groups && <span className="sub">每卡产出最高</span>}{e.groups === cur.groups && <span className="sub">按无短缺目标</span>}</td>
+          <td>{range(e)}</td><td>{u.onShort === 'shrink' ? '不等，降配' : perYear(r.blocked)}</td><td>{pct(1 - r.workShare)}</td><td>{pct(r.cett, 3)}</td><td>{fmtN(r.goodput)}</td><td>{delta(r.perCard, gp.now.perCard)}</td></tr>)}
+      </tbody></table>
+      <h4>换一种倒换方式</h4>
+      <table className="wb-t"><thead><tr><th>倒换方式</th><th>物理卡</th><th>一年里等备卡</th><th>降配平均少用</th><th>有效训练时间占比</th><th>有效产出（等效卡）</th><th>每张物理卡的产出</th></tr></thead><tbody>
+        {gp.modes.map((x, i) => <tr key={x.name} className={i === 0 ? 'on' : ''}><td>{x.name}{x.note && <span className="sub">{x.note}</span>}</td><td>{fmtN(x.r.totalCards)}</td><td>{perYear(x.r.blocked)}</td><td>{x.r.shrinkLoss > 0 ? pct(x.r.shrinkLoss, x.r.shrinkLoss < 0.0001 ? 5 : 3) : '—'}</td><td>{pct(x.r.cett, 3)}</td><td>{fmtN(x.r.goodput)}</td><td>{i ? delta(x.r.perCard, gp.now.perCard) : '—'}</td></tr>)}
+      </tbody></table>
+      <h4>恢复链条各改一项</h4>
+      <table className="wb-t"><thead><tr><th>只改这一项</th><th>任务中断间隔</th><th>检查点效率</th><th>有效训练时间占比</th><th>有效产出（等效卡）</th><th>较当前</th></tr></thead><tbody>
+        <tr className="on"><td>当前</td><td>{secs(gp.now.jobMtbfH * 3600)}</td><td>{pct(gp.now.ckptEff)}</td><td>{pct(gp.now.cett, 3)}</td><td>{fmtN(gp.now.goodput)}</td><td>—</td></tr>
+        {gp.chain.map((x) => <tr key={x.name}><td>{x.name}</td><td>{secs(x.r.jobMtbfH * 3600)}</td><td>{pct(x.r.ckptEff)}</td><td>{pct(x.r.cett, 3)}</td><td>{fmtN(x.r.goodput)}</td><td>{delta(x.r.goodput, gp.now.goodput)}</td></tr>)}
+      </tbody></table>
+      <p className="hint">有效产出 = 物理卡数 × 有效训练时间占比 × 速度系数（这里两个速度系数都取 1）。有效训练时间占比 = 在用卡占比 ×（1 − 阻塞时间占比）×（1 − 降配损失）× 检查点效率。任务按同步训练算：跨全群，任何一张在用的卡故障都让整个任务回到最近的检查点。降配损失按"每个没顶上的故障各少用一份"算，同一个并行组里同时坏两处只该算一次，所以略偏保守。备卡回收等待加在每次故障的重启时间上。</p>
+      <details className="wb-fold"><summary>对照：同一套算法复算论文的 NVL72 配置</summary>
+        <table className="wb-t"><thead><tr><th>块 / 块内备用</th><th>在用卡</th><th>块内备用</th><th>备用块（复算 / 论文）</th><th>CETT（复算 / 论文）</th><th>硬件</th><th>模型</th><th>有效产出（复算 / 论文）</th></tr></thead><tbody>
+          {paper.map(({ row, r }) => <tr key={r.name}><td>{row.block} 卡一块{row.intra ? `，留 ${row.intra} 卡` : '，不留'}<span className="sub">每区 {r.workingBlocks} 块在用，{r.spareBlocks} 块备用{r.strandedBlocks ? `，${r.strandedBlocks} 块因放置约束闲置` : ''}</span></td><td>{row.block - row.intra}</td><td>{pct(r.intraShare, 1)}</td><td>{pct(r.interShare, 1)} / {row.paper.inter.toFixed(1)}%</td><td>{pct(r.cett, 2)} / {row.paper.cett.toFixed(1)}%</td><td>{row.tpsHw.toFixed(3)}</td><td>{row.tpsModel.toFixed(2)}×</td><td>{fmtN(r.goodput)} / {fmtN(row.paper.goodput)}</td></tr>)}
+        </tbody></table>
+        <p className="hint">Meta 的生产配置（MLSys 2026）：4 个区、每区 256 个机柜、每柜 72 卡；托盘 MTBF 20,000 小时，机柜级 10,000 小时，修复 24 小时；检查点 250 秒一次，检测 60 秒，重启 6 分钟。它的块是机柜或把机柜切成两块、四块，单元是 2 卡的托盘；我们的块是备份域，单元是 8 卡节点。同一套算法换一组组网参数就能算。论文全文没有读到，公式按幻灯片公开的参数和结果反推；放置约束（28 个机柜当量）是反推出来的。</p>
+      </details>
       <p className="hint">这是解析模型：单卡故障独立、按泊松到达；一次故障占用一个备份组，固定时间后整组归还，维修可以并行；每个域配置相同、不跨域借卡。保障时间等于占用时间时结果是精确值，更长时给的是严格的上下界（不是仿真置信区间）。组数只能取整数，所以缩短维修、降低故障率的收益是一级一级的，不能按比例折算；各行收益也不能相加。</p>
-      <p className="hint">没有算进来的：互联柜、供电、冷却这类让整个域同时失效的故障；备卡自身故障或没通过准入；亲和性碎片（空闲卡凑不成合格的组）；激活和状态恢复来不及。事件仿真里的热备超节点应对的是整域失效，这一页算的是单卡故障的卡级备份，两者不能互相替代。推导和核对见《备份卡策略分析报告》（2026-12-08，2026-12-09 复核）。</p>
+      <p className="hint">没有算进来的：互联柜、供电、冷却这类让整个域同时失效的故障；备卡自身故障或没通过准入；亲和性碎片（空闲卡凑不成合格的组）；激活和状态恢复来不及。整域失效只算进"放回训练产出里看"的几张表（左边"整域故障"选了才算），不影响上面的库存概率；事件仿真里的热备超节点应对的也是整域失效，和单卡故障的卡级备份不能互相替代。推导和核对见《备份卡策略分析报告》。</p>
     </main>
   </div>;
 }
