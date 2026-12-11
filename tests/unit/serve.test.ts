@@ -1,11 +1,15 @@
 // 推理业务仿真：故障 → 检测 → 编排器指令 → 恢复 的全过程，以及和整实例重启的对照。
 import { describe, it, expect } from 'vitest';
-import { simulate, compare, genRequests, preconditions, decodeCapacity, stepMs, rebalancedRow, popularity, mulberry32, fitRedundant, DEFAULTS, type ServeConfig, type ServeResult } from '../../src/sim/serve/serve.ts';
+import { simulate, compare, fmea, cardsAt, genRequests, preconditions, decodeCapacity, stepMs, rebalancedRow, popularity, mulberry32, fitRedundant, DEFAULTS, FAULTS, FAULT_KINDS, CHECKIN_TIMEOUT, type ServeConfig, type ServeResult } from '../../src/sim/serve/serve.ts';
 import { replicaCount } from '../../src/sim/serve/eplb.ts';
 
 const C = (o: Partial<ServeConfig> = {}): ServeConfig => ({ ...DEFAULTS, duration: 240, qps: 8, faultAt: 40, ...o });
 const states = (r: ServeResult, rank: number) => r.segs[rank].map((s) => s.state).filter((s, i, a) => s !== a[i - 1]);
-const posts = (r: ServeResult) => r.orch.filter((o) => o.method === 'POST').map((o) => o.body as { instruction: string; params: Record<string, unknown>; request_id: string });
+type Body = { instruction: string; params: Record<string, unknown>; request_id: string };
+const allPosts = (r: ServeResult) => r.orch.filter((o) => o.method === 'POST').map((o) => o.body as Body);
+/** 恢复指令（不算 pause）。 */
+const posts = (r: ServeResult) => allPosts(r).filter((b) => b.instruction !== 'pause');
+const resp = (r: ServeResult, pred: (x: Record<string, unknown>) => boolean) => r.orch.some((o) => Array.isArray(o.resp) && (o.resp as Record<string, unknown>[]).some(pred));
 
 describe('负载', () => {
   it('同一个种子结果相同', () => {
@@ -56,7 +60,7 @@ describe('卡掉线：减卡缩容', () => {
     const p = posts(r);
     expect(p.length).toBe(1);
     expect(p[0]).toEqual({ instruction: 'scale_down', params: { removed_dp_ranks: [1] }, request_id: 'ft-round-1' });
-    const post = r.orch.find((o) => o.method === 'POST')!;
+    const post = r.orch.find((o) => o.method === 'POST' && (o.body as Body).instruction === 'scale_down')!;
     expect(post.to).toEqual([0, 2, 3]); expect(post.status).toBe('202');
     expect(post.t).toBeGreaterThanOrEqual(40 + 10);
   });
@@ -177,7 +181,9 @@ describe('对照：不开容错、没人发指令', () => {
     expect(ft.summary.outage).toBeLessThan(40);
     expect(rs.summary.outage).toBeGreaterThan(ft.summary.outage * 5);
     expect(rs.summary.engines1).toBe(3);
-    expect(states(rs, 0)).toEqual(['healthy', 'hung', 'dead', 'restarting', 'healthy']);
+    // 一个进程退出，平台就重建整个实例：其余引擎还卡在收发上就被一起重启
+    expect(states(rs, 0)).toEqual(['healthy', 'hung', 'restarting', 'healthy']);
+    expect(states(rs, 1)).toEqual(['healthy', 'hung', 'dead', 'removed']);
   });
   it('缩容保住的请求更多', () => {
     const lost = (r: ServeResult) => r.summary.failedStream + r.summary.failedTimeout;
@@ -218,5 +224,232 @@ describe('模型里的小零件', () => {
     expect(fitRedundant(128, 48, 4)).toBe(48);
     expect(fitRedundant(128, 48, 3)).toBe(49);
     expect(fitRedundant(256, 0, 12)).toBe(8);
+  });
+});
+
+describe('故障模式库', () => {
+  it('九种故障都有说明和上游代码位置', () => {
+    expect(FAULT_KINDS.length).toBe(9);
+    for (const k of FAULT_KINDS) { const f = FAULTS[k]; expect(f.name && f.what && f.detect && f.action && f.src).toBeTruthy(); }
+  });
+  it('每一种都能收场：要么恢复接业务，要么明确报出无卡可用', () => {
+    const rows = fmea(C());
+    expect(rows.map((x) => x.kind)).toEqual(FAULT_KINDS);
+    for (const x of rows) expect(x.outcome).not.toBe('到结束还没恢复');
+    const by = Object.fromEntries(rows.map((x) => [x.kind, x]));
+    expect(by.transient.engines1).toBe(4); expect(by.optimeout.engines1).toBe(4); expect(by.slow.engines1).toBe(4); expect(by['uce-kv'].engines1).toBe(4);
+    expect(by.kill.engines1).toBe(3); expect(by.engine.engines1).toBe(3); expect(by.link.engines1).toBe(3); expect(by['uce-nonkv'].engines1).toBe(3);
+    expect(by.node.engines1).toBe(0);   // 4 张卡都在同一个节点上
+    expect(by.link.outage).toBeGreaterThan(by.kill.outage + 10);
+  });
+});
+
+describe('进程和整机', () => {
+  it('引擎进程崩溃：状态接口连不上，编排器当成失联处理；卡没坏', () => {
+    const r = simulate(C({ faultKind: 'engine' }));
+    expect(states(r, 1)).toEqual(['healthy', 'dead', 'removed']);
+    expect(resp(r, (x) => x.rank === 1 && x.error === 'connection refused')).toBe(true);
+    expect(posts(r).map((p) => p.instruction)).toEqual(['scale_down']);
+    expect(r.cards[r.cards.length - 1].bad).toEqual([]);
+  });
+  it('卡掉线：引擎还在，状态是 dead；卡记为坏卡', () => {
+    const r = simulate(C());
+    expect(resp(r, (x) => x.rank === 1 && x.status === 'dead' && x.fault_info === 'RuntimeError')).toBe(true);
+    expect(cardsAt(r, 39).bad).toEqual([]); expect(cardsAt(r, 41).bad).toEqual([1]);
+  });
+  it('整节点掉电（两个节点）：一次摘掉一半的 rank，冗余给够就能接着跑', () => {
+    const r = simulate(C({ faultKind: 'node', dp: 16, nRedundant: 128, qps: 12 }));
+    expect(r.incidents[0].ranks).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    const p = posts(r);
+    expect(p.length).toBe(1); expect(p[0].params.removed_dp_ranks).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(p[0].params.dp_master_ip).toBe('10.0.0.18');
+    expect(r.summary.engines1).toBe(8);
+    expect(cardsAt(r, 100).bad).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+  });
+  it('整节点掉电（冗余不够）：缩容失败是终态，转整实例重启，只剩另一个节点', () => {
+    const r = simulate(C({ faultKind: 'node', dp: 16, nRedundant: 48, qps: 12, duration: 480 }));
+    expect(r.placements.map((p) => p.kind)).toEqual(['init', 'failed', 'restart']);
+    expect(r.summary.engines1).toBe(8);
+  });
+  it('整节点掉电（只有一个节点）：全部失联，重启也无卡可用', () => {
+    const r = simulate(C({ faultKind: 'node' }));
+    expect(r.incidents[0].outcome).toBe('无卡可用，服务中断');
+    expect(r.summary.engines1).toBe(0); expect(posts(r).length).toBe(0);
+    expect(r.summary.outage).toBeCloseTo(200, 0);
+  });
+});
+
+describe('设备和链路', () => {
+  it('设备挂死：出事的卡自己也要等算子超时，全部引擎同时报出来，retry 恢复', () => {
+    const r = simulate(C({ faultKind: 'optimeout' }));
+    for (const k of [0, 1, 2, 3]) expect(states(r, k)).toEqual(['healthy', 'hung', 'diagnosing', 'unhealthy', 'recovering', 'healthy']);
+    expect(allPosts(r).map((p) => p.instruction)).toEqual(['retry']);
+    expect(r.incidents[0].detected! - 40).toBeGreaterThanOrEqual(10);
+  });
+  it('链路故障：retry 失败不是终态；带外定位后结束坏卡的进程，再缩容', () => {
+    const r = simulate(C({ faultKind: 'link' }));
+    expect(allPosts(r).map((p) => p.instruction)).toEqual(['retry', 'scale_down']);
+    expect(resp(r, (x) => x.status === 'unhealthy' && x.ft_state === 'failed' && x.ft_error === '[FT] Recovery vote failed')).toBe(true);
+    expect(r.orch.some((o) => o.path === '结束进程' && o.to[0] === 1)).toBe(true);
+    expect(r.segs[0].every((s) => s.state !== 'dead')).toBe(true);
+    expect(r.summary.engines1).toBe(3); expect(r.summary.restartSec).toBe(0);
+  });
+  it('链路故障、没有带外定位：只能整实例重启；有备卡就回到满配', () => {
+    const a = simulate(C({ faultKind: 'link', oobLocate: false, duration: 480 }));
+    expect(a.incidents[0].chain).toEqual(['retry', '整实例重启']);
+    expect(a.summary.engines1).toBe(3);
+    const b = simulate(C({ faultKind: 'link', oobLocate: false, duration: 480, spare: 1 }));
+    expect(b.summary.engines1).toBe(4);
+    expect(b.cards[b.cards.length - 1].map[1]).toEqual([4]); expect(b.cards[b.cards.length - 1].bad).toEqual([1]);
+  });
+  it('重试次数：多试一次，多花一轮超时', () => {
+    const a = simulate(C({ faultKind: 'link' })), b = simulate(C({ faultKind: 'link', maxRetry: 2 }));
+    expect(posts(b).map((p) => p.instruction)).toEqual(['retry', 'retry', 'scale_down']);
+    expect(b.summary.outage).toBeGreaterThan(a.summary.outage + 10);
+  });
+  it('慢节点，卡顿比超时短：全体停一会儿，没有任何指令', () => {
+    const r = simulate(C({ faultKind: 'slow', slowSec: 6 }));
+    for (const k of [0, 1, 2, 3]) expect(states(r, k)).toEqual(['healthy', 'hung', 'healthy']);
+    expect(allPosts(r).length).toBe(0);
+    expect(r.summary.outage).toBeCloseTo(6, 1);
+    expect(r.summary.failedStream + r.summary.failedTimeout).toBe(0);
+    expect(r.incidents[0].detected).toBeNull();
+  });
+  it('慢节点，卡顿比超时长：同伴误判成故障，中断比卡顿本身还长', () => {
+    const r = simulate(C({ faultKind: 'slow', slowSec: 25 }));
+    expect(states(r, 0)).toEqual(['healthy', 'hung', 'diagnosing', 'unhealthy', 'recovering', 'healthy']);
+    expect(posts(r).map((p) => p.instruction)).toEqual(['retry']);
+    expect(r.summary.engines1).toBe(4);
+    expect(r.summary.outage).toBeGreaterThan(25 + 10);
+    // 超时放宽到比卡顿长，就只是一次卡顿
+    expect(simulate(C({ faultKind: 'slow', slowSec: 25, npuOpTimeout: 30 })).summary.outage).toBeCloseTo(25, 1);
+  });
+  it('没开容错时，慢节点的误判代价是一次整实例重启', () => {
+    const r = simulate(C({ faultKind: 'slow', slowSec: 25, strategy: 'restart', duration: 480 }));
+    expect(r.summary.restartSec).toBeGreaterThan(180); expect(r.summary.engines1).toBe(4);
+  });
+});
+
+describe('检测', () => {
+  it('同伴卡在主机侧的 CPU 组上：等的是 CPU 组超时', () => {
+    const r = simulate(C({ detectPath: 'cpu' }));
+    expect(r.incidents[0].path).toBe('CPU 组超时 15 s');
+    expect(r.incidents[0].detected! - 40).toBeGreaterThanOrEqual(15);
+    expect(simulate(C()).incidents[0].path).toBe('NPU 算子超时 10 s');
+  });
+  it('自动：按故障落在一步里的位置定；空闲时起步先碰到的是 CPU 组', () => {
+    const r = simulate(C({ detectPath: 'auto' }));
+    expect(['CPU 组超时 15 s', 'NPU 算子超时 10 s']).toContain(r.incidents[0].path);
+    const idle = simulate(C({ detectPath: 'auto', workload: 'poisson', qps: 0.02, proactivePause: false, duration: 480 }));
+    expect(idle.incidents[0].path).toBe('空闲，没有步在跑');
+  });
+  it('全部空闲时卡掉线：其余引擎一直报健康，pause 让它们停下来，再缩容', () => {
+    const r = simulate(C({ workload: 'poisson', qps: 0.02, duration: 300 }));
+    expect(allPosts(r).map((p) => p.instruction)).toEqual(['pause', 'scale_down']);
+    expect(states(r, 0)).toEqual(['healthy', 'diagnosing', 'unhealthy', 'recovering', 'healthy']);
+    expect(resp(r, (x) => x.status === 'unhealthy' && x.fault_info === 'FaultTolerancePause')).toBe(true);
+    expect(r.incidents[0].recovered! - 40).toBeLessThan(20);
+  });
+  it('不主动 pause：要等下一个请求进来、卡住、超时，才轮到缩容', () => {
+    const a = simulate(C({ workload: 'poisson', qps: 0.02, duration: 300 })), b = simulate(C({ workload: 'poisson', qps: 0.02, duration: 300, proactivePause: false }));
+    expect(allPosts(b).map((p) => p.instruction)).toEqual(['scale_down']);
+    expect(b.incidents[0].recovered!).toBeGreaterThan(a.incidents[0].recovered! + 10);
+  });
+  it('空闲时的设备类故障是潜伏的：要到有步在跑才暴露', () => {
+    const r = simulate(C({ faultKind: 'transient', workload: 'poisson', qps: 0.02, duration: 300 }));
+    expect(r.incidents[0].t0).toBeGreaterThan(40);
+    expect(r.events.some((e) => e.text.includes('要等下一个请求进来才暴露'))).toBe(true);
+  });
+  it('忙的时候 pause 不能让卡住的引擎提前停下：准入先关掉，还是要等超时', () => {
+    const r = simulate(C());
+    expect(allPosts(r).map((p) => p.instruction)).toEqual(['pause', 'scale_down']);
+    const diag = r.segs[0].find((s) => s.state === 'diagnosing')!;
+    expect(diag.t0).toBeLessThan(40 + 3);
+    expect(r.segs[0].find((s) => s.state === 'unhealthy')!.t0).toBeGreaterThanOrEqual(40 + 10);
+  });
+  it('缩容以后协调器停用，引擎空闲时也在跑空批：再出事不用等请求', () => {
+    const r = simulate(C({ dp: 8, nRedundant: 64, workload: 'poisson', qps: 0.02, duration: 300, proactivePause: false, fault2: true, fault2At: 200, fault2Rank: 5 }));
+    const second = r.incidents[1];
+    expect(r.incidents[0].path).toBe('空闲，没有步在跑');
+    expect(second.path).toBe('NPU 算子超时 10 s');
+    expect(second.detected! - second.t0).toBeLessThan(11);
+  });
+});
+
+describe('编排器和恢复期限', () => {
+  it('request_id 发得不一致：签到 10 秒超时，这一轮作废，重发才成', () => {
+    const a = simulate(C()), r = simulate(C({ orchBug: 'rid' }));
+    expect(posts(r).map((p) => p.instruction)).toEqual(['scale_down', 'scale_down']);
+    expect(resp(r, (x) => typeof x.ft_error === 'string' && x.ft_error.includes('Not all engines joined recovery round'))).toBe(true);
+    expect(r.segs[0].every((s) => s.state !== 'dead')).toBe(true);
+    expect(r.summary.outage - a.summary.outage).toBeGreaterThan(CHECKIN_TIMEOUT - 0.01);
+    expect(r.summary.engines1).toBe(3);
+  });
+  it('漏发一个引擎：同样是签到超时', () => {
+    const r = simulate(C({ faultKind: 'transient', orchBug: 'partial' }));
+    const sent = r.orch.filter((o) => o.method === 'POST' && (o.body as Body).instruction === 'retry').map((o) => o.to);
+    expect(sent).toEqual([[0, 1, 2], [0, 1, 2, 3]]);
+    expect(r.summary.engines1).toBe(4);
+  });
+  it('恢复期限不因为失败的轮次重新计：期限太短，恢复到一半引擎就退出了', () => {
+    const r = simulate(C({ orchBug: 'rid', recoveryTimeout: 15, duration: 480 }));
+    expect(r.events.some((e) => e.text.includes('No recovery within 15s timeout'))).toBe(true);
+    expect(r.orch.some((o) => o.path === '整实例重启')).toBe(true);
+    expect(r.summary.restartSec).toBeGreaterThan(180);
+  });
+  it('scale_down 进行中又坏一张：参与的引擎等 CPU 组超时后全部 DEAD（终态），整实例重启', () => {
+    const r = simulate(C({ duration: 480, fault2: true, fault2At: 54, fault2Rank: 2 }));
+    expect(r.incidents.length).toBe(1); expect(r.incidents[0].ranks).toEqual([1, 2]);
+    expect(r.segs[0].some((s) => s.state === 'dead' && s.label === 'Recovery failed; full restart required')).toBe(true);
+    expect(r.summary.engines1).toBe(2);
+  });
+  it('retry 进行中坏一张：这一轮失败但不是终态，接着缩容', () => {
+    const r = simulate(C({ faultKind: 'transient', fault2: true, fault2At: 53, fault2Rank: 2 }));
+    expect(posts(r).map((p) => p.instruction)).toEqual(['retry', 'scale_down']);
+    expect(r.segs[0].every((s) => s.state !== 'dead')).toBe(true);
+    expect(r.summary.engines1).toBe(3);
+  });
+  it('已经缩过容的实例再遇到 KV 区内存错误：做不了原地恢复，只能重启', () => {
+    const r = simulate(C({ duration: 480, fault2: true, fault2Kind: 'uce-kv', fault2At: 120, fault2Rank: 2 }));
+    expect(r.orch.some((o) => o.note.includes('HBM UCE recovery after scale-down requires engine restart'))).toBe(true);
+    expect(r.incidents[1].chain[r.incidents[1].chain.length - 1]).toBe('整实例重启');
+  });
+  it('状态接口：恢复中报 unhealthy + ft_state recovering；缩容以后掩码里有死 rank', () => {
+    const r = simulate(C({ dp: 8, nRedundant: 64, qps: 12, duration: 300, fault2: true, fault2At: 120, fault2Rank: 5 }));
+    const masks = r.orch.flatMap((o) => (Array.isArray(o.resp) ? (o.resp as Record<string, unknown>[]) : [])).filter((x) => x.mask).map((x) => (x.mask as number[]).join(''));
+    expect(masks).toContain('00000000'); expect(masks).toContain('01000000');
+  });
+});
+
+describe('恢复容量', () => {
+  it('不开容错 + 备卡：重启时备卡顶替坏卡，回到满配', () => {
+    const r = simulate(C({ strategy: 'restart', spare: 1, duration: 480 }));
+    expect(r.summary.engines1).toBe(4);
+    const last = r.cards[r.cards.length - 1];
+    expect(last.map[1]).toEqual([4]); expect(last.spare).toEqual([]); expect(last.bad).toEqual([1]);
+  });
+  it('TP=2：坏一张卡，同组的好卡跟着停；备卡只换坏的那张', () => {
+    const r = simulate(C({ tp: 2, nRedundant: 64, maxBatchedTokens: 1024, strategy: 'restart', spare: 1, duration: 480 }));
+    const last = r.cards[r.cards.length - 1];
+    expect(last.map[1]).toEqual([8, 3]); expect(last.bad).toEqual([2]);
+    expect(r.summary.engines1).toBe(4);
+  });
+  it('计划内恢复满配：摘流、排空、重启，回到 DP=4', () => {
+    const r = simulate(C({ duration: 600, restoreAt: 150 }));
+    expect(r.incidents.map((x) => x.kind)).toEqual(['kill', 'planned']);
+    expect(r.segs[0].some((s) => s.state === 'draining')).toBe(true);
+    expect(r.placements.map((p) => p.kind)).toEqual(['init', 'scale_down', 'restart']);
+    expect(r.summary.engines1).toBe(4);
+    expect(r.flags[r.flags.length - 1]).toMatchObject({ coordinatorDisabled: false, eplbSuppressed: false });
+    expect(r.cards[r.cards.length - 1].bad).toEqual([]);
+  });
+  it('引擎进程崩溃（卡没坏）以后缩了容：不换件，计划内重启就能回满配', () => {
+    const r = simulate(C({ faultKind: 'engine', duration: 600, restoreAt: 150 }));
+    expect(r.summary.engines1).toBe(4);
+    expect(r.orch.find((o) => o.path === '计划内重启')!.note).not.toContain('更换');
+  });
+  it('已经是满配就不做', () => {
+    const r = simulate(C({ faultKind: 'transient', restoreAt: 150 }));
+    expect(r.incidents.length).toBe(1); expect(r.orch.some((o) => o.path === '计划内重启')).toBe(false);
   });
 });

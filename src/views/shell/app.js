@@ -158,7 +158,7 @@ const sn950 = mountWorkbench($('#sn950')); window.sn950 = sn950;
 sn950.onToggle = (on) => { $('#btn-950').classList.toggle('on', on); serveHud.cover(on); };
 // 在工作台的组网图上点一个计算柜：回到 3D，定位到当前（或 1-1）超节点里的那个柜
 sn950.onLocate = (kind, i) => { sn950.close(); const sn = view.sn || '1-1', [p, k] = sn.split('-'); userMoved(); twin.focusSn(sn); twin.select(`${kind}_${p}_${k}_${i}`); };
-// 减卡缩容演示：工作台里点"在 3D 里看"，回到机柜内部，这个柜的卡按推理服务的引擎状态显示；播放进度和 2D 共用
+// 推理容错演示：工作台里点"在 3D 里看"，回到机柜内部，这个柜的卡按推理服务的引擎状态显示；播放进度和 2D 共用
 const serveRack = () => { const [p, k] = (view.sn || '1-1').split('-'); return `rack_${p}_${k}_1`; };
 const serveHud = mountServeHud(document.body, {
   back: () => sn950.open('serve'),

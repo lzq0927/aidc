@@ -398,7 +398,7 @@ body:has(#story:not(.hidden)) { --r: 420px; }
 .wb-chart { width: 100%; max-width: 640px; background: #fff; border: 1px solid var(--line); border-radius: 10px; } .wb-chart text { font-size: 10.5px; fill: var(--muted); }
 .wb-acts { display: flex; gap: 8px; flex-wrap: wrap; } .wb-acts button { font: inherit; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); cursor: pointer; } .wb-acts button:hover { border-color: #9aa3ad; }
 
-/* ---------- 减卡缩容页（工作台）和它在 3D 里的浮层 ---------- */
+/* ---------- 推理容错页（工作台）和它在 3D 里的浮层 ---------- */
 .sv svg { display: block; width: 100%; height: auto; background: #fff; border: 1px solid var(--line); border-radius: 10px; user-select: none; }
 .sv svg text { font-size: 11px; fill: var(--muted); font-variant-numeric: tabular-nums; } .sv svg text.ink { fill: var(--ink); } .sv svg text.lb { font-size: 12px; fill: var(--ink); font-weight: 600; }
 .sv svg text.tt { font-size: 12.5px; fill: var(--ink); font-weight: 600; } .sv svg text.in { font-size: 11px; fill: #fff; font-weight: 600; pointer-events: none; } .sv svg text.in.dk { fill: #3a434c; }
@@ -430,6 +430,16 @@ body:has(#story:not(.hidden)) { --r: 420px; }
 #sn950 .sv-log td:first-child { width: 64px; color: var(--ink); font-variant-numeric: tabular-nums; } .sv-log code { display: block; color: #3a434c; word-break: break-all; } .sv-log tr.fut td { opacity: 0.42; }
 #sn950 .sv-pre td:first-child { width: 46%; color: var(--ink); white-space: normal; } .sv-pre i { display: inline-block; width: 18px; font-style: normal; font-weight: 700; color: #2f9e5b; } .sv-pre tr[data-ok="false"] i { color: #a21e38; }
 #sn950 .sv-cmp td:first-child { width: 300px; } .sv-cmp td { font-variant-numeric: tabular-nums; }
+.sv-card b u { margin-left: 6px; padding: 0 5px; border-radius: 4px; background: #fbeef0; color: #8a1a30; font-size: 10.5px; font-weight: 600; text-decoration: none; } .sv-card b u[data-k="spare"] { background: #eef4fb; color: #1a4b86; }
+.sv-card[data-st="spare"] { background: #fafbfc; border-style: dashed; }
+.sv-fault { margin: 0 0 12px; padding: 10px 14px; background: #fff; border: 1px solid var(--line); border-radius: 10px; line-height: 1.6; }
+.sv-fault p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 0 6px; } .sv-fault p b { font-size: 13.5px; } .sv-fault p span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.sv-fault p i, .sv-fmea td i { padding: 0 6px; border-radius: 4px; background: #eef0f2; color: #3a434c; font-size: 11px; font-style: normal; } .sv-fault p i[data-k="hw"], .sv-fmea td i { background: #fdf3e3; color: #7a4a00; }
+.sv-fault dl { display: grid; grid-template-columns: 76px 1fr; gap: 2px 10px; margin: 0; } .sv-fault dt { color: var(--muted); } .sv-fault dd { margin: 0; } .sv-fault code { word-break: break-all; color: #3a434c; }
+.sv-log details { margin-top: 3px; } .sv-log summary { cursor: pointer; color: var(--muted); font-size: 11.5px; } .sv-log details code { padding-left: 12px; }
+#sn950 .sv-fmea td:first-child { color: var(--ink); } .sv-fmea td { font-variant-numeric: tabular-nums; } .sv-fmea td i { margin-left: 6px; }
+#sn950 .sv-fmea tr.grp td { padding-top: 10px; color: var(--muted); font-size: 11.5px; font-weight: 600; background: none; cursor: default; } .sv-fmea[data-stale="true"] tbody { opacity: 0.45; }
+#sn950 .sv-fmea td, #sn950 .sv-fmea th { white-space: nowrap; } #sn950 .sv-fmea td:nth-child(4) { white-space: normal; min-width: 240px; width: 34%; } #sn950 .sv-fmea .barcell { width: 14%; min-width: 110px; }
 .sv-hud { left: 50%; bottom: 62px; transform: translateX(-50%); width: min(880px, calc(100vw - 720px)); min-width: 520px; padding: 10px 14px 12px; z-index: 12; }
 .sv-hud header { display: flex; align-items: center; gap: 10px; } .sv-hud header b { font-size: 13.5px; } .sv-hud header span { color: var(--muted); }
 .sv-hud .row { display: flex; align-items: center; gap: 8px; margin-top: 8px; } .sv-hud input[type="range"] { flex: 1; accent-color: var(--ink); } .sv-hud .sv-time { min-width: 96px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }

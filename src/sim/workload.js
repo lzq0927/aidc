@@ -671,11 +671,11 @@ export const workloadMethods = {
       }
     }
     for (const nd of nodes) if (nd.iso && nd.st !== 'fault') nd.st = nd.st === 'off' ? 'off' : 'iso';
-    // 减卡缩容演示（工作台"减卡缩容"页在 3D 里看）：这个柜的卡按推理服务的引擎状态显示。只影响显示，不进仿真状态
+    // 推理容错演示（工作台"推理容错"页在 3D 里看）：这个柜的卡按推理服务的引擎状态显示。只影响显示，不进仿真状态
     const ov = this.serveOverlay;
     if (ov && ov.rack === r.id && alive) for (const nd of nodes) {
       let util = 0, bad = false, any = false;
-      nd.npu.forEach((x, u) => { const o = ov.at(nd.n, u); if (!o) { x.st = 'standby'; return; } any = true; x.st = o.st; x.ft = o.text; x.part = o.part; if (o.st === 'fault' || o.st === 'iso' || o.st === 'off') x.freq = 0; util = Math.max(util, o.util); if (o.st !== 'ok') bad = true; });
+      nd.npu.forEach((x, u) => { const o = ov.at(nd.n, u); if (!o) { x.st = 'standby'; return; } any = true; x.st = o.st; x.ft = o.text; x.part = o.part; if (o.st === 'fault' || o.st === 'iso' || o.st === 'off') x.freq = 0; util = Math.max(util, o.util); if (o.st !== 'ok' && o.st !== 'standby') bad = true; });
       nd.st = !any ? 'standby' : bad ? 'warn' : 'ok'; nd.util = util; nd.ft = any;
     }
     return nodes;
@@ -706,7 +706,7 @@ export const workloadMethods = {
     } else if (u.kind === 'npu') {
       const x = nd.npu[u.u], cores = this.npuCores(r, u.n, u.u);
       status = x.st === 'slow' || x.st === 'recover' ? 'warn' : x.st === 'sdc' ? 'fault' : nd.iso || x.st === 'iso' ? 'standby' : x.st;
-      if (x.ft) rows.push(['减卡缩容演示', x.ft]);
+      if (x.ft) rows.push(['推理容错演示', x.ft]);
       rows.push(['所属', `节点 ${u.n + 1} · ${r.short}`], ['AICore', `${cores.filter((c) => c.st === 'ok' || c.st === 'warn').length} / ${CORES_PER_NPU} 正常`], ['最低核频率', pct(Math.min(...cores.map((c) => c.freq)))], ['训练 rank', `#${(r.idx * 8 + u.n) * 8 + u.u}（共 1024）`], ['HBM', x.part === 'hbm' && x.st === 'fault' ? '不可纠正错误' : '正常']);
     } else if (u.kind === 'node') {
       status = nd.st === 'slow' || nd.st === 'sdc' ? 'warn' : nd.st === 'iso' ? 'standby' : nd.st;

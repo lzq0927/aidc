@@ -1,10 +1,12 @@
-// 减卡缩容页的图：引擎时间线、专家放置矩阵、业务指标曲线。都是纯展示，数据来自 src/sim/serve/serve.ts 的仿真结果。
+// 推理容错页的图：引擎时间线、专家放置矩阵、业务指标曲线。都是纯展示，数据来自 src/sim/serve/serve.ts 的仿真结果。
 import { useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { STATE_NAME, segAt, type EState, type Placement, type ServeResult } from '../../sim/serve/serve.ts';
 import { replicaCount } from '../../sim/serve/eplb.ts';
 
-/** 状态色只用来表示状态：绿 健康，黄橙 有问题但还在，蓝 恢复中，红 死了，灰 不在了。 */
-export const STATE_COLOR: Record<EState, string> = { healthy: '#3d9a6c', hung: '#3d9a6c', diagnosing: '#e0b040', unhealthy: '#d9822b', recovering: '#2a72a0', dead: '#a21e38', removed: '#c5ccd3', restarting: '#8c9ba6' };
+/** 状态色只用来表示状态：绿 健康，黄橙 有问题但还在，蓝 恢复中，浅蓝 计划内排空，红 死了，灰 不在了。 */
+export const STATE_COLOR: Record<EState, string> = { healthy: '#3d9a6c', hung: '#3d9a6c', diagnosing: '#e0b040', unhealthy: '#d9822b', recovering: '#2a72a0', dead: '#a21e38', removed: '#c5ccd3', restarting: '#8c9ba6', draining: '#8fb9d4' };
+/** 一次事件的叫法：故障按先后编号，计划内的重启单独叫。 */
+export const incName = (r: ServeResult, k: number) => (r.incidents[k].kind === 'planned' ? '计划内重启' : `故障 ${r.incidents.slice(0, k + 1).filter((x) => x.kind !== 'planned').length}`);
 export const BLUE = '#2a72a0', RED = '#a21e38', GRAY = '#8c9ba6';
 export const sec = (t: number, d = 1) => `${t.toFixed(d)} s`;
 
@@ -37,13 +39,13 @@ export function Timeline({ r, win, t, hover, onHover, onSeek }: Shared) {
         <pattern id="sv-gone" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#eef0f2" /><rect width="1.5" height="6" fill="#c5ccd3" /></pattern>
       </defs>
       {ticksOf(win).map((x) => <g key={x}><line x1={X(x)} x2={X(x)} y1={top - 4} y2={H - 22} stroke="#e6e9ec" /><text x={X(x)} y={H - 8} textAnchor="middle" className="ax">{x} s</text></g>)}
-      {r.incidents.map((i, k) => i.t0 >= a && i.t0 <= b && <g key={k}><path d={`M${X(i.t0) - 5} 4h10l-5 9z`} fill={RED} /><text x={X(i.t0) + 8} y={13} className="ax ink">故障 {k + 1} · rank {i.rank}</text></g>)}
+      {r.incidents.map((i, k) => i.t0 >= a && i.t0 <= b && <g key={k}><path d={`M${X(i.t0) - 5} 4h10l-5 9z`} fill={i.kind === 'planned' ? BLUE : RED} /><text x={X(i.t0) + 8} y={13} className="ax ink">{incName(r, k)}{i.kind === 'planned' ? '' : ` · rank ${i.ranks.length > 1 ? `${i.ranks[0]}…${i.ranks[i.ranks.length - 1]}` : i.rank}`}</text></g>)}
       {/* 编排器：发指令是实心菱形，查状态是小竖线 */}
       <text x={L - 8} y={y(0) + 16} textAnchor="end" className="lb">编排器</text>
       <line x1={L} x2={W - R} y1={y(0) + rowH / 2} y2={y(0) + rowH / 2} stroke="#d5dade" />
       {r.orch.filter((o) => o.t >= a && o.t <= b).map((o, i) => { const x = X(o.t), c = y(0) + rowH / 2; return o.method === 'GET'
         ? <line key={i} x1={x} x2={x} y1={c - 6} y2={c + 6} stroke={GRAY} strokeWidth={2}><title>{`${sec(o.t)}  GET ${o.path}\n${o.note}`}</title></line>
-        : <path key={i} d={`M${x} ${c - 8}l7 8l-7 8l-7 -8z`} fill={o.method === 'POST' ? BLUE : '#171b20'} stroke="#fff" strokeWidth={1.5}><title>{`${sec(o.t)}  ${o.method === 'POST' ? `POST ${o.path}  ${JSON.stringify(o.body)}` : o.path}\n${o.note}`}</title></path>; })}
+        : <path key={i} d={`M${x} ${c - 8}l7 8l-7 8l-7 -8z`} fill={o.method !== 'POST' ? '#171b20' : (o.body as { instruction?: string })?.instruction === 'pause' ? '#fff' : BLUE} stroke={o.method === 'POST' && (o.body as { instruction?: string })?.instruction === 'pause' ? BLUE : '#fff'} strokeWidth={1.5}><title>{`${sec(o.t)}  ${o.method === 'POST' ? `POST ${o.path}  ${JSON.stringify(o.body)}` : o.path}\n${o.note}`}</title></path>; })}
       {/* 网关：每秒被拒的次数 */}
       <text x={L - 8} y={y(1) + 16} textAnchor="end" className="lb">网关拒绝</text>
       <rect x={L} y={y(1)} width={W - L - R} height={rowH} rx={4} fill="#f3f5f7" />
@@ -53,7 +55,7 @@ export function Timeline({ r, win, t, hover, onHover, onSeek }: Shared) {
         <text x={L - 8} y={y(k + 2) + 22} textAnchor="end" className="ax">{tp > 1 ? `卡 ${k * tp}–${k * tp + tp - 1}` : `卡 ${k}`}</text>
         {segs.filter((s) => s.t1 > a && s.t0 < b).map((s, i) => { const x0 = X(s.t0), x1 = X(s.t1), w = Math.max(1.5, x1 - x0 - 1.5), txt = s.state === 'recovering' ? s.label.replace(/（.*$/, '') : s.state === 'healthy' ? '' : STATE_NAME[s.state];
           return <g key={i}><rect x={x0} y={y(k + 2)} width={w} height={rowH} rx={Math.min(4, w / 2)} fill={s.state === 'hung' ? 'url(#sv-hung)' : s.state === 'removed' ? 'url(#sv-gone)' : STATE_COLOR[s.state]} opacity={s.state === 'healthy' ? 0.85 : 1}><title>{`rank ${k}  ${sec(s.t0)} – ${sec(s.t1)}（${sec(s.t1 - s.t0)}）\n${STATE_NAME[s.state]}${s.label ? `：${s.label}` : ''}`}</title></rect>
-            {txt && w > txt.length * 11 + 10 && <text x={x0 + 6} y={y(k + 2) + 16} className={`in${s.state === 'removed' || s.state === 'diagnosing' ? ' dk' : ''}`}>{txt}</text>}</g>; })}
+            {txt && w > txt.length * 11 + 10 && <text x={x0 + 6} y={y(k + 2) + 16} className={`in${s.state === 'removed' || s.state === 'diagnosing' || s.state === 'draining' ? ' dk' : ''}`}>{txt}</text>}</g>; })}
       </g>)}
       {hover != null && <line x1={X(hover)} x2={X(hover)} y1={top - 4} y2={H - 22} stroke="#69727c" strokeDasharray="3 3" />}
       {t >= a && t <= b && <g><line x1={X(t)} x2={X(t)} y1={top - 8} y2={H - 22} stroke="#171b20" strokeWidth={1.5} /><circle cx={X(t)} cy={top - 8} r={4} fill="#171b20" /></g>}
@@ -64,16 +66,16 @@ export function Timeline({ r, win, t, hover, onHover, onSeek }: Shared) {
 
 /** 图例：状态色。 */
 export function StateLegend() {
-  const L: EState[] = ['healthy', 'hung', 'diagnosing', 'unhealthy', 'recovering', 'dead', 'removed', 'restarting'];
+  const L: EState[] = ['healthy', 'hung', 'diagnosing', 'unhealthy', 'recovering', 'dead', 'removed', 'restarting', 'draining'];
   return <div className="sv-legend">{L.map((s) => <span key={s}><i style={{ background: s === 'hung' ? 'repeating-linear-gradient(45deg,#3d9a6c 0 3px,#e0b040 3px 6px)' : s === 'removed' ? 'repeating-linear-gradient(45deg,#eef0f2 0 3px,#c5ccd3 3px 4.5px)' : STATE_COLOR[s] }} />{STATE_NAME[s]}</span>)}
-    <span><svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 1l6 6l-6 6l-6 -6z" fill={BLUE} /></svg>编排器发指令</span><span><svg width="6" height="14"><line x1="3" x2="3" y1="1" y2="13" stroke={GRAY} strokeWidth="2" /></svg>查状态</span></div>;
+    <span><svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 1l6 6l-6 6l-6 -6z" fill={BLUE} /></svg>恢复指令</span><span><svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 1.8l5.2 5.2l-5.2 5.2l-5.2 -5.2z" fill="#fff" stroke={BLUE} strokeWidth="1.5" /></svg>pause</span><span><svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 1l6 6l-6 6l-6 -6z" fill="#171b20" /></svg>平台动作（重启、结束进程、摘流）</span><span><svg width="6" height="14"><line x1="3" x2="3" y1="1" y2="13" stroke={GRAY} strokeWidth="2" /></svg>查状态</span></div>;
 }
 
 /**
  * 专家放置矩阵：一行一张卡（一个 EP rank），一格一个物理槽位，格里是逻辑专家号。
  * 深蓝是这次缩容改写、需要从磁盘重载的槽位；浅蓝是有多个副本的专家；斜纹是死 rank 的槽位。
  */
-export function Matrix({ p, layer, nLogical, tp, onCard }: { p: Placement; layer: number; nLogical: number; tp: number; onCard?: (ep: number) => void }) {
+export function Matrix({ p, layer, nLogical, tp, cards, onCard }: { p: Placement; layer: number; nLogical: number; tp: number; /** 各 DP rank 占的卡。 */ cards: number[][]; onCard?: (card: number) => void }) {
   const row = p.layers[Math.min(layer, p.layers.length - 1)], nEp = row.length / p.nLocal, changed = useMemo(() => new Set(p.changed[Math.min(layer, p.changed.length - 1)] ?? []), [p, layer]);
   const cnt = useMemo(() => replicaCount(row, nLogical), [row, nLogical]), [hot, setHot] = useState<number | null>(null);
   const L = 118, RB = 216, cw = Math.min(22, (W - L - RB) / p.nLocal), ch = nEp > 16 ? 13 : 20, H = 18 + nEp * (ch + 3) + 6, qMax = Math.max(...p.q, 1e-9), alive = p.q.filter((x) => x > 0).length || 1, big = cw >= 17 && ch >= 16;
@@ -81,13 +83,13 @@ export function Matrix({ p, layer, nLogical, tp, onCard }: { p: Placement; layer
   return <svg viewBox={`0 0 ${W} ${H}`} className="sv-mx" role="img" aria-label={`专家放置，第 ${layer} 层`} onMouseLeave={() => setHot(null)}>
     <defs><pattern id="sv-dead" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="#f1f3f5" /><rect width="1.3" height="5" fill="#c5ccd3" /></pattern></defs>
     <text x={L} y={11} className="ax">槽位 0 … {p.nLocal - 1}</text><text x={L + p.nLocal * cw + 14} y={11} className="ax">专家负载（相对均分）</text><text x={W - 4} y={11} textAnchor="end" className="ax">重载</text>
-    {Array.from({ length: nEp }, (_, e) => { const y = 18 + e * (ch + 3), dp = p.ranks[Math.floor(e / tp)], isDead = dead.has(dp), q = p.q[e] ?? 0, rel = q * alive;
+    {Array.from({ length: nEp }, (_, e) => { const y = 18 + e * (ch + 3), dp = p.ranks[Math.floor(e / tp)], isDead = dead.has(dp), q = p.q[e] ?? 0, rel = q * alive, card = cards[dp]?.[e % tp] ?? e;
       return <g key={e}>
-        <text x={L - 8} y={y + ch * 0.72} textAnchor="end" className={`lb${onCard ? ' pick' : ''}`} onClick={() => onCard?.(e)}>{nEp > 16 ? `卡 ${e}` : `卡 ${e} · DP ${dp}${tp > 1 ? `.${e % tp}` : ''}`}</text>
+        <text x={L - 8} y={y + ch * 0.72} textAnchor="end" className={`lb${onCard ? ' pick' : ''}`} onClick={() => onCard?.(card)}>{nEp > 16 ? `卡 ${card}` : `卡 ${card} · DP ${dp}${tp > 1 ? `.${e % tp}` : ''}`}</text>
         {Array.from({ length: p.nLocal }, (_, s) => { const slot = e * p.nLocal + s, l = row[slot], isNew = changed.has(slot);
           return <g key={s} onMouseEnter={() => setHot(l >= 0 ? l : null)}>
             <rect x={L + s * cw} y={y} width={cw - 1.5} height={ch} rx={2} fill={l < 0 ? 'url(#sv-dead)' : isNew ? BLUE : cnt[l] > 1 ? '#c5d9e8' : '#e4e9ed'} stroke={hot != null && l === hot ? '#171b20' : 'none'} strokeWidth={1.5}>
-              <title>{l < 0 ? `卡 ${e} 槽位 ${s}：这张卡已摘除` : `卡 ${e} 槽位 ${s}：逻辑专家 ${l}，共 ${cnt[l]} 个副本${isNew ? '；这次缩容改写，权重从磁盘重载' : ''}`}</title></rect>
+              <title>{l < 0 ? `卡 ${card} 槽位 ${s}：这张卡已摘除` : `卡 ${card} 槽位 ${s}：逻辑专家 ${l}，共 ${cnt[l]} 个副本${isNew ? '；这次缩容改写，权重从磁盘重载' : ''}`}</title></rect>
             {big && l >= 0 && <text x={L + s * cw + (cw - 1.5) / 2} y={y + ch * 0.7} textAnchor="middle" className={`cell${isNew ? ' on' : ''}`}>{l}</text>}
           </g>; })}
         {!isDead && p.q.length > 0 && <g><rect x={L + p.nLocal * cw + 14} y={y + ch / 2 - 4} width={Math.max(2, 80 * (q / qMax))} height={8} rx={4} fill={rel > 1.05 ? '#d9822b' : GRAY} /><text x={L + p.nLocal * cw + 100} y={y + ch * 0.72} className="ax ink">{rel.toFixed(2)}×</text></g>}
@@ -108,7 +110,7 @@ export function Chart({ title, unit, lines, r, win, t, hover, onHover, onSeek, f
   return <div className="sv-chart"><svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={title} onMouseMove={(e) => onHover(timeOf(e, L, R, win))} onMouseLeave={() => onHover(null)} onClick={(e) => onSeek(timeOf(e, L, R, win))}>
     <text x={L} y={14} className="tt">{title}</text><text x={L + title.length * 13 + 8} y={14} className="ax">{unit}</text>
     <text x={W - R} y={14} textAnchor="end" className="ax ink">{sec(hover ?? t)}{lines.map((l) => <tspan key={l.name}>　<tspan fill={l.color}>●</tspan> {l.name} {fmt(l.data[at] ?? 0)}</tspan>)}</text>
-    {r.incidents.map((i, k) => { const x0 = Math.max(a, i.t0), x1 = Math.min(b, i.recovered ?? r.cfg.duration); return x1 > x0 && <rect key={k} x={X(x0)} y={T} width={X(x1) - X(x0)} height={H - T - B} fill="rgba(162,30,56,0.07)"><title>{`故障 ${k + 1}：${sec(i.t0)} 发生，${i.recovered != null ? `${sec(i.recovered)} 恢复接业务` : '到结束还没恢复'}`}</title></rect>; })}
+    {r.incidents.map((i, k) => { const x0 = Math.max(a, i.t0), x1 = Math.min(b, i.recovered ?? r.cfg.duration); return x1 > x0 && <rect key={k} x={X(x0)} y={T} width={X(x1) - X(x0)} height={H - T - B} fill={i.kind === 'planned' ? 'rgba(42,114,160,0.08)' : 'rgba(162,30,56,0.07)'}><title>{`${incName(r, k)}：${sec(i.t0)} ${i.kind === 'planned' ? '开始摘流' : '发生'}，${i.recovered != null ? `${sec(i.recovered)} 恢复接业务` : '到结束还没恢复'}`}</title></rect>; })}
     {[0, 0.5, 1].map((f) => <g key={f}><line x1={L} x2={W - R} y1={Y(yMax * f)} y2={Y(yMax * f)} stroke={f ? '#e6e9ec' : '#c3cad1'} /><text x={L - 6} y={Y(yMax * f) + 4} textAnchor="end" className="ax">{fmt(yMax * f)}</text></g>)}
     {ticksOf(win).map((x) => <text key={x} x={X(x)} y={H - 6} textAnchor="middle" className="ax">{x}</text>)}
     {ref0 && <g><line x1={L} x2={W - R} y1={Y(ref0.v)} y2={Y(ref0.v)} stroke="#171b20" strokeDasharray="6 4" /><text x={L + 8} y={Y(ref0.v) - 5} className="ax ink">{ref0.name}</text></g>}
@@ -135,7 +137,7 @@ export function TtftChart({ r, win, t, hover, onHover, onSeek }: Shared) {
     <text x={L} y={14} className="tt">首 token 时延</text><text x={L + 96} y={14} className="ax">每个点一个请求，横轴是到达时刻；对数刻度</text>
     <g transform={`translate(${W - R - 330} 6)`}><circle cx={5} cy={5} r={3} fill={BLUE} /><text x={13} y={9} className="ax ink">完成</text><circle cx={55} cy={5} r={3} fill="#d9822b" /><text x={63} y={9} className="ax ink">还没结束</text>
       <path d="M130 1l8 8m0 -8l-8 8" stroke={RED} strokeWidth={2} /><text x={143} y={9} className="ax ink">输出到一半断了</text><path d="M236 2v7" stroke={RED} strokeWidth={2} /><text x={243} y={9} className="ax ink">一直没进去，放弃</text></g>
-    {r.incidents.map((i, k) => { const x0 = Math.max(a, i.t0), x1 = Math.min(b, i.recovered ?? r.cfg.duration); return x1 > x0 && <rect key={k} x={X(x0)} y={T} width={X(x1) - X(x0)} height={H - T - B} fill="rgba(162,30,56,0.07)" />; })}
+    {r.incidents.map((i, k) => { const x0 = Math.max(a, i.t0), x1 = Math.min(b, i.recovered ?? r.cfg.duration); return x1 > x0 && <rect key={k} x={X(x0)} y={T} width={X(x1) - X(x0)} height={H - T - B} fill={i.kind === 'planned' ? 'rgba(42,114,160,0.08)' : 'rgba(162,30,56,0.07)'} />; })}
     {[0.1, 1, 10, 100].map((v) => <g key={v}><line x1={L} x2={W - R} y1={Y(v)} y2={Y(v)} stroke="#e6e9ec" /><text x={L - 6} y={Y(v) + 4} textAnchor="end" className="ax">{v} s</text></g>)}
     <text x={L - 6} y={T + 10} textAnchor="end" className="ax ink">失败</text><line x1={L} x2={W - R} y1={T + 16} y2={T + 16} stroke="#e6e9ec" />
     <line x1={L} x2={W - R} y1={Y(slo)} y2={Y(slo)} stroke="#171b20" strokeDasharray="6 4" /><text x={L + 8} y={Y(slo) - 5} className="ax ink">目标 ≤ {slo} s</text>
