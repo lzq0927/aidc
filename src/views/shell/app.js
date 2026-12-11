@@ -2,6 +2,7 @@ import './style.css';
 import { Sim, PRESETS, PODS, BUILDINGS, SN_PER_POD, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, UPS_CAP, STATUS_TEXT } from '../../sim/sim.js';
 import { LAYERS, FTYPE, FAULT_MODES, MODE, MODE_OF_TYPE, MCLASS, MECHANISMS, MECH, fmtReal } from '../../data/library.ts';
 import { mountWorkbench } from '../workbench/Workbench.tsx';
+import { mountServeHud, overlayAt } from '../workbench/ServeHud.tsx';
 import { parseUnit, JOB_STATE, NODES_PER_SN, CORES_PER_NPU, STEP_SEC } from '../../sim/workload.js';
 import { buildSteps } from '../../sim/story.ts';
 import { viewOf } from '../../sim/view.ts';
@@ -154,9 +155,21 @@ $('#btn-top').onclick = () => { userMoved(); twin.setTop(!twin.top); };
 twin.onTop = (on) => $('#btn-top').classList.toggle('on', on);
 // Atlas 950 超节点详图
 const sn950 = mountWorkbench($('#sn950')); window.sn950 = sn950;
-sn950.onToggle = (on) => $('#btn-950').classList.toggle('on', on);
+sn950.onToggle = (on) => { $('#btn-950').classList.toggle('on', on); serveHud.cover(on); };
 // 在工作台的组网图上点一个计算柜：回到 3D，定位到当前（或 1-1）超节点里的那个柜
 sn950.onLocate = (kind, i) => { sn950.close(); const sn = view.sn || '1-1', [p, k] = sn.split('-'); userMoved(); twin.focusSn(sn); twin.select(`${kind}_${p}_${k}_${i}`); };
+// 减卡缩容演示：工作台里点"在 3D 里看"，回到机柜内部，这个柜的卡按推理服务的引擎状态显示；播放进度和 2D 共用
+const serveRack = () => { const [p, k] = (view.sn || '1-1').split('-'); return `rack_${p}_${k}_1`; };
+const serveHud = mountServeHud(document.body, {
+  back: () => sn950.open('serve'),
+  exit: () => { sim.serveOverlay = null; serveHud.exit(); },
+  locate: (ep, deep) => { const rack = sim.serveOverlay?.rack || serveRack(); userMoved(); twin.focus(`${rack}/n${Math.floor(ep / 8)}${deep ? `/u${ep % 8}` : ''}`, true); },
+});
+sn950.onServe3d = (ep) => {
+  const rack = sim.serveOverlay?.rack || serveRack();
+  sim.serveOverlay = { rack, at: overlayAt }; serveHud.enter(); sn950.close(); userMoved();
+  if (ep == null) twin.enter(rack); else twin.focus(`${rack}/n${Math.floor(ep / 8)}`, true);
+};
 // 在机柜内部打开时直接看计算柜内部那一页，其余层级看整机组网
 $('#btn-950').onclick = () => (sn950.isOpen ? sn950.close() : sn950.open(view.level === 'rack' && sim.comps[view.rack]?.type === 'rack' ? 'cab' : undefined));
 addEventListener('keydown', (e) => {

@@ -671,13 +671,20 @@ export const workloadMethods = {
       }
     }
     for (const nd of nodes) if (nd.iso && nd.st !== 'fault') nd.st = nd.st === 'off' ? 'off' : 'iso';
+    // 减卡缩容演示（工作台"减卡缩容"页在 3D 里看）：这个柜的卡按推理服务的引擎状态显示。只影响显示，不进仿真状态
+    const ov = this.serveOverlay;
+    if (ov && ov.rack === r.id && alive) for (const nd of nodes) {
+      let util = 0, bad = false, any = false;
+      nd.npu.forEach((x, u) => { const o = ov.at(nd.n, u); if (!o) { x.st = 'standby'; return; } any = true; x.st = o.st; x.ft = o.text; x.part = o.part; if (o.st === 'fault' || o.st === 'iso' || o.st === 'off') x.freq = 0; util = Math.max(util, o.util); if (o.st !== 'ok') bad = true; });
+      nd.st = !any ? 'standby' : bad ? 'warn' : 'ok'; nd.util = util; nd.ft = any;
+    }
     return nodes;
   },
 
   // 一个 NPU 的 36 个 AICore：频率、状态
   npuCores(r, n, u) {
     const nd = this.rackUnits(r)[n], x = nd.npu[u];
-    const base = r.powered && !r.fault && !r.off ? r.freq : 0;
+    const base = x.ft && (x.st === 'fault' || x.st === 'iso' || x.st === 'off') ? 0 : r.powered && !r.fault && !r.off ? r.freq : 0;
     return Array.from({ length: CORES_PER_NPU }, (_, c) => {
       const hit = x.uf && x.uf.kind === 'core' && x.uf.c === c, t = hit ? x.uf.mode.type : null;
       const whole = x.uf && x.uf.kind !== 'core' && x.uf.mode.type === 'hard';
@@ -698,7 +705,8 @@ export const workloadMethods = {
       rows.push(['所属', `NPU ${u.u + 1} · 节点 ${u.n + 1} · ${r.short}`], ['频率', pct(c.freq)], ['结温', `${c.temp.toFixed(0)} °C`], ['状态', { ok: '正常', warn: '随整柜降频', slow: 'DVFS 异常降频', fault: '挂死', sdc: '已检出计算错误', off: '停止', iso: '所在节点已被隔离' }[c.st]]);
     } else if (u.kind === 'npu') {
       const x = nd.npu[u.u], cores = this.npuCores(r, u.n, u.u);
-      status = x.st === 'slow' ? 'warn' : x.st === 'sdc' ? 'fault' : nd.iso ? 'standby' : x.st;
+      status = x.st === 'slow' || x.st === 'recover' ? 'warn' : x.st === 'sdc' ? 'fault' : nd.iso || x.st === 'iso' ? 'standby' : x.st;
+      if (x.ft) rows.push(['减卡缩容演示', x.ft]);
       rows.push(['所属', `节点 ${u.n + 1} · ${r.short}`], ['AICore', `${cores.filter((c) => c.st === 'ok' || c.st === 'warn').length} / ${CORES_PER_NPU} 正常`], ['最低核频率', pct(Math.min(...cores.map((c) => c.freq)))], ['训练 rank', `#${(r.idx * 8 + u.n) * 8 + u.u}（共 1024）`], ['HBM', x.part === 'hbm' && x.st === 'fault' ? '不可纠正错误' : '正常']);
     } else if (u.kind === 'node') {
       status = nd.st === 'slow' || nd.st === 'sdc' ? 'warn' : nd.st === 'iso' ? 'standby' : nd.st;

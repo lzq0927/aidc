@@ -134,7 +134,7 @@ export const interiorMethods = {
     P(sl, m.trayFace, gBox(0.68, 0.17, 0.014, 0, 0, 0.467));
     for (const sx of [-1, 1]) P(sl, m.steel, gBox(0.05, 0.02, 0.04, sx * 0.27, 0.075, 0.49));
     const npuPos = (this.npuPos = []);
-    const npuInfo = (i) => { const x = units()[this.sledN].npu[i]; return x.st === 'fault' ? `故障：${x.uf.mode.name}` : x.st === 'slow' ? `降速至 ${pctS(x.freq)}：${x.uf.mode.name}` : x.st === 'sdc' ? '已检出计算结果错误' : x.st === 'off' ? '已下电' : `频率 ${pctS(x.freq)} · rank #${(cur().idx * 8 + this.sledN) * 8 + i}`; };
+    const npuInfo = (i) => { const x = units()[this.sledN].npu[i]; return x.ft ? x.ft : x.st === 'fault' ? `故障：${x.uf.mode.name}` : x.st === 'slow' ? `降速至 ${pctS(x.freq)}：${x.uf.mode.name}` : x.st === 'sdc' ? '已检出计算结果错误' : x.st === 'off' ? '已下电' : `频率 ${pctS(x.freq)} · rank #${(cur().idx * 8 + this.sledN) * 8 + i}`; };
     for (let i = 0; i < 8; i++) {
       const x = -0.225 + (i % 4) * 0.15, z = i < 4 ? 0.3 : 0.08;
       P(sl, m.pcb, gBox(0.12, 0.02, 0.17, x, 0.012, z)); npuPos.push([x, 0.032, z]);
@@ -175,7 +175,7 @@ export const interiorMethods = {
     this.npuHbm = [[-0.045, -0.016], [-0.045, 0.028], [0.045, -0.016], [0.045, 0.028]].map(([x, z], k) => {
       const o = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.009, 0.034), new THREE.MeshStandardMaterial({ color: 0x2b3038, metalness: 0.4, roughness: 0.4 })); o.position.set(x, 0.0085, z); ng.add(o);
       this.part(ng, x, 0.012, z, 0.014, 0.014, 0.036, { name: `HBM ${k + 1}`, hint: '点击选中这块 NPU', click: () => this.select(`${cur().id}/n${this.sledN}/u${this.npuOpen}`),
-        info: () => { const x2 = units()[this.sledN].npu[this.npuOpen]; return x2.st === 'fault' && x2.part === 'hbm' ? `不可纠正错误：${x2.uf.mode.name}` : '高带宽内存 · 正常'; } });
+        info: () => { const x2 = units()[this.sledN].npu[this.npuOpen]; return x2.part === 'hbm' && x2.ft ? '不可纠正的多比特错误' : x2.st === 'fault' && x2.part === 'hbm' ? `不可纠正错误：${x2.uf.mode.name}` : '高带宽内存 · 正常'; } });
       return o;
     });
     this.part(ng, 0, 0.01, -0.043, 0.066, 0.01, 0.012, { name: 'IO Die × 2 / D2D 通路', info: () => { const x2 = units()[this.sledN].npu[this.npuOpen]; return x2.st === 'fault' && x2.part === 'iod' ? '通路失效' : 'Die 间互联和对外的灵衢 UB 端口 · 正常'; } });
@@ -458,6 +458,7 @@ export const interiorMethods = {
         if (st === 'off') return _c.setHex(lamp ? 0x30353c : 0x5a6068);
         if (st === 'slow') return _c.setHex(0xf57c20).multiplyScalar(0.6 + 0.4 * Math.sin(T * 5) ** 2);
         if (st === 'sdc') return _c.setHex(0x8a5cd6);
+        if (st === 'recover') return _c.setHex(0x2f8cf0).multiplyScalar(0.6 + 0.4 * Math.sin(T * 4) ** 2);   // 减卡缩容演示：恢复中
         if (st === 'iso') return _c.setHex(lamp ? 0x7f8b97 : 0x8f969d);
         if (thermal) return _c.setHSL(0.62 * (1 - clamp01((nd.temp + (i % 3) * 0.8 - 40) / 60)), lamp ? 1 : 0.9, 0.5);
         if (!lamp) return _c.setHex(st === 'warn' ? 0xe0a040 : 0xc98a4b);
@@ -496,7 +497,7 @@ export const interiorMethods = {
             this.npuCore.setColorAt(k.c, _c);
           }
           this.npuCore.instanceColor.needsUpdate = true;
-          const hb = x.st === 'fault' && x.part === 'hbm';
+          const hb = x.part === 'hbm' && (x.st === 'fault' || !!x.ft);
           this.npuHbm.forEach((o, i) => o.material.color.setHex(hb && i === 0 ? 0xe5383b : 0x2b3038));
         }
       }
