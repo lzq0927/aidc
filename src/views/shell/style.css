@@ -505,5 +505,9 @@ body:has(#story:not(.hidden)) { --r: 420px; }
 .ar-svg { background: #fff; } .ar .ar-t { font-size: 11.5px; font-weight: 600; fill: #27313b; } .ar .ar-s { font-size: 10px; fill: #6b7580; } .ar .ar-x { font-size: 8.5px; fill: #27313b; }
 .ar .ar-h { font-size: 16px; font-weight: 700; fill: #27313b; } .ar .ar-n { font-size: 13px; font-weight: 700; } .ar .ar-p { font-size: 11.5px; fill: #3a444e; white-space: pre; }
 .ar .ar-go { cursor: pointer; } .ar .ar-go:hover rect { fill: #eaf2fc; } .ar-tab th { text-align: left; font-weight: 600; color: var(--muted); font-size: 11.5px; padding: 2px 6px 2px 0; }
-.ar .ar-svg { max-width: none; width: 100%; height: auto; margin-top: 8px; } .ar .wb-chart text.ar-t { font-size: 11.5px; fill: #27313b; } .ar .wb-chart text.ar-h { font-size: 16px; fill: #27313b; } .ar .wb-chart text.ar-p { font-size: 11.5px; fill: #3a444e; } .ar .wb-chart text.ar-x { font-size: 8.5px; fill: #27313b; } .ar .wb-chart text.ar-n { font-size: 13px; fill: #fff; } .ar .wb-chart .ar-go text { fill: #1a5ba6; }
+.ar .ar-svg, .gn .ar-svg { max-width: none; width: 100%; height: auto; margin-top: 8px; } .ar .wb-chart text.ar-t { font-size: 11.5px; fill: #27313b; } .ar .wb-chart text.ar-h { font-size: 16px; fill: #27313b; } .ar .wb-chart text.ar-p { font-size: 11.5px; fill: #3a444e; } .ar .wb-chart text.ar-x { font-size: 8.5px; fill: #27313b; } .ar .wb-chart text.ar-n { font-size: 13px; fill: #fff; } .ar .wb-chart .ar-go text { fill: #1a5ba6; }
 #assets-info div { margin: 3px 0; } #assets-info .bad { color: #b3261e; }
+
+/* 两代架构页 */
+.gn .wb-chart text.gn-h { font-size: 14px; font-weight: 700; } .gn .wb-chart text.gn-t { font-size: 12px; font-weight: 600; fill: #27313b; } .gn .wb-chart text.gn-s { font-size: 10.5px; fill: #6b7580; } .gn .wb-chart text.gn-x { font-size: 9.5px; fill: #6b7580; }
+.gn .gn-note { font-size: 10px; line-height: 1.35; color: #6b7580; text-align: center; padding: 0 4px; } .gn .gn-note.l { text-align: left; font-size: 11px; color: #3a444e; }
