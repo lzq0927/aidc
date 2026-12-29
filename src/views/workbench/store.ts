@@ -9,7 +9,7 @@ import type { ImportReport } from '../../io/remap.ts';
 import { FAULT_MODES, MODE } from '../../data/library.ts';
 import { SPARE_DEFAULTS, type SpareUi } from '../../sim/flow/spare.ts';
 
-export const TABS = [['arch', '总体架构'], ['gen', '两代架构'], ['net', '组网详图'], ['cab', '计算柜内部'], ['path', '通信路径'], ['fault', '故障域'], ['cool', '冷却系统图'], ['power', '供电单线图'], ['flow', '检查点流量'], ['comm', '训练通信'], ['spare', '备份容量'], ['serve', '推理容错'], ['train', '训练容错'], ['compare', '方案对比'], ['spec', '规格与来源']] as const;
+export const TABS = [['arch', '总体架构'], ['gen', '两代架构'], ['rela', '可靠性·整座 AIDC'], ['relc', '可靠性·计算侧'], ['net', '组网详图'], ['cab', '计算柜内部'], ['path', '通信路径'], ['fault', '故障域'], ['cool', '冷却系统图'], ['power', '供电单线图'], ['flow', '检查点流量'], ['comm', '训练通信'], ['spare', '备份容量'], ['serve', '推理容错'], ['train', '训练容错'], ['compare', '方案对比'], ['spec', '规格与来源']] as const;
 export type Tab = (typeof TABS)[number][0];
 
 export interface Scheme { id: string; name: string; cabinets: number; l2PerIcab: 4 | 8; failed: FailedSet; flow: Params; comm: CommParams; spare?: SpareUi; createdAt: string }

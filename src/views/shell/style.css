@@ -511,3 +511,13 @@ body:has(#story:not(.hidden)) { --r: 420px; }
 /* 两代架构页 */
 .gn .wb-chart text.gn-h { font-size: 14px; font-weight: 700; } .gn .wb-chart text.gn-t { font-size: 12px; font-weight: 600; fill: #27313b; } .gn .wb-chart text.gn-s { font-size: 10.5px; fill: #6b7580; } .gn .wb-chart text.gn-x { font-size: 9.5px; fill: #6b7580; }
 .gn .gn-note { font-size: 10px; line-height: 1.35; color: #6b7580; text-align: center; padding: 0 4px; } .gn .gn-note.l { text-align: left; font-size: 11px; color: #3a444e; }
+
+/* 可靠性四步 */
+.rl h3 { margin: 22px 0 6px; font-size: 15px; } .rl h4 { margin: 0 0 6px; font-size: 13px; } .rl .wb-t { width: 100%; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.rl .wb-cards { margin: 12px 0; } .rl .wb-cards em { font-size: 22px; font-weight: 700; } .rl .rl-ok { color: #127a3d; } .rl .rl-near { color: #a86400; } .rl .rl-bad { color: #b3261e; }
+.rl .rl-steps { margin: 18px 0 4px; } .rl .rl-steps button { padding: 7px 16px; font-weight: 600; } .rl .rl-steps button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+.rl .rl-pick { margin: 8px 0; } .rl tr.rl-g td { background: #f1f4f7; font-weight: 600; } .rl tr.rl-off td { color: #9aa3ab; } .rl td.rl-n { font-size: 11.5px; color: #5b6570; max-width: 420px; white-space: normal; }
+.rl .rl-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; } .rl .rl-box { margin-top: 16px; } .rl .rl-bar { width: 100%; height: 26px; border-radius: 6px; display: block; }
+.rl .rl-dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; } .rl text.rl-h { font-size: 14px; font-weight: 700; } .rl text.rl-s { font-size: 11.5px; fill: #5b6570; } .rl text.rl-t { font-size: 12.5px; font-weight: 600; }
+.rl td.barcell { position: relative; } .rl td.barcell i { position: absolute; left: 0; top: 4px; bottom: 4px; background: rgba(26, 111, 224, 0.16); border-radius: 3px; }
+.rl .ar-svg { max-width: none; width: 100%; height: auto; }
