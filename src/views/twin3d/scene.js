@@ -222,7 +222,7 @@ export class Twin {
     const len = _a.distanceTo(_b); if (len < 1e-4) return;
     _q.setFromUnitVectors(UP, _b.clone().sub(_a).normalize());
     _m.compose(_a.add(_b).multiplyScalar(0.5), _q, _one);
-    this.add(parent, mat, new THREE.CylinderGeometry(r, r, len + r, 6));
+    this.add(parent, mat, new THREE.CylinderGeometry(r, r, len + r, r >= 0.1 ? 14 : 8));
   }
 
   flush() {
@@ -316,12 +316,31 @@ export class Twin {
   path(root, sys, pts, r, mat) {
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1];
-      if (a[3] === b[3]) this.seg(this.node(root, a[3], sys), mat, a[0], a[1], a[2], b[0], b[1], b[2], r);
+      if (a[3] === b[3]) { this.seg(this.node(root, a[3], sys), mat, a[0], a[1], a[2], b[0], b[1], b[2], r); if (r >= 0.1 && (mat === this.m.pipeS || mat === this.m.pipeR || mat === this.m.pipeCW)) this.pipeFit(this.node(root, a[3], sys), a, b, r); }
       else {
         const key = root.id + sys;
         let g = this.riserG.get(key); if (!g) this.riserG.set(key, (g = { root, sys, list: [] }));
         g.list.push({ a, b, r, color: mat.color.getHex() });
       }
+    }
+  }
+
+  // 水管的管件：每段两端一对法兰，水平段每 3 m 左右一个支架（离地近的落地，高处的吊在楼板下）
+  pipeFit(parent, a, b, r) {
+    const m = this.m, dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], len = Math.hypot(dx, dy, dz); if (len < 0.9) return;
+    const ux = dx / len, uy = dy / len, uz = dz / len;
+    _q.setFromUnitVectors(UP, _v.set(ux, uy, uz));
+    for (const t of [0.22, len - 0.22]) for (const o of [-0.035, 0.035]) {
+      _m.compose(_a.set(a[0] + ux * (t + o), a[1] + uy * (t + o), a[2] + uz * (t + o)), _q, _one);
+      this.add(parent, m.steel, new THREE.CylinderGeometry(r * 1.5, r * 1.5, 0.045, 14));
+    }
+    if (Math.abs(uy) > 0.2 || len < 2.4) return;
+    const n = Math.max(1, Math.round(len / 3.2));
+    for (let i = 0; i < n; i++) {
+      const t = ((i + 0.5) / n) * len, x = a[0] + ux * t, y = a[1], z = a[2] + uz * t;
+      _m.makeRotationY(Math.atan2(ux, uz)).setPosition(x, y, z); this.add(parent, m.dark, new THREE.BoxGeometry(r * 2.7, r * 2.5, 0.07));   // 管夹
+      if (y < 3.2) { if (y - r > 0.25) this.box(parent, m.steel, 0.07, y - r, 0.07, x, 0, z); }
+      else if (y < 6.3) this.box(parent, m.steel, 0.03, 6.6 - y - r, 0.03, x, y + r, z);
     }
   }
 
@@ -872,6 +891,9 @@ export class Twin {
   trackView(dist) {
     const vw = this.view, lv = vw.level;
     // 近裁剪面跟着镜头距离走：远看整个园区时推远，深度精度够用，贴地的道路和场坪不闪
+    if (!this.workLight) { this.workLight = new THREE.PointLight(0xfff3e2, 0, 60, 1.6); this.scene.add(this.workLight); }
+    this.workLight.intensity = dist < 90 ? 90 * Math.min(1, (90 - dist) / 40) * Math.min(1, dist / 6 + 0.25) : 0;   // 进楼以后的室内补光，贴近看卡时调暗
+    this.workLight.position.copy(this.controls.target).add(_v.set(0, Math.min(4.5, dist * 0.6 + 0.3), 0));
     this.scene.fog.density = Math.min(0.00028, 0.35 / Math.max(dist, 1));   // 雾的浓度跟着镜头距离走：近看时地平线融进天空，拉远看整个园区时不发白
     // 阴影范围：园区和组团层级罩住全部组团，进楼以后只罩 1 号组团（分辨率高）
     const sz = lv === 'campus' ? 'park' : 'g1';

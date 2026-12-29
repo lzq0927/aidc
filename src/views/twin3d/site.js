@@ -279,7 +279,17 @@ export const siteMethods = {
       if (f === 0) this.box(st(0), m.slab, W, 0.06, D, px, 0, 0);
       else this.box(st(f), f === 3 ? m.roof : f === 1 ? m.itFloor : m.slab, W, 0.4, D, px, -0.4, 0);
       this.box(st(f), m.slabEdge, W, f ? 0.4 : 0.08, 0.1, px, f ? -0.4 : 0, HALF_D - 0.04);
-      if (f < 3) for (const sx of [-1, 1]) for (const z of [-11.5, 0, 11.5]) this.box(st(f), m.steel, 0.45, 6.6, 0.45, px + sx * 14.3, 0, z);
+      if (f < 3) {
+        for (const sx of [-1, 1]) for (const z of [-11.5, 0, 11.5]) { this.box(st(f), m.steel, 0.45, 6.6, 0.45, px + sx * 14.3, 0, z); this.box(st(f), m.dark, 0.7, 0.04, 0.7, px + sx * 14.3, 0, z); }
+        // 楼板下的钢梁：主梁沿进深，次梁沿开间
+        for (const sx of [-1, 1]) this.box(st(f), m.steel, 0.3, 0.5, D - 0.4, px + sx * 14.3, 6.1, 0);
+        for (const z of [-11.5, -5.75, 0, 5.75, 11.5]) this.box(st(f), m.steel, W - 0.6, 0.36, 0.22, px, 6.24, z);
+        // 1F、3F 的吊装条形灯（2F 的灯带跟着机柜排布，在下面）
+        if (f !== 1) for (const z of [-8.6, -2.9, 2.9, 8.6]) for (const x of [-9, -3, 3, 9]) { this.box(st(f), m.dark, 2.5, 0.06, 0.16, px + x, 5.78, z); this.box(st(f), m.lamp, 2.4, 0.025, 0.11, px + x, 5.755, z); }
+      } else {
+        // 屋面女儿墙边的护栏
+        for (const sz of [-1, 1]) { for (const y of [0.55, 1.1]) this.box(st(3), m.steel, W, 0.04, 0.04, px, y, sz * (HALF_D - 0.15)); for (let k = 0; k <= 10; k++) this.box(st(3), m.steel, 0.04, 1.1, 0.04, px - W / 2 + (k * W) / 10, 0, sz * (HALF_D - 0.15)); }
+      }
     }
 
     // ===== 供电：3F 变压器 + UPS(2N)，屋面锂电，A/B 母线槽下到 2F =====

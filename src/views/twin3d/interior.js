@@ -264,17 +264,26 @@ export const interiorMethods = {
     // 互联柜：4 台灵衢互联设备（L2 交换，对应 2 个平面），每台面板 8 行 × 16 列 = 128 个 800G 光口，一列对应一个计算柜
     P(ic, m.dark, gBox(0.76, 2.5, 0.02, 0, 0.05, -0.74));
     const icIdx = () => sn().ics.indexOf(cur());
-    this.icPort = new THREE.InstancedMesh(new THREE.BoxGeometry(0.027, 0.026, 0.012), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), 512);
+    this.icPort = new THREE.InstancedMesh(new THREE.BoxGeometry(0.02, 0.005, 0.01).translate(0, 0.0165, 0.004), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), 512);
     for (let k = 0; k < 4; k++) {
       const y = 0.48 + k * 0.48;
       P(ic, m.tray, gBox(0.7, 0.4, 0.9, 0, y, 0.22)); P(ic, m.trayFace, gBox(0.66, 0.36, 0.012, 0, y + 0.02, 0.676));
-      P(ic, m.pipeS, gCylZ(0.014, 0.33, -0.3, y + 0.2, -0.395, 6)); P(ic, m.pipeR, gCylZ(0.014, 0.33, 0.3, y + 0.2, -0.395, 6));
-      for (let r = 0; r < 8; r++) for (let c = 0; c < 16; c++) { _m.makeTranslation(-0.285 + c * 0.038, y + 0.345 - r * 0.042, 0.688); this.icPort.setMatrixAt(k * 128 + r * 16 + c, _m); }
+      for (let r = 0; r < 8; r++) for (let c = 0; c < 16; c++) {
+        const px = -0.285 + c * 0.038, py = y + 0.345 - r * 0.042;
+        _m.makeTranslation(px, py, 0.688); this.icPort.setMatrixAt(k * 128 + r * 16 + c, _m);
+        // 光模块：笼子、模块本体、拉环、两芯跳线
+        P(ic, m.alu, gBox(0.032, 0.03, 0.01, px, py - 0.016, 0.682)); P(ic, m.plastic, gBox(0.027, 0.022, 0.016, px, py - 0.013, 0.686));
+        P(ic, m.latch, gBox(0.014, 0.004, 0.022, px, py - 0.004, 0.7)); P(ic, m.fiber, gBox(0.012, 0.007, 0.03, px, py - 0.011, 0.708));
+      }
+      for (const sx of [-1, 1]) { P(ic, m.alu, gBox(0.02, 0.38, 0.02, sx * 0.34, y + 0.01, 0.68)); P(ic, m.steel, gBox(0.012, 0.12, 0.03, sx * 0.34, y + 0.14, 0.695)); }
+      P(ic, m.hoseS, gCylZ(0.014, 0.3, -0.3, y + 0.2, -0.38, 8)); P(ic, m.hoseR, gCylZ(0.014, 0.3, 0.3, y + 0.2, -0.38, 8));
+      for (const sx of [-1, 1]) P(ic, m.nickel, gCylZ(0.02, 0.05, sx * 0.3, y + 0.2, -0.5, 10));
       this.part(ic, 0, y + 0.2, 0.22, 0.72, 0.41, 0.92, { name: `灵衢互联设备 ${k + 1}（L2 交换）`,
         info: () => (cur().fault ? '离线' : `平面 ${icIdx() * 2 + (k >> 1) + 1} 的第 ${(k & 1) + 1} 台 · 128 个 800G 光口，每列 8 口接一个计算柜 · 本超节点互联柜 ${sn().icUp}/${ICS_PER_SN} 在线`) });
     }
     this.icPort.frustumCulled = false; ic.add(this.icPort);
-    P(ic, m.fiber, gBox(0.05, 2.12, 0.05, -0.345, 0.46, 0.71));
+    // 两侧的理线槽：跳线从面板汇到这里再上柜顶走线架
+    for (const sx of [-1, 1]) { P(ic, m.fiber, gBox(0.04, 2.12, 0.05, sx * 0.36, 0.46, 0.735)); for (let k = 0; k < 9; k++) P(ic, m.plastic, gBox(0.06, 0.02, 0.07, sx * 0.36, 0.5 + k * 0.25, 0.735)); }
     this.cabLayout = lay;
     this.cabNpu = new THREE.InstancedMesh(new THREE.BoxGeometry(0.046, 0.011, 0.012), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), 64);
     this.cabNpu.frustumCulled = false; g.add(this.cabNpu);
@@ -292,11 +301,22 @@ export const interiorMethods = {
     P(m.dark, gBox(0.8, 0.05, 1.3, 0, 2.55, 0)); P(m.dark, gBox(0.8, 0.05, 1.3, 0, 0, 0)); P(m.dark, gBox(0.76, 2.5, 0.02, 0, 0.05, -0.64));
     for (const sx of [-1, 1]) P(m.cabGlass, gBox(0.012, 2.5, 1.24, sx * 0.394, 0.05, 0));
     P(m.cabDoor, new THREE.BoxGeometry(0.76, 2.46, 0.025).translate(0.38, 1.3, 0).rotateY(-1.85).translate(-0.39, 0, 0.66));
-    this.stoLed = new THREE.InstancedMesh(new THREE.BoxGeometry(0.018, 0.1, 0.012), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), 288);
+    for (const y of [0.05, 2.5]) for (const sz of [-1, 1]) P(m.steel, gBox(0.7, 0.05, 0.04, 0, y, sz * 0.625));
+    for (const sx of [-1, 1]) { P(m.alu, gBox(0.022, 2.42, 0.006, sx * 0.352, 0.09, 0.6)); for (const sz of [-1, 1]) P(m.steel, gCyl(0.025, 0.05, sx * 0.34, -0.05, sz * 0.58, 10)); }
+    // 柜底两台机架式电源、背部两条竖装配电条
+    for (const sx of [-1, 1]) { P(m.tray, gBox(0.33, 0.14, 0.6, sx * 0.175, 0.07, 0.25)); for (let k = 0; k < 5; k++) P(m.plastic, gBox(0.26, 0.008, 0.006, sx * 0.175, 0.095 + k * 0.022, 0.552)); P(m.plastic, gBox(0.05, 2.1, 0.05, sx * 0.33, 0.3, -0.58)); }
+    this.stoLed = new THREE.InstancedMesh(new THREE.BoxGeometry(0.008, 0.008, 0.008).translate(0, 0.048, 0.004), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), 288);
     for (let k = 0; k < 12; k++) {
       const y = 0.26 + k * 0.18;
       P(m.tray, gBox(0.7, 0.15, 0.95, 0, y, 0.1)); P(m.trayFace, gBox(0.66, 0.13, 0.012, 0, y + 0.01, 0.581));
-      for (let i = 0; i < 24; i++) { _m.makeTranslation(-0.2875 + i * 0.025, y + 0.075, 0.59); this.stoLed.setMatrixAt(k * 24 + i, _m); }
+      for (let i = 0; i < 24; i++) {
+        const dx = -0.2875 + i * 0.025;
+        _m.makeTranslation(dx, y + 0.075, 0.59); this.stoLed.setMatrixAt(k * 24 + i, _m);
+        // 盘托：金属面板、通风孔、拉手
+        P(m.tray2, gBox(0.021, 0.118, 0.008, dx, y + 0.016, 0.588)); for (let r = 0; r < 4; r++) P(m.plastic, gBox(0.013, 0.012, 0.003, dx, y + 0.05 + r * 0.017, 0.592));
+        P(m.plastic, gBox(0.015, 0.024, 0.008, dx, y + 0.02, 0.594));
+      }
+      for (const sx of [-1, 1]) P(m.alu, gBox(0.022, 0.13, 0.014, sx * 0.325, y + 0.01, 0.588));
       this.part(g, 0, y + 0.075, 0.1, 0.72, 0.16, 0.98, { name: `存储节点 ${k + 1}`, info: () => (cur().fault ? '离线' : `24 块 NVMe 盘 · ${{ ok: '在线', degraded: '降级运行，正在重构另一柜的数据', down: '本 POD 存储不可用' }[pod().stoState]}`) });
     }
     this.stoLed.frustumCulled = false; g.add(this.stoLed);
@@ -364,9 +384,33 @@ export const interiorMethods = {
     pipe(m.pipeS, 0.06, PRI_S); pipe(m.pipeR, 0.06, PRI_R); pipe(m.pipeS, 0.05, SEC_S); pipe(m.pipeR, 0.05, SEC_R);
     pipe(m.pipeS, 0.05, [[0, 0.3, 0.65], [0, 0.3, 0.95], [0.2, 0.3, 0.95], [0.2, 0.98, 0.95], [0.2, 0.98, 0.65]]);   // 第二台泵的支路
     this.cduPaths = { PRI_S, PRI_R, SEC_S, SEC_R };
+    // 机架横梁、接水盘
+    for (const y of [0.08, 2.39]) { for (const sz of [-1, 1]) box(m.steel, 1.3, 0.06, 0.05, 0, y, sz * 1.07); for (const sx of [-1, 1]) box(m.steel, 0.05, 0.06, 2.1, sx * 0.67, y, 0); }
+    box(m.alu, 1.2, 0.03, 1.9, 0, 0.08, 0);
+    // 板换的框架：上下导杆、支脚、四个角孔接管的法兰
+    for (const y of [0.4, 1.97]) box(m.dark, 0.08, 0.06, 0.9, 0.15, y, -0.47);
+    for (const z of [-0.82, -0.12]) for (const x of [-0.12, 0.42]) box(m.dark, 0.06, 0.45, 0.06, x, 0.03, z);
+    for (const [x, y, z] of [[0, 1.75, -0.86], [0.3, 0.75, -0.86], [0, 0.75, -0.08], [0.3, 1.75, -0.08]]) cyl(m.steel, 0.095, 0.03, x, y, z, { rx: Math.PI / 2, seg: 14 });
+    // 管路上的管件：每段管的两端一对法兰、一次侧两只球阀、电动调节阀、压力表、温度探头
+    for (const [pts, r] of [[PRI_S, 0.06], [PRI_R, 0.06], [SEC_S, 0.05], [SEC_R, 0.05]]) for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1], len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]); if (len < 0.4) continue;
+      const rx = Math.abs(b[2] - a[2]) > 0.01 ? Math.PI / 2 : 0, rz = Math.abs(b[0] - a[0]) > 0.01 ? Math.PI / 2 : 0;
+      for (const t of [0.12, len - 0.12]) cyl(m.steel, r * 1.6, 0.025, a[0] + ((b[0] - a[0]) * t) / len, a[1] + ((b[1] - a[1]) * t) / len - (rx || rz ? 0 : 0.0125), a[2] + ((b[2] - a[2]) * t) / len, { rx, rz, seg: 12 });
+    }
+    for (const [x, mat] of [[-0.22, m.pipeS], [0.22, m.pipeR]]) {
+      cyl(m.nickel, 0.085, 0.16, x, 2.12, -0.95, { seg: 12 }); cyl(m.steel, 0.02, 0.1, x, 2.2, -0.86, { rx: Math.PI / 2, seg: 8 }); box(m.resin, 0.03, 0.02, 0.2, x, 2.24, -0.78);
+    }
+    cyl(m.nickel, 0.075, 0.14, -0.58, 1.1, 0.3, { seg: 12 }); box(m.plastic, 0.14, 0.16, 0.12, -0.58, 1.14, 0.44); box(m.light, 0.1, 0.06, 0.02, -0.58, 1.2, 0.505);   // 电动调节阀和执行器
+    for (const [x, y, z] of [[-0.45, 0.7, -0.3], [-0.58, 1.5, 0.3], [0, 1.75, -0.98]]) { cyl(m.nickel, 0.012, 0.08, x, y, z + 0.09, { rx: Math.PI / 2, seg: 8 }); cyl(m.white, 0.045, 0.02, x, y, z + 0.14, { rx: Math.PI / 2, seg: 16 }); cyl(m.dark, 0.05, 0.012, x, y, z + 0.132, { rx: Math.PI / 2, seg: 16 }); }
+    // 泵的蜗壳、底座和进出口短管
+    for (const z of [0.65, 0.95]) { box(m.dark, 0.36, 0.04, 0.26, 0.2, 0.11, z); cyl(m.pumpBody, 0.13, 0.14, 0.2, 0.15, z, { seg: 14 }); cyl(m.steel, 0.125, 0.02, 0.2, 0.5, z, { seg: 14 }); box(m.dark, 0.08, 0.1, 0.07, 0.33, 0.62, z); }
+    // 电控箱（前上方）：线槽、端子排、变频器
+    box(m.light, 0.9, 0.42, 0.3, 0, 1.95, 0.86); for (let k = 0; k < 2; k++) { box(m.plastic, 0.16, 0.26, 0.12, 0.2 + k * 0.2, 2.03, 0.72); box(m.alu, 0.14, 0.02, 0.1, 0.2 + k * 0.2, 2.3, 0.72); }
+    box(m.plastic, 0.03, 0.36, 0.03, -0.42, 1.98, 0.7); for (let k = 0; k < 8; k++) box(m.mlcc, 0.03, 0.05, 0.04, -0.34 + k * 0.035, 2.0, 0.7);
     // 膨胀罐、过滤器、控制箱
     cyl(m.white, 0.15, 0.62, -0.42, 1.45, -0.72, { seg: 14 }); cyl(m.light, 0.15, 0.1, -0.42, 2.07, -0.72, { rt: 0.04, seg: 14 });
-    cyl(m.steel, 0.07, 0.3, -0.45, 0.55, 0.1, { seg: 10 });
+    cyl(m.steel, 0.07, 0.3, -0.45, 0.55, 0.1, { seg: 12 }); cyl(m.dark, 0.085, 0.04, -0.45, 0.52, 0.1, { seg: 12 }); cyl(m.dark, 0.085, 0.04, -0.45, 0.85, 0.1, { seg: 12 });
+    cyl(m.dark, 0.155, 0.03, -0.42, 1.6, -0.72, { seg: 14 }); cyl(m.nickel, 0.02, 0.1, -0.42, 1.36, -0.72, { seg: 8 });
     box(m.dark, 0.9, 0.42, 0.08, 0, 1.95, 1.04);
     this.cduScreen = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.17, 0.01), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }));
     this.cduScreen.position.set(-0.2, 2.16, 1.085); g.add(this.cduScreen);
@@ -417,6 +461,20 @@ export const interiorMethods = {
       _m.makeTranslation(q[0] - 0.28, q[1] + 0.18, q[2] + 0.57); this.upsLed.setMatrixAt(i, _m); this.upsLed.setColorAt(i, _c.setHex(0x35b56a));
     });
     this.upsMod.frustumCulled = this.upsLed.frustumCulled = false; g.add(this.upsMod, this.upsLed);
+    // 每个电力模块的面板：进风格栅、两只拉手、铭牌；柜间立柱和底部线槽
+    for (const q of slots) {
+      for (let k = 0; k < 5; k++) box(m.dark, 0.5, 0.018, 0.012, q[0] + 0.2, q[1] + 0.07 + k * 0.05, q[2] + 0.562);
+      for (const dx of [-0.46, 0.46]) box(m.alu, 0.025, 0.2, 0.04, q[0] + dx, q[1] + 0.08, q[2] + 0.57);
+      box(m.alu, 0.2, 0.05, 0.008, q[0] - 0.28, q[1] + 0.07, q[2] + 0.562);
+    }
+    for (const cx of BAYS) { box(m.steel, 0.05, 2.5, 0.05, cx, 0.1, 0.8); box(m.plastic, 2.3, 0.1, 0.12, cx, 0.1, -0.78); for (const sx of [-1, 1]) for (let k = 0; k < 3; k++) cyl(m.plastic, 0.035, 0.5, cx + sx * (0.3 + k * 0.09), 2.2, -0.8, { seg: 8 }); }
+    // 输入柜：框架断路器、静态旁路的可控硅散热器；输出柜：框架断路器、出线铜排
+    for (const x of [-4.375, 4.375]) {
+      box(m.plastic, 0.5, 0.5, 0.3, x, 1.48, 0.46); box(m.light, 0.3, 0.2, 0.02, x, 1.72, 0.615); box(m.alu, 0.9, 0.04, 0.04, x, 1.4, 0.3); box(m.alu, 0.9, 0.04, 0.04, x, 2.06, 0.3);
+      for (const dx of [-0.25, 0, 0.25]) { box(m.copper, 0.07, 0.5, 0.02, x + dx, 2.02, 0.2); box(m.copper, 0.07, 0.36, 0.02, x + dx, 1.05, 0.2); }
+      for (const dx of [-0.3, -0.1, 0.1, 0.3]) cyl(m.plastic, 0.03, 0.5, x + dx, 0.12, 0.3, { seg: 8 });
+    }
+    for (let k = 0; k < 3; k++) box(m.alu, 0.2, 0.3, 0.5, -4.615 + k * 0.24, 1.05, -0.45);   // 静态旁路的三相可控硅散热器
     // 两端：输入开关 + 静态旁路 / 输出开关
     box(m.steel, 0.8, 0.7, 0.9, -4.375, 0.25, 0.1); for (let k = 0; k < 6; k++) box(m.dark, 0.7, 0.03, 0.8, -4.375, 0.32 + k * 0.1, 0.1);
     this.upsSw = [-4.375, 4.375].map((x) => {
