@@ -10,7 +10,7 @@ const PLANE = ['#2b7fd9', '#6aa7e6', '#1f9e8f', '#5fc0b4', '#d98613', '#e6ae58',
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
 /** 把图存成独立的 SVG 文件：样式表里的样式逐个写到元素上，离开页面也能正常显示。 */
-function exportSvg(svg: SVGSVGElement, name: string) {
+export function exportSvg(svg: SVGSVGElement, name: string) {
   const clone = svg.cloneNode(true) as SVGSVGElement, src = svg.querySelectorAll('*'), dst = clone.querySelectorAll('*');
   const PROPS = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'opacity', 'font-size', 'font-family', 'font-weight', 'text-anchor'];
   src.forEach((el, i) => { const cs = getComputedStyle(el), t = dst[i] as SVGElement; for (const k of PROPS) t.style.setProperty(k, cs.getPropertyValue(k)); t.removeAttribute('class'); t.style.removeProperty('cursor'); });

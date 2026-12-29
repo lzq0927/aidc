@@ -307,7 +307,7 @@ export const siteMethods = {
       this.line(R, 'cooling', L([[cdux - 0.22, HY, ZS, 0], [cdux - 0.22, HY, zc, 0], [cdux - 0.22, 2.96, zc, 1]]),
         { r: 0.105, mat: m.pipeS, color: C_SUPPLY, state: warm, speed: 6 });
       this.line(R, 'cooling', L([[cdux + 0.22, 2.96, zc, 1], [cdux + 0.22, HY, zc, 0], [cdux + 0.22, HY, ZR, 0]]),
-        { r: 0.105, mat: m.pipeR, color: C_RETURN, state: () => ({ on: true, speed: 0.9 }), speed: 6 });
+        { r: 0.105, mat: m.pipeR, color: C_RETURN, state: () => ({ on: pod.nCH > 0 || pod.tfws < 45, speed: 0.9 }), speed: 6 });   // 回水和供水同通同断，和 2D 冷却系统图一致
       for (const dx of [-0.22, 0.22]) this.box(nc1, m.steel, 0.16, 0.18, 0.16, px + cdux + dx, 2.0, zc);   // 一次侧进出口的关断阀
       // 二次侧：CDU 出水口 → 列头立管 → 每排机柜上方的供回水主管 → 每柜支管 → 柜顶分水管
       const sec = () => ({ on: cdu.flow > 0.08, speed: cdu.flow * 1.1 });

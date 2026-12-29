@@ -176,6 +176,18 @@ sn950.onTrain3d = (rank) => {
   sn950.close(); userMoved();
   if (rank == null) twin.enter(rack); else twin.focus(`${rack}/n${rank}`, true);
 };
+// 冷却系统图 / 供电单线图：读正在运行的仿真；图上点设备可以跳回 3D 定位，3D 里选中设备也可以跳到图上
+sn950.plant = {
+  sim, describe: (id) => sim.describe(id), hasFault: (id) => sim.hasFault(id),
+  inject: (id) => { const c = sim.comps[id]; if (c && MODE_OF_TYPE[c.type]) { setPaused(false); sim.inject(id, MODE_OF_TYPE[c.type]); refresh(); } },
+  repair: (id) => { sim.repair(id); refresh(); },
+  locate: (comp, pod, sys) => {
+    sn950.close(); userMoved();
+    const chip = [...$('#layers').children].find((b) => b.textContent === (sys === 'power' ? '供电' : '冷却')); if (chip && !chip.classList.contains('on')) chip.click();
+    if (comp && twin.vis[comp]) { twin.select(comp); twin.focus(comp, true); } else { twin.select(null); twin.focusPod(pod); }
+  },
+};
+const openPlant = (sys, comp) => { const c = sim.comps[comp]; sn950.setState({ plant: { pod: c?.pod || view.pod || sn950.state.plant.pod, sel: comp } }); sn950.open(sys === 'power' ? 'power' : 'cool'); };
 // 在机柜内部打开时直接看计算柜内部那一页，其余层级看整机组网
 $('#btn-950').onclick = () => (sn950.isOpen ? sn950.close() : sn950.open(view.level === 'rack' && sim.comps[view.rack]?.type === 'rack' ? 'cab' : undefined));
 addEventListener('keydown', (e) => {
@@ -655,6 +667,9 @@ function renderInspector(rebuild) {
     if (d.type !== 'job' && !isRack && d.type !== 'unit' && d.injectable && !faulty && MODE_OF_TYPE[d.type]) btn('注入故障', 'danger', () => doInject(MODE[MODE_OF_TYPE[d.type]], selected));
     if (faulty) btn('修复', '', () => { sim.repair(selected); renderInspector(); });
     btn('定位', '', () => { userMoved(); twin.focus(selected, true); });
+    // 设施设备和机柜：跳到 2D 系统图上的同一台设备，看它的上下游
+    if (d.layer === 'cooling' || isRack || d.type === 'ic') btn('冷却系统图', '', () => openPlant('cooling', selected));
+    if (d.layer === 'power' || isRack || d.type === 'ic') btn('供电单线图', '', () => openPlant('power', selected));
   }
 }
 

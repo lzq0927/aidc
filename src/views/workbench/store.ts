@@ -9,7 +9,7 @@ import type { ImportReport } from '../../io/remap.ts';
 import { FAULT_MODES, MODE } from '../../data/library.ts';
 import { SPARE_DEFAULTS, type SpareUi } from '../../sim/flow/spare.ts';
 
-export const TABS = [['net', '组网详图'], ['cab', '计算柜内部'], ['path', '通信路径'], ['fault', '故障域'], ['flow', '检查点流量'], ['comm', '训练通信'], ['spare', '备份容量'], ['serve', '推理容错'], ['train', '训练容错'], ['compare', '方案对比'], ['spec', '规格与来源']] as const;
+export const TABS = [['net', '组网详图'], ['cab', '计算柜内部'], ['path', '通信路径'], ['fault', '故障域'], ['cool', '冷却系统图'], ['power', '供电单线图'], ['flow', '检查点流量'], ['comm', '训练通信'], ['spare', '备份容量'], ['serve', '推理容错'], ['train', '训练容错'], ['compare', '方案对比'], ['spec', '规格与来源']] as const;
 export type Tab = (typeof TABS)[number][0];
 
 export interface Scheme { id: string; name: string; cabinets: number; l2PerIcab: 4 | 8; failed: FailedSet; flow: Params; comm: CommParams; spare?: SpareUi; createdAt: string }
@@ -23,12 +23,13 @@ export interface State {
   spare: SpareUi;              // 备份容量页的参数
   schemes: Scheme[];
   remap: ImportReport | null;  // 导入的 ReMAP 模型给出的对照值
+  plant: { pod: string; sel: string | null };   // 冷却 / 供电系统图：看哪个 POD、选中哪台设备（图上的节点编号或仿真部件编号）
 }
 
 const KEY = 'aidc.workbench.schemes.v1';
 const loadSchemes = (): Scheme[] => { try { const v = JSON.parse(localStorage.getItem(KEY) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
 
-let state: State = { tab: 'net', cabinets: 16, l2PerIcab: 4, failed: {}, flow: flowDefaults(), comm: { ...COMM_DEFAULTS }, spare: { ...SPARE_DEFAULTS }, schemes: typeof localStorage === 'undefined' ? [] : loadSchemes(), remap: null };
+let state: State = { tab: 'net', cabinets: 16, l2PerIcab: 4, failed: {}, flow: flowDefaults(), comm: { ...COMM_DEFAULTS }, spare: { ...SPARE_DEFAULTS }, schemes: typeof localStorage === 'undefined' ? [] : loadSchemes(), remap: null, plant: { pod: '1', sel: null } };
 const subs = new Set<() => void>();
 
 export const getState = () => state;
@@ -42,7 +43,9 @@ export function setState(patch: Partial<State> | ((s: State) => Partial<State>))
 export const useStore = <T,>(sel: (s: State) => T): T => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => sel(state));
 
 /** 外壳接进来的回调：在 3D 里定位某个机柜。 */
-export const hooks: { locate: null | ((kind: 'rack' | 'ic', index: number) => void); /** 推理容错页：回到 3D 看同一时刻；ep 是要定位的卡，null 只进机柜。 */ serve3d: null | ((ep: number | null) => void); /** 训练容错页：回到 3D 看出故障的那张卡；rank 为 null 只进机柜。 */ train3d: null | ((rank: number | null) => void) } = { locate: null, serve3d: null, train3d: null };
+export const hooks: { locate: null | ((kind: 'rack' | 'ic', index: number) => void); /** 推理容错页：回到 3D 看同一时刻；ep 是要定位的卡，null 只进机柜。 */ serve3d: null | ((ep: number | null) => void); /** 训练容错页：回到 3D 看出故障的那张卡；rank 为 null 只进机柜。 */ train3d: null | ((rank: number | null) => void); /** 冷却 / 供电系统图：读正在运行的仿真，并能跳回 3D。 */ plant: null | PlantHooks } = { locate: null, serve3d: null, train3d: null, plant: null };
+/* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+export interface PlantHooks { sim: any; describe(id: string): { name: string; status: string; rows: [string, string][]; injectable: boolean } | null; hasFault(id: string): boolean; inject(id: string): void; repair(id: string): void; /** 回到 3D：comp 为 null 时只定位到 POD。 */ locate(comp: string | null, pod: string, sys: 'cooling' | 'power'): void }
 /** 把导入报告里对上的每卡 FIT 写进运行中的故障模式库（故障库面板和"按 FIT 加权随机注入"随之变化）。返回写了几条。 */
 export function applyRemapFit(): number {
   const rep = state.remap; if (!rep) return 0;
