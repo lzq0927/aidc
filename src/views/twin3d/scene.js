@@ -161,6 +161,10 @@ export class Twin {
       tray: M(0x58616c, { metalness: 0.5, roughness: 0.5 }), trayFace: M(0x191d22, { roughness: 0.5 }), copper: M(0xc47a3a, { metalness: 0.8, roughness: 0.35, ...glow(0x6a3008, 0.25) }),
       pcb: M(0xffffff, { roughness: 0.55, metalness: 0.1, map: pcbTexture() }), pumpBody: M(0x3f7896, { metalness: 0.4, roughness: 0.5 }),
       psuA: M(0x9a8226, { metalness: 0.4 }), psuB: M(0x6650a4, { metalness: 0.4 }),
+      // 机柜、节点、卡内部细节用的材质：镀镍冷板、黑色塑料连接器、金手指、橡胶软管、硅片、贴片电容、铝型材
+      nickel: M(0xd6dadd, { metalness: 0.92, roughness: 0.2 }), plastic: M(0x14161a, { roughness: 0.55 }), gold: M(0xd9b24c, { metalness: 0.9, roughness: 0.3 }),
+      hoseS: M(0x1d5f92, { roughness: 0.75 }), hoseR: M(0xa8431d, { roughness: 0.75 }), silicon: M(0x566070, { metalness: 0.95, roughness: 0.1 }),
+      mlcc: M(0xb89a6a, { roughness: 0.6 }), alu: M(0xb9c0c6, { metalness: 0.8, roughness: 0.35 }), latch: M(0xe9ecee, { roughness: 0.5 }),
       cabGlass: new THREE.MeshStandardMaterial({ color: 0xbfd8ee, transparent: true, opacity: 0.12, roughness: 0.1, metalness: 0.3, depthWrite: false, side: THREE.DoubleSide }),
       rackFace: M(0xb4bcc3, { metalness: 0.55, roughness: 0.38 }), icFace: M(0x86a3b0, { metalness: 0.55, roughness: 0.38 }), stoFace: M(0xa3abb2, { metalness: 0.55, roughness: 0.4 }), tray2: M(0x8d98a2, { metalness: 0.5, roughness: 0.5 }),
       cabDoor: new THREE.MeshStandardMaterial({ color: 0x20262e, transparent: true, opacity: 0.5, roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide }),
@@ -853,7 +857,7 @@ export class Twin {
     }
     this.controls.update();
     const dist = (this.dist = this.camera.position.distanceTo(this.controls.target));
-    const near = Math.max(0.08, Math.min(3, dist * 0.04));
+    const near = dist > 500 ? 12 : Math.max(0.02, Math.min(3, dist * 0.04));   // 远看园区时推远保证深度精度；贴近看卡时拉近，不裁掉零件
     if (Math.abs(near - this.camera.near) > 0.02) { this.camera.near = near; this.camera.updateProjectionMatrix(); }
 
     if (!this.tween) this.trackView(dist);
@@ -869,7 +873,6 @@ export class Twin {
     const vw = this.view, lv = vw.level;
     // 近裁剪面跟着镜头距离走：远看整个园区时推远，深度精度够用，贴地的道路和场坪不闪
     this.scene.fog.density = Math.min(0.00028, 0.35 / Math.max(dist, 1));   // 雾的浓度跟着镜头距离走：近看时地平线融进天空，拉远看整个园区时不发白
-    const near = dist > 500 ? 12 : 1; if (this.camera.near !== near) { this.camera.near = near; this.camera.updateProjectionMatrix(); }
     // 阴影范围：园区和组团层级罩住全部组团，进楼以后只罩 1 号组团（分辨率高）
     const sz = lv === 'campus' ? 'park' : 'g1';
     if (sz !== this.sunZone || this.sunDirty) {

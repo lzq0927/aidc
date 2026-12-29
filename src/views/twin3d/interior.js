@@ -3,6 +3,7 @@
 // 这些方法混入 Twin（见 scene.js 末尾）。
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ICS_PER_SN, UPS_CAP } from '../../sim/sim.js';
 import { CORES_PER_NPU } from '../../sim/workload.js';
 import { CAB_SCALE } from './common.js';
@@ -74,6 +75,18 @@ export const interiorMethods = {
     // 电源框 A / B（每框 6 个电源模块）
     P(g, m.psuA, gBox(0.34, 0.28, 0.7, -0.18, 0.08, 0.3)); P(g, m.psuB, gBox(0.34, 0.28, 0.7, 0.18, 0.08, 0.3));
     for (const x0 of [-0.18, 0.18]) for (let k = 1; k < 6; k++) P(g, m.dark, gBox(0.004, 0.24, 0.012, x0 - 0.17 + k * 0.0567, 0.1, 0.651));
+    // 机架细节：顶 / 底框梁、调平脚、前立柱上的安装孔条、后门框
+    for (const y of [0.05, 2.5]) for (const sz of [-1, 1]) P(g, m.steel, gBox(0.7, 0.05, 0.04, 0, y, sz * 0.725));
+    for (const y of [0.05, 2.5]) for (const sx of [-1, 1]) P(g, m.steel, gBox(0.04, 0.05, 1.4, sx * 0.375, y, 0));
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) { P(g, m.steel, gCyl(0.025, 0.05, sx * 0.34, -0.05, sz * 0.68, 10)); P(g, m.plastic, gCyl(0.04, 0.012, sx * 0.34, -0.06, sz * 0.68, 12)); }
+    for (const sx of [-1, 1]) { P(g, m.alu, gBox(0.022, 2.42, 0.006, sx * 0.352, 0.09, 0.7)); for (let k = 0; k < 54; k++) P(g, m.plastic, gBox(0.008, 0.008, 0.004, sx * 0.352, 0.12 + k * 0.044, 0.704)); }
+    // 电源模块面板：每个模块一只风扇罩、一个拉手、一只指示灯
+    for (const x0 of [-0.18, 0.18]) for (let k = 0; k < 6; k++) {
+      const x = x0 - 0.1417 + k * 0.0567;
+      P(g, m.plastic, new THREE.CylinderGeometry(0.021, 0.021, 0.004, 16).rotateX(Math.PI / 2).translate(x, 0.26, 0.652));
+      for (let r = 0; r < 3; r++) P(g, m.alu, new THREE.TorusGeometry(0.006 + r * 0.006, 0.0012, 4, 16).translate(x, 0.26, 0.655));
+      P(g, m.alu, gBox(0.03, 0.006, 0.014, x, 0.14, 0.655)); P(g, m.plastic, gBox(0.036, 0.03, 0.004, x, 0.178, 0.652));
+    }
     // 液冷分水器（供 / 回）+ 铜排母线
     P(g, m.pipeS, gCyl(0.035, 2.4, -0.3, 0.08, -0.56, 10)); P(g, m.pipeR, gCyl(0.035, 2.4, 0.3, 0.08, -0.56, 10));
     P(g, m.copper, gBox(0.07, 2.3, 0.025, 0, 0.12, -0.66));
@@ -98,7 +111,8 @@ export const interiorMethods = {
       const y = NODE_Y(n);
       P(rk, m.tray, gBox(0.7, 0.2, 0.95, 0, y, 0.2)); P(rk, m.trayFace, gBox(0.66, 0.16, 0.012, 0, y + 0.02, 0.681));
       for (const sx of [-1, 1]) P(rk, m.steel, gBox(0.02, 0.1, 0.03, sx * 0.315, y + 0.05, 0.7));
-      P(rk, m.pipeS, gCylZ(0.014, 0.29, -0.3, y + 0.1, -0.415, 6)); P(rk, m.pipeR, gCylZ(0.014, 0.29, 0.3, y + 0.1, -0.415, 6));
+      P(rk, m.hoseS, gCylZ(0.014, 0.25, -0.3, y + 0.1, -0.395, 8)); P(rk, m.hoseR, gCylZ(0.014, 0.25, 0.3, y + 0.1, -0.395, 8));
+      for (const sx of [-1, 1]) { P(rk, m.nickel, gCylZ(0.02, 0.05, sx * 0.3, y + 0.1, -0.5, 10)); P(rk, m.nickel, gCylZ(0.024, 0.012, sx * 0.3, y + 0.1, -0.48, 6)); }
       for (let i = 0; i < 8; i++) {
         const x = -0.245 + i * 0.07;
         lay.rack.push([x, y + 0.172, 0.695, 1, n]);   // 每张卡一条状态灯，在面板上沿
@@ -142,31 +156,76 @@ export const interiorMethods = {
         info: () => (cur().uf.some((u) => !u.cleared && u.kind === 'opt' && u.o === i) ? '链路 down' : `在线 · 这个 2+2 保护组可用 ${cur().linkUp}/4`) });
     }
 
-    // 抽出的计算节点：8 块 NPU（冷板）、2 颗 CPU、内存、液冷软管、背部盲插
+    // 抽出的计算节点：主板、8 块 NPU（冷板液冷）、供电、2 颗 CPU、内存、液冷软管、背部盲插
     const sl = (this.sled = new THREE.Group()); sl.visible = false; rk.add(sl);
     P(sl, m.tray, gBox(0.66, 0.012, 0.92)); for (const sx of [-1, 1]) P(sl, m.tray, gBox(0.012, 0.15, 0.92, sx * 0.33));
+    for (const sx of [-1, 1]) P(sl, m.alu, gBox(0.006, 0.03, 0.9, sx * 0.339, 0.06, 0));   // 两侧滑轨
+    P(sl, m.pcb, gBox(0.63, 0.004, 0.88, 0, 0.012, 0));                                 // 主板
     P(sl, m.trayFace, gBox(0.68, 0.17, 0.014, 0, 0, 0.467));
-    for (const sx of [-1, 1]) P(sl, m.steel, gBox(0.05, 0.02, 0.04, sx * 0.27, 0.075, 0.49));
+    for (let i = 0; i < 8; i++) {   // 面板和柜内看到的一样：每张卡一格
+      const x = -0.245 + i * 0.07;
+      P(sl, m.tray2, gBox(0.062, 0.15, 0.006, x, 0.01, 0.474)); P(sl, m.trayFace, gBox(0.05, 0.1, 0.004, x, 0.04, 0.479));
+      for (let k = 0; k < 6; k++) P(sl, m.tray2, gBox(0.042, 0.004, 0.003, x, 0.049 + k * 0.015, 0.482));
+    }
+    for (const sx of [-1, 1]) { P(sl, m.steel, gBox(0.05, 0.02, 0.04, sx * 0.27, 0.075, 0.49)); P(sl, m.plastic, gBox(0.012, 0.06, 0.02, sx * 0.325, 0.05, 0.484)); }
+    P(sl, m.alu, gBox(0.64, 0.05, 0.006, 0, 0.016, -0.065));                             // NPU 区和 CPU 区之间的横梁
     const npuPos = (this.npuPos = []);
     const npuInfo = (i) => { const x = units()[this.sledN].npu[i]; return x.ft ? x.ft : x.st === 'fault' ? `故障：${x.uf.mode.name}` : x.st === 'slow' ? `降速至 ${pctS(x.freq)}：${x.uf.mode.name}` : x.st === 'sdc' ? '已检出计算结果错误' : x.st === 'off' ? '已下电' : `频率 ${pctS(x.freq)} · rank #${(cur().idx * 8 + this.sledN) * 8 + i}`; };
     for (let i = 0; i < 8; i++) {
       const x = -0.225 + (i % 4) * 0.15, z = i < 4 ? 0.3 : 0.08;
-      P(sl, m.pcb, gBox(0.12, 0.02, 0.17, x, 0.012, z)); npuPos.push([x, 0.032, z]);
+      P(sl, m.plastic, gBox(0.124, 0.006, 0.174, x, 0.016, z)); P(sl, m.pcb, gBox(0.116, 0.014, 0.166, x, 0.018, z)); npuPos.push([x, 0.032, z]);
+      // 冷板四角的弹簧螺钉
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) { P(sl, m.nickel, gCyl(0.0045, 0.03, x + sx * 0.05, 0.03, z + sz * 0.066, 8)); P(sl, m.steel, gCyl(0.007, 0.004, x + sx * 0.05, 0.06, z + sz * 0.066, 6)); }
+      // 冷板进出水口 → 上方两根分水支管（供 / 回）的软管和接头
+      for (const [dx, dz, hose] of [[-0.022, 0.045, m.hoseS], [0.022, -0.045, m.hoseR]]) {
+        P(sl, m.nickel, gCyl(0.0075, 0.012, x + dx, 0.058, z + dz * 0.8, 8)); P(sl, hose, gCyl(0.0055, 0.016, x + dx, 0.066, z + dz * 0.8, 8));
+        P(sl, hose, gCylZ(0.0055, Math.abs(dz) * 0.2 + 0.008, x + dx, 0.08, z + dz * 0.9, 8));
+      }
+      // 供电：前沿一排电感，后沿一排电解电容和 MOS 管
+      for (let k = 0; k < 7; k++) { P(sl, m.plastic, gBox(0.011, 0.011, 0.012, x - 0.048 + k * 0.016, 0.016, z + 0.099)); P(sl, m.alu, gBox(0.007, 0.001, 0.008, x - 0.048 + k * 0.016, 0.027, z + 0.099)); }
+      for (let k = 0; k < 6; k++) P(sl, m.alu, gCyl(0.0042, 0.012, x - 0.045 + k * 0.018, 0.016, z - 0.097, 8));
+      for (let k = 0; k < 5; k++) P(sl, m.plastic, gBox(0.008, 0.003, 0.006, x - 0.036 + k * 0.018, 0.016, z - 0.108));
       this.part(sl, x, 0.06, z, 0.13, 0.09, 0.17, { name: `NPU ${i + 1}（昇腾 950DT）`, hint: '点击打开，看到里面的 AICore', info: () => npuInfo(i), click: () => { this.select(`${cur().id}/n${this.sledN}/u${i}`); this.openNpu(i); } });
     }
     for (const z of [0.3, 0.08]) {
-      P(sl, m.pipeS, new THREE.CylinderGeometry(0.008, 0.008, 0.58, 6).rotateZ(Math.PI / 2).translate(0, 0.078, z + 0.045));
-      P(sl, m.pipeR, new THREE.CylinderGeometry(0.008, 0.008, 0.58, 6).rotateZ(Math.PI / 2).translate(0, 0.078, z - 0.045));
+      P(sl, m.pipeS, new THREE.CylinderGeometry(0.008, 0.008, 0.58, 8).rotateZ(Math.PI / 2).translate(0, 0.08, z + 0.045));
+      P(sl, m.pipeR, new THREE.CylinderGeometry(0.008, 0.008, 0.58, 8).rotateZ(Math.PI / 2).translate(0, 0.08, z - 0.045));
+      for (const sx of [-1, 1]) { P(sl, m.nickel, gCyl(0.011, 0.014, sx * 0.295, 0.073, z + 0.045, 8)); P(sl, m.nickel, gCyl(0.011, 0.014, sx * 0.295, 0.073, z - 0.045, 8)); }
     }
     P(sl, m.pipeS, gCylZ(0.012, 0.84, -0.295, 0.08, -0.04, 8)); P(sl, m.pipeR, gCylZ(0.012, 0.84, 0.295, 0.08, -0.04, 8));
+    for (const sx of [-1, 1]) for (const z of [0.22, -0.02, -0.3]) P(sl, m.plastic, gBox(0.03, 0.07, 0.012, sx * 0.295, 0.016, z));   // 管卡
+    // CPU 区：2 颗 CPU（冷板）、每颗两侧各 4 条内存、供电
     for (const x0 of [-0.13, 0.13]) {
-      P(sl, m.pcb, gBox(0.1, 0.02, 0.1, x0, 0.012, -0.2)); P(sl, m.steel, gBox(0.08, 0.035, 0.08, x0, 0.032, -0.2));
-      for (const s of [-1, 1]) for (let k = 0; k < 3; k++) P(sl, m.dark, gBox(0.006, 0.035, 0.1, x0 + s * (0.062 + k * 0.011), 0.012, -0.2));
+      P(sl, m.plastic, gBox(0.1, 0.006, 0.1, x0, 0.016, -0.2)); P(sl, m.nickel, gBox(0.082, 0.016, 0.082, x0, 0.022, -0.2)); P(sl, m.copper, gBox(0.066, 0.012, 0.066, x0, 0.038, -0.2));
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) P(sl, m.steel, gCyl(0.0045, 0.03, x0 + sx * 0.034, 0.022, -0.2 + sz * 0.034, 8));
+      const side = Math.sign(x0);
+      for (const [dz, hose] of [[0.02, m.hoseS], [-0.02, m.hoseR]]) {
+        P(sl, m.nickel, gCyl(0.007, 0.012, x0, 0.05, -0.2 + dz, 8));
+        P(sl, hose, new THREE.CylinderGeometry(0.0055, 0.0055, 0.165, 8).rotateZ(Math.PI / 2).translate(x0 + side * 0.0825, 0.066, -0.2 + dz));
+      }
+      for (const s of [-1, 1]) for (let k = 0; k < 4; k++) {
+        const x = x0 + s * (0.06 + k * 0.0105);
+        P(sl, m.latch, gBox(0.006, 0.006, 0.14, x, 0.016, -0.2)); P(sl, m.pcb, gBox(0.0022, 0.03, 0.132, x, 0.02, -0.2)); P(sl, m.plastic, gBox(0.0042, 0.018, 0.12, x, 0.028, -0.2));
+        for (const sz of [-1, 1]) P(sl, m.latch, gBox(0.006, 0.02, 0.006, x, 0.02, -0.2 + sz * 0.07));
+      }
+      for (let k = 0; k < 6; k++) P(sl, m.plastic, gBox(0.011, 0.011, 0.012, x0 - 0.04 + k * 0.016, 0.016, -0.125));
+      for (let k = 0; k < 5; k++) P(sl, m.alu, gCyl(0.0042, 0.012, x0 - 0.036 + k * 0.018, 0.016, -0.275, 8));
     }
-    P(sl, m.dark, gBox(0.07, 0.016, 0.1, -0.27, 0.012, -0.36)); P(sl, m.dark, gBox(0.07, 0.016, 0.1, 0.27, 0.012, -0.36));   // 系统盘
-    for (const sx of [-1, 1]) { P(sl, m.steel, gCylZ(0.016, 0.05, sx * 0.295, 0.08, -0.45, 8)); P(sl, m.dark, gBox(0.12, 0.05, 0.03, sx * 0.15, 0.02, -0.455)); }
-    P(sl, m.copper, gBox(0.07, 0.06, 0.03, 0, 0.02, -0.455));
-    this.sledNpu = new THREE.InstancedMesh(new THREE.BoxGeometry(0.085, 0.03, 0.11), new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.75, roughness: 0.35 }), 8);
+    for (const sx of [-1, 1]) {   // 系统盘：M.2 托架
+      P(sl, m.alu, gBox(0.075, 0.018, 0.11, sx * 0.265, 0.016, -0.36)); P(sl, m.plastic, gBox(0.06, 0.002, 0.09, sx * 0.265, 0.034, -0.36));
+    }
+    P(sl, m.plastic, gBox(0.05, 0.012, 0.05, 0, 0.016, -0.34)); P(sl, m.alu, gBox(0.04, 0.008, 0.04, 0, 0.028, -0.34));   // 板载管理芯片和散热片
+    // 背部盲插：两侧液冷快接头，中间供电铜夹，其间是 4 组高速正交连接器（对着 4 块互联刀片）
+    for (const sx of [-1, 1]) { P(sl, m.nickel, gCylZ(0.016, 0.06, sx * 0.295, 0.08, -0.45, 10)); P(sl, m.steel, gCylZ(0.02, 0.012, sx * 0.295, 0.08, -0.43, 6)); }
+    for (const x of [-0.2, -0.085, 0.085, 0.2]) {
+      P(sl, m.plastic, gBox(0.07, 0.07, 0.034, x, 0.016, -0.455));
+      for (let r = 0; r < 4; r++) P(sl, m.gold, gBox(0.058, 0.004, 0.006, x, 0.026 + r * 0.015, -0.474));
+    }
+    P(sl, m.copper, gBox(0.05, 0.06, 0.04, 0, 0.016, -0.455)); P(sl, m.plastic, gBox(0.06, 0.02, 0.02, 0, 0.076, -0.445));
+    // 冷板：底板 + 凸台 + 进出水口，一份几何体画 8 次，按状态着色
+    const plate = mergeGeometries([new THREE.BoxGeometry(0.092, 0.008, 0.118).translate(0, -0.011, 0), new THREE.BoxGeometry(0.072, 0.02, 0.09).translate(0, 0.002, 0),
+      new THREE.CylinderGeometry(0.009, 0.009, 0.006, 10).translate(-0.022, 0.014, 0.036), new THREE.CylinderGeometry(0.009, 0.009, 0.006, 10).translate(0.022, 0.014, -0.036)]);
+    this.sledNpu = new THREE.InstancedMesh(plate, new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.85, roughness: 0.28 }), 8);
     this.sledNpu.frustumCulled = false; sl.add(this.sledNpu);
     this.part(sl, 0, 0.05, -0.24, 0.6, 0.08, 0.3, { name: 'CPU 刀片：2 × 鲲鹏 950 · 内存 · 系统盘', hint: '点击选中节点，可注入节点级故障', info: () => nodeInfo(this.sledN), click: () => this.select(`${cur().id}/n${this.sledN}`) });
     this.part(sl, 0, 0.085, 0.47, 0.68, 0.18, 0.03, { name: () => `计算节点 ${this.sledN + 1}`, hint: '点击推回', click: () => this.pullNode(null), info: () => nodeInfo(this.sledN) });
@@ -174,10 +233,14 @@ export const interiorMethods = {
     // 打开的 NPU（昇腾 950DT）：2 个 AI Die 共 36 个 AI 子系统（每个 Die 18 个）、两侧 4 个片上内存模块、一端 2 个 IO Die、一端片内缓存；冷板抬起
     const ng = (this.npuG = new THREE.Group()); ng.visible = false; sl.add(ng);
     P(ng, m.pcb, gBox(0.104, 0.004, 0.134));
-    for (const z of [-0.0125, 0.0245]) P(ng, m.dark, gBox(0.07, 0.003, 0.033, 0, 0.004, z));
-    for (const x of [-0.0175, 0.0175]) P(ng, m.icFace, gBox(0.031, 0.004, 0.011, x, 0.004, -0.043));
-    P(ng, m.tray2, gBox(0.066, 0.004, 0.009, 0, 0.004, 0.054));
-    for (const [x, z, w, d] of [[0, -0.031, 0.076, 0.003], [0, 0.043, 0.076, 0.003], [-0.0365, 0.006, 0.003, 0.074], [0.0365, 0.006, 0.003, 0.074]]) P(ng, m.steel, gBox(w, 0.005, d, x, 0.004, z));
+    for (const z of [-0.0125, 0.0245]) { P(ng, m.silicon, gBox(0.072, 0.003, 0.035, 0, 0.004, z)); P(ng, m.plastic, gBox(0.07, 0.0031, 0.033, 0, 0.004, z)); }
+    for (const x of [-0.0175, 0.0175]) P(ng, m.silicon, gBox(0.031, 0.004, 0.011, x, 0.004, -0.043));
+    P(ng, m.silicon, gBox(0.066, 0.004, 0.009, 0, 0.004, 0.054));
+    // 封装加强环，环外是一圈去耦电容，四角是冷板的螺柱
+    for (const [x, z, w, d] of [[0, -0.052, 0.086, 0.004], [0, 0.062, 0.086, 0.004], [-0.0545, 0.005, 0.004, 0.118], [0.0545, 0.005, 0.004, 0.118]]) P(ng, m.alu, gBox(w, 0.006, d, x, 0.004, z));
+    for (let k = 0; k < 14; k++) for (const sz of [-1, 1]) P(ng, m.mlcc, gBox(0.003, 0.0018, 0.0016, -0.039 + k * 0.006, 0.004, 0.005 + sz * 0.0625));
+    for (let k = 0; k < 9; k++) for (const sx of [-1, 1]) P(ng, m.mlcc, gBox(0.0016, 0.0018, 0.003, sx * 0.0495, 0.004, -0.045 + k * 0.012));
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) P(ng, m.nickel, gCyl(0.003, 0.012, sx * 0.047, 0.004, sz * 0.062, 8));
     this.npuCore = new THREE.InstancedMesh(new THREE.BoxGeometry(0.0096, 0.004, 0.009), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), CORES_PER_NPU);
     this.npuCore.frustumCulled = false; ng.add(this.npuCore);
     const coreInfo = (c) => { const k = sim.npuCores(cur(), this.sledN, this.npuOpen)[c]; return `${{ ok: '正常', warn: '随整柜降频', slow: 'DVFS 异常降频', fault: '挂死', sdc: '已检出计算错误', off: '停止', iso: '所在节点已被隔离' }[k.st]} · 频率 ${pctS(k.freq)} · ${k.temp.toFixed(0)}°C`; };
@@ -194,7 +257,9 @@ export const interiorMethods = {
     });
     this.part(ng, 0, 0.01, -0.043, 0.066, 0.01, 0.012, { name: 'IO Die × 2 / D2D 通路', info: () => { const x2 = units()[this.sledN].npu[this.npuOpen]; return x2.st === 'fault' && x2.part === 'iod' ? '通路失效' : 'Die 间互联和对外的灵衢 UB 端口 · 正常'; } });
     this.part(ng, 0, 0.01, 0.054, 0.066, 0.01, 0.01, { name: '片内 SRAM / L2 缓存（128 MB）', info: () => { const x2 = units()[this.sledN].npu[this.npuOpen]; return x2.st === 'fault' && x2.part === 'sram' ? '不可纠正错误' : '正常'; } });
-    this.npuLid = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.014, 0.13), m.copper); ng.add(this.npuLid);
+    // 掀开的冷板：朝下一面是和芯片贴合的铜底，上面是进出水口
+    this.npuLid = new THREE.Mesh(mergeGeometries([new THREE.BoxGeometry(0.1, 0.006, 0.13).translate(0, 0.004, 0), new THREE.BoxGeometry(0.076, 0.008, 0.094).translate(0, -0.003, 0),
+      new THREE.CylinderGeometry(0.009, 0.009, 0.01, 10).translate(-0.022, 0.012, 0.036), new THREE.CylinderGeometry(0.009, 0.009, 0.01, 10).translate(0.022, 0.012, -0.036)]), m.copper); ng.add(this.npuLid);
 
     // 互联柜：4 台灵衢互联设备（L2 交换，对应 2 个平面），每台面板 8 行 × 16 列 = 128 个 800G 光口，一列对应一个计算柜
     P(ic, m.dark, gBox(0.76, 2.5, 0.02, 0, 0.05, -0.74));
