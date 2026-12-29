@@ -163,6 +163,24 @@ export function skyTexture() {
   return t;
 }
 
+// 大地：几个尺度叠起来的噪声，草色深浅成片变化，再压一层细颗粒；一张贴图铺 1500 米，远看不再是一整片纯色
+export function terrainTexture() {
+  const n = 1024, c = document.createElement('canvas'); c.width = c.height = n;
+  const g = c.getContext('2d'), img = g.createImageData(n, n);
+  const h = (x, y, s) => { const v = Math.sin(x * 127.1 + y * 311.7 + s * 74.7) * 43758.5453; return v - Math.floor(v); };
+  const vn = (x, y, f, s) => { x = (x * f) / n; y = (y * f) / n; const xi = Math.floor(x), yi = Math.floor(y), u = x - xi, v = y - yi, a = u * u * (3 - 2 * u), b = v * v * (3 - 2 * v), w = (i, j) => h((xi + i) % f, (yi + j) % f, s);
+    return (w(0, 0) * (1 - a) + w(1, 0) * a) * (1 - b) + (w(0, 1) * (1 - a) + w(1, 1) * a) * b; };
+  const A = [0x7d, 0x8c, 0x5c], B = [0x9a, 0x9f, 0x6e], D = [0x8f, 0x86, 0x66];
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const t = vn(x, y, 4, 1) * 0.5 + vn(x, y, 11, 2) * 0.3 + vn(x, y, 37, 3) * 0.2, dry = Math.max(0, vn(x, y, 7, 4) - 0.62) * 2.2, k = 0.9 + h(x, y, 5) * 0.2, i = (y * n + x) * 4;
+    for (let q = 0; q < 3; q++) img.data[i + q] = Math.min(255, ((A[q] * (1 - t) + B[q] * t) * (1 - dry) + D[q] * dry) * k);
+    img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(6, 6); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+
 // 带细微颗粒的地面贴图（草地 / 混凝土），避免大面积纯色显得像模型底板
 export function grainTexture(base, spread, repeat, joints = 0) {
   const n = 256, c = document.createElement('canvas'); c.width = c.height = n;

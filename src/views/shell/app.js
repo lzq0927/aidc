@@ -1,6 +1,7 @@
 import './style.css';
 import { Sim, PRESETS, PODS, BUILDINGS, SN_PER_POD, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, UPS_CAP, STATUS_TEXT } from '../../sim/sim.js';
 import { LAYERS, FTYPE, FAULT_MODES, MODE, MODE_OF_TYPE, MCLASS, MECHANISMS, MECH, fmtReal } from '../../data/library.ts';
+import { CAMPUS, capacity, levels } from '../../model/campus.ts';
 import { mountWorkbench } from '../workbench/Workbench.tsx';
 import { mountServeHud, overlayAt } from '../workbench/ServeHud.tsx';
 import { parseUnit, JOB_STATE, NODES_PER_SN, CORES_PER_NPU, STEP_SEC } from '../../sim/workload.js';
@@ -28,7 +29,8 @@ let view = { ...twin.view };
 // ---------- 顶栏：层级路径 ----------
 function renderCrumbs() {
   const v = view, idx = LV.indexOf(v.level);
-  const items = [['园区', () => twin.overview()]];
+  const items = [['园区', () => twin.park()]];
+  if (v.zone !== 'park') items.push(['1 号组团', () => twin.overview()]);
   if (idx >= 1) items.push([BUILDINGS.find((b) => b.id === v.bld).name, () => twin.building(v.bld)]);
   if (idx >= 2) items.push([`POD-${v.pod}`, () => twin.focusPod(v.pod)]);
   if (idx >= 3 && v.sn) items.push([`超节点 ${v.sn}`, () => twin.focusSn(v.sn)]);
@@ -51,7 +53,8 @@ function renderCrumbs() {
 const N = { pod: PODS.length, sn: PODS.length * SN_PER_POD };
 function scaleInfo() {
   const v = view, racks = (sns) => `${num(sns * RACKS_PER_SN)} 计算柜 + ${num(sns * ICS_PER_SN)} 互联柜`, cards = (sns) => `<em>${num(sns * RACKS_PER_SN * NPU_PER_RACK)} 张 NPU 卡</em>`;
-  if (v.level === 'campus') return ['AIDC 园区', `${BUILDINGS.length} 栋机房楼 · ${N.pod} 个 POD · ${N.sn} 个超节点 · ${racks(N.sn)} · ${cards(N.sn)} · IT 负载 ${mw(sim.kpi.itPower)} MW`];
+  if (v.level === 'campus' && v.zone === 'park') { const L = Object.fromEntries(levels().map((l) => [l.id, l])), c = capacity(); return ['AIDC 园区（GW 级）', `${CAMPUS.groups} 个组团 · ${L.building.count} 栋机房楼 · ${L.pod.count} 个 POD · ${num(L.sn.count)} 个超节点 · <em>${num(L.campus.cards)} 张 NPU 卡</em> · 峰值 IT ${(c.itMw / 1000).toFixed(2)} GW · ${CAMPUS.hv.stations} 座 220kV 变电站。只有 1 号组团逐柜仿真，其余是同构的外观`]; }
+  if (v.level === 'campus') return ['1 号组团', `${BUILDINGS.length} 栋机房楼 · ${N.pod} 个 POD · ${N.sn} 个超节点 · ${racks(N.sn)} · ${cards(N.sn)} · IT 负载 ${mw(sim.kpi.itPower)} MW`];
   if (v.level === 'building') {
     const b = BUILDINGS.find((x) => x.id === v.bld), p = b.pods.reduce((s, x) => s + sim.pods[x].power, 0), n = b.pods.length * SN_PER_POD;
     return [b.name, `${b.pods.length} 个 POD · ${n} 个超节点 · ${racks(n)} · ${cards(n)} · IT 负载 ${mw(p)} MW`];
@@ -187,6 +190,7 @@ sn950.plant = {
     if (comp && twin.vis[comp]) { twin.select(comp); twin.focus(comp, true); } else { twin.select(null); twin.focusPod(pod); }
   },
 };
+sn950.arch = (lv) => { sn950.close(); userMoved(); ({ park: () => twin.park(), group: () => twin.overview(), building: () => twin.building('1'), pod: () => twin.focusPod('1'), sn: () => twin.focusSn('1-1') })[lv](); };
 const openPlant = (sys, comp) => { const c = sim.comps[comp]; sn950.setState({ plant: { pod: c?.pod || view.pod || sn950.state.plant.pod, sel: comp } }); sn950.open(sys === 'power' ? 'power' : 'cool'); };
 // 在机柜内部打开时直接看计算柜内部那一页，其余层级看整机组网
 $('#btn-950').onclick = () => (sn950.isOpen ? sn950.close() : sn950.open(view.level === 'rack' && sim.comps[view.rack]?.type === 'rack' ? 'cab' : undefined));

@@ -12,6 +12,7 @@ import { SpareTab } from './SpareTab.tsx';
 import { ServeTab } from './ServeTab.tsx';
 import { TrainTab } from './TrainTab.tsx';
 import { PlantTab } from './PlantTab.tsx';
+import { ArchTab } from './ArchTab.tsx';
 import { TABS, failedCount, getState, hooks, profileOf, saveScheme, setState, useStore, type PlantHooks, type Tab } from './store.ts';
 
 const download = (name: string, text: string) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
@@ -53,7 +54,7 @@ function Workbench({ onClose }: { onClose: () => void }) {
     </header>
     <nav className="wb-tabs">{TABS.map(([id, n]) => <button key={id} className={tab === id ? 'on' : ''} onClick={() => setState({ tab: id })}>{n}</button>)}{msg && <span className="wb-msg">{msg}</span>}</nav>
     <div className="wb-body" data-tab={tab}>
-      {tab === 'net' ? <TopologyTab /> : tab === 'flow' ? <FlowTab /> : tab === 'comm' ? <CommTab /> : tab === 'spare' ? <SpareTab /> : tab === 'serve' ? <ServeTab /> : tab === 'train' ? <TrainTab /> : tab === 'cool' ? <PlantTab sys="cooling" /> : tab === 'power' ? <PlantTab sys="power" /> : tab === 'compare' ? <CompareTab /> : <LegacyTab tab={tab} />}
+      {tab === 'arch' ? <ArchTab /> : tab === 'net' ? <TopologyTab /> : tab === 'flow' ? <FlowTab /> : tab === 'comm' ? <CommTab /> : tab === 'spare' ? <SpareTab /> : tab === 'serve' ? <ServeTab /> : tab === 'train' ? <TrainTab /> : tab === 'cool' ? <PlantTab sys="cooling" /> : tab === 'power' ? <PlantTab sys="power" /> : tab === 'compare' ? <CompareTab /> : <LegacyTab tab={tab} />}
     </div>
   </>;
 }
@@ -72,6 +73,7 @@ export function mountWorkbench(host: HTMLElement) {
     set onServe3d(f: null | ((ep: number | null) => void)) { hooks.serve3d = f; },
     set onTrain3d(f: null | ((rank: number | null) => void)) { hooks.train3d = f; },
     set plant(p: PlantHooks | null) { hooks.plant = p; },
+    set arch(f: typeof hooks.arch) { hooks.arch = f; },
     get state() { return getState(); }, setState,
   };
   const fromHash = () => { const m = /^#\/workbench(?:\/(\w+))?/.exec(location.hash); if (m) api.open(ids.includes(m[1]) ? (m[1] as Tab) : undefined); else if (open) api.close(); };

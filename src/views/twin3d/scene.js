@@ -12,8 +12,11 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { CAB_SCALE, CAB_H } from './common.js';
+import { HV_SITES } from '../../model/campus.ts';
+// 整个园区的取景范围：从西端的 220kV 站到东端的 220kV 站
+const PARK = (() => { const x0 = HV_SITES[0].x - 90, x1 = Math.max(...HV_SITES.map((s) => s.x)) + 90, z0 = Math.min(...HV_SITES.map((s) => s.z)) - 80, z1 = 125; return { cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, w: x1 - x0, d: z1 - z0 }; })();
 import { BUILDINGS, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, SN_PER_POD, UPS_CAP, bldOf } from '../../sim/sim.js';
-import { PLAN_Y, PLAN_Z, PLAN_MID, PLAN_PITCH, DIR_TOP, DIR_TOP_SIDE, HALF_D, grainTexture, LED_OK, STATUS_COLOR, PITCH, NPB, B_HALF, FLOOR_Y, GAP, podLX, SN_POS, C_SUPPLY, MODE_SHORT, DIR_CAMPUS, DIR_IN, DIR_SN, LEVELS, _m, _a, _one, _c, clamp01, mix, smooth, pctS, gBox, mg, ledStrips, KIND, dotTexture, skyTexture, _e, _q, _qI, _b, _p, _s, _v, UP, _c2, C_RETURN } from './common.js';
+import { PLAN_Y, PLAN_Z, PLAN_MID, PLAN_PITCH, DIR_TOP, DIR_TOP_SIDE, HALF_D, grainTexture, LED_OK, STATUS_COLOR, PITCH, NPB, B_HALF, FLOOR_Y, GAP, podLX, SN_POS, C_SUPPLY, MODE_SHORT, DIR_CAMPUS, DIR_IN, DIR_SN, LEVELS, _m, _a, _one, _c, clamp01, mix, smooth, pctS, gBox, mg, ledStrips, KIND, dotTexture, terrainTexture, skyTexture, _e, _q, _qI, _b, _p, _s, _v, UP, _c2, C_RETURN } from './common.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -37,7 +40,7 @@ export class Twin {
     this.batches = new Map(); this.instB = new Map(); this.flowG = new Map(); this.riserG = new Map(); this.kg = {}; this.fanB = [];
     this.roots = {}; this.podTags = {}; this.snTags = {}; this.tokens = {}; this.bldTags = {}; this.arcs = [];
     this.viewMode = 'status'; this.time = 0; this.labelAcc = 1; this.selected = null; this.bizOn = true; this.cab = null; this.hov = null;
-    this.view = { level: 'campus', bld: null, pod: null, sn: null, rack: null, node: null, npu: null };
+    this.view = { level: 'campus', zone: 'park', bld: null, pod: null, sn: null, rack: null, node: null, npu: null };
     this.onSelect = () => {}; this.onView = () => {}; this.onUser = () => {}; this.onTop = () => {};
     this.top = false;   // 俯视模式
 
@@ -54,13 +57,13 @@ export class Twin {
     // 白天的露天园区：天空渐变 + 远处薄雾 + 太阳光
     this.scene = new THREE.Scene();
     this.scene.background = skyTexture();
-    this.scene.fog = new THREE.Fog(0xdde6ee, 900, 3400);
-    this.camera = new THREE.PerspectiveCamera(38, 1, 1, 5000);
+    this.scene.fog = new THREE.FogExp2(0xdfe7ee, 0.00016);   // 空气透视：越远越淡、越偏蓝灰
+    this.camera = new THREE.PerspectiveCamera(38, 1, 1, 14000);
     this.controls = new OrbitControls(this.camera, r.domElement);
     this.controls.target.set(0, 2, 8);
     this.camera.position.copy(DIR_CAMPUS).multiplyScalar(460).add(this.controls.target);
     this.controls.enableDamping = true; this.controls.dampingFactor = 0.08;
-    this.controls.maxPolarAngle = Math.PI * 0.495; this.controls.minDistance = 0.22; this.controls.maxDistance = 900;
+    this.controls.maxPolarAngle = Math.PI * 0.495; this.controls.minDistance = 0.22; this.controls.maxDistance = 4200;
 
     // 环境反射：让金属机柜、管道有真实的明暗层次
     const sunDir = new THREE.Vector3(150, 240, 210).normalize();
@@ -68,6 +71,7 @@ export class Twin {
       const sky = new Sky(); sky.scale.setScalar(1000);
       const u = sky.material.uniforms; u.turbidity.value = 4; u.rayleigh.value = 1.2; u.mieCoefficient.value = 0.004; u.mieDirectionalG.value = 0.8; u.sunPosition.value.copy(sunDir);
       const es = new THREE.Scene(); es.add(sky);
+
       const pm = new THREE.PMREMGenerator(r); this.scene.environment = pm.fromScene(es, 0, 0.1, 2000).texture; this.scene.environmentIntensity = 0.07; pm.dispose();   // 天空的亮度很高，只取一小部分做环境光
     }
     this.scene.add(new THREE.HemisphereLight(0xe8f1ff, 0x9c9a8c, 1.5));
@@ -76,7 +80,7 @@ export class Twin {
     sun.position.set(150, 240, 210); sun.target.position.set(0, 0, 0);
     sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.08;
     Object.assign(sun.shadow.camera, { left: -240, right: 240, top: 190, bottom: -190, near: 10, far: 900 });
-    this.scene.add(sun, sun.target);
+    this.scene.add(sun, sun.target); this.sun = sun; this.sunZone = 'g1';
 
     this.dot = dotTexture();
     this.unitCyl = new THREE.CylinderGeometry(1, 1, 1, 8);
@@ -136,11 +140,11 @@ export class Twin {
     const glow = (color, k = 0.5) => ({ emissive: color, emissiveIntensity: k });
     this.m = {
       // 室外
-      ground: M(0xffffff, { roughness: 1, map: grainTexture(0xa7b08c, 0.18, 90) }, true), field1: M(0xb0b792, { roughness: 1 }, true), field2: M(0x9dab84, { roughness: 1 }, true),
+      ground: M(0xffffff, { roughness: 1, map: terrainTexture() }, true), field1: M(0xa8a47c, { roughness: 1 }, true), field2: M(0x86965f, { roughness: 1 }, true),
       pad: M(0xffffff, { roughness: 0.95, map: grainTexture(0xc3c6c8, 0.07, 14, 4) }, true), asphalt: M(0x43474c, { roughness: 0.95 }, true), trench: M(0x5a5f65, { roughness: 0.9 }, true),
-      curb: M(0xd0d2d3, {}, true), line: M(0xf3f0e4, {}, true), grass: M(0x6f9a55, { roughness: 1 }, true), gravel: M(0xa59f94, { roughness: 1 }, true),
+      curb: M(0xd0d2d3, {}, true), line: M(0xf3f0e4, {}, true), grass: M(0x5f8448, { roughness: 1 }, true), gravel: M(0xa59f94, { roughness: 1 }, true),
       concrete: M(0xb3b7ba, {}, true), shed: M(0xcfd3d6), shedRoof: M(0x8f979e, {}, true), fence: M(0x8b959f, { metalness: 0.5 }),
-      tree: M(0x4f8a45, { roughness: 1 }), tree2: M(0x62994c, { roughness: 1 }), trunk: M(0x5b4a38),
+      tree: M(0x3f6b38, { roughness: 1 }), tree2: M(0x527a3e, { roughness: 1 }), trunk: M(0x5b4a38),
       car1: M(0xd4d8dc, { metalness: 0.5, roughness: 0.4 }), car2: M(0x2c3e5c, { metalness: 0.5, roughness: 0.4 }), car3: M(0x8c2f2a, { metalness: 0.5, roughness: 0.4 }),
       // 楼内
       slab: M(0x9aa1a8, { roughness: 0.85 }, true), slabEdge: M(0x6d757d, {}, true), roof: M(0xc8ccd0, { roughness: 0.9 }, true), plinth: M(0x7b858f, {}, true),
@@ -622,6 +626,7 @@ export class Twin {
   setView(v) {
     Object.assign(this.view, v);
     if (this.view.level !== 'rack') { this.view.node = null; this.view.npu = null; }
+    if (this.view.level !== 'campus' || !v.zone) this.view.zone = 'g1';   // 园区全景以外，看的都是逐柜仿真的 1 号组团
     this.labelAcc = 1; this.labelRenderer.domElement.dataset.lv = this.view.level; this.setHover(null); this.onView(this.view);
   }
 
@@ -635,11 +640,19 @@ export class Twin {
     if (this.top === on) return;
     this.top = on; this.onTop(on);
     const { level, bld, pod, sn } = this.view;
-    if (level === 'campus') this.overview(); else if (level === 'building') this.building(bld); else if (level === 'pod') this.focusPod(pod);
+    if (level === 'campus') { if (this.view.zone === 'park') this.park(); else this.overview(); } else if (level === 'building') this.building(bld); else if (level === 'pod') this.focusPod(pod);
     else if (sn) this.focusSn(sn); else this.focusPod(pod);
   }
 
-  // 园区全景
+  // 整个园区（8 个组团 + 220kV 变电站）
+  park() {
+    this.closeCabinet(); this.setActive(null);
+    const c = new THREE.Vector3(PARK.cx, 0, PARK.cz);
+    this.go(c, this.fit(PARK.w, this.top ? PARK.d : PARK.d * 0.62), this.top ? DIR_TOP : DIR_CAMPUS);
+    this.setView({ level: 'campus', zone: 'park', bld: null, pod: null, sn: null, rack: null });
+  }
+
+  // 1 号组团全景（逐柜仿真的两栋楼和它的能源中轴）
   overview() {
     this.closeCabinet(); this.setActive(null);
     if (this.top) this.go(new THREE.Vector3(0, 0, 3), Math.min(900, this.fit(352, 238)), DIR_TOP);
@@ -696,7 +709,7 @@ export class Twin {
   up() {
     const { level, bld, pod, sn } = this.view;
     if (level === 'rack') { if (this.npuOpen != null) this.openNpu(null); else if (this.nodeOut != null) this.pullNode(null); else if (sn) this.focusSn(sn); else this.focusPod(pod); }
-    else if (level === 'sn') this.focusPod(pod); else if (level === 'pod') this.building(bld); else if (level === 'building') this.overview();
+    else if (level === 'sn') this.focusPod(pod); else if (level === 'pod') this.building(bld); else if (level === 'building') this.overview(); else if (this.view.zone !== 'park') this.park();
   }
 
   // 把几个超节点一起放进画面（业务倒换时：源和目标）；已经都在画面里就不动。俯视模式下不自动移动镜头
@@ -758,7 +771,8 @@ export class Twin {
     this.fitK = { w: k * (w / h) * 0.9, h: k * 0.78, k };
     if (!this.homed) {
       this.homed = true;
-      this.camera.position.copy(DIR_CAMPUS).multiplyScalar(Math.min(880, this.fit(372, 206))).add(this.controls.target);
+      this.controls.target.set(PARK.cx, 0, PARK.cz);
+      this.camera.position.copy(DIR_CAMPUS).multiplyScalar(this.fit(PARK.w, PARK.d * 0.62)).add(this.controls.target);
     }
   }
 
@@ -846,7 +860,19 @@ export class Twin {
   // 手动缩放 / 平移后同步层级：拉远自动返回上一级，POD 级平移时跟随最近的 POD
   trackView(dist) {
     const vw = this.view, lv = vw.level;
-    if (lv === 'rack' && dist > ((this.cab && this.cab.exit) || 17)) { this.closeCabinet(); this.setView(vw.sn ? { level: 'sn', rack: null } : { level: 'pod', rack: null }); }
+    // 近裁剪面跟着镜头距离走：远看整个园区时推远，深度精度够用，贴地的道路和场坪不闪
+    this.scene.fog.density = Math.min(0.00028, 0.35 / Math.max(dist, 1));   // 雾的浓度跟着镜头距离走：近看时地平线融进天空，拉远看整个园区时不发白
+    const near = dist > 500 ? 12 : 1; if (this.camera.near !== near) { this.camera.near = near; this.camera.updateProjectionMatrix(); }
+    // 阴影范围：园区和组团层级罩住全部组团，进楼以后只罩 1 号组团（分辨率高）
+    const sz = lv === 'campus' ? 'park' : 'g1';
+    if (sz !== this.sunZone) {
+      this.sunZone = sz; const s = this.sun, c = s.shadow.camera, o = sz === 'park' ? [PARK.cx, PARK.cz] : [0, 0];
+      s.target.position.set(o[0], 0, o[1]); s.position.set(o[0] + 150 * (sz === 'park' ? 6 : 1), 240 * (sz === 'park' ? 6 : 1), o[1] + 210 * (sz === 'park' ? 6 : 1));
+      Object.assign(c, sz === 'park' ? { left: -1500, right: 1500, top: 900, bottom: -900, near: 100, far: 4500 } : { left: -240, right: 240, top: 190, bottom: -190, near: 10, far: 900 });
+      s.shadow.normalBias = sz === 'park' ? 0.6 : 0.08; c.updateProjectionMatrix(); s.target.updateMatrixWorld(); this.renderer.shadowMap.needsUpdate = true;
+    }
+    if (lv === 'campus' && vw.zone !== 'park' && dist > 1300) this.setView({ zone: 'park' });
+    else if (lv === 'rack' && dist > ((this.cab && this.cab.exit) || 17)) { this.closeCabinet(); this.setView(vw.sn ? { level: 'sn', rack: null } : { level: 'pod', rack: null }); }
     else if (lv === 'sn' && dist > 75) this.setView({ level: 'pod', sn: null });
     else if (lv === 'pod' && dist > 250) this.setView({ level: 'building', pod: null });
     else if (lv === 'pod') {
@@ -1210,6 +1236,8 @@ export class Twin {
       if (v.taking && st !== 'fault') v.el.dataset.st = 'active'; else v.el.dataset.st = st === 'fault' && comp.isolated ? 'off' : st;
     }
 
+    for (const g of this.groupTags) g.o.visible = lv === 'campus';
+    this.group1Tag.o.visible = lv === 'campus' && vw.zone === 'park';
     for (const B of BUILDINGS) {
       const R = this.roots[B.id], tg = this.bldTags[B.id], mine = vw.bld === B.id, open = R.e > 0.5;
       const txt = {}, bad = [];
@@ -1238,7 +1266,7 @@ export class Twin {
           if (on) { s.el.firstChild.textContent = sn.id; s.el.lastChild.textContent = info.text; s.el.dataset.st = info.st; s.el.classList.toggle('sel', lv === 'sn' && sn.id === vw.sn); }
         }
       }
-      tg.o.visible = lv === 'campus';
+      tg.o.visible = lv === 'campus' && vw.zone !== 'park';
       tg.el.firstChild.textContent = B.name;
       tg.el.lastChild.textContent = many ? `${bad.length} 个 POD ${bad.every((p) => txt[p] === txt[bad[0]]) ? txt[bad[0]] : txt[bad[0]].split(' · ')[0]}` : '';
       tg.el.dataset.st = many ? worst : 'ok';
