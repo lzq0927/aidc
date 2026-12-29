@@ -43,6 +43,20 @@
         "rough": "tex/aerial_grass_rock_rough_1k.jpg",
         "tile": 18,
         "source": "Poly Haven，CC0（可免费商用，不要求署名）。Aerial Grass Rock，作者 Rob Tuytel。实拍范围 15 米，绿化带按 18 米铺。"
+      },
+      "slab": {
+        "map": "tex/gravel_concrete_03_diff_1k.jpg",
+        "normal": "tex/gravel_concrete_03_nor_1k.jpg",
+        "rough": "tex/gravel_concrete_03_rough_1k.jpg",
+        "tile": 4,
+        "source": "Poly Haven，CC0（可免费商用，不要求署名）。Gravel Concrete 03，作者 Charlotte Baglioni。用在楼板和混凝土构件上。"
+      },
+      "concrete": {
+        "map": "tex/gravel_concrete_03_diff_1k.jpg",
+        "normal": "tex/gravel_concrete_03_nor_1k.jpg",
+        "rough": "tex/gravel_concrete_03_rough_1k.jpg",
+        "tile": 4,
+        "source": "Poly Haven，CC0（可免费商用，不要求署名）。Gravel Concrete 03，作者 Charlotte Baglioni。用在楼板和混凝土构件上。"
       }
     }
   }

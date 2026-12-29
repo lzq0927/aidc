@@ -99,7 +99,14 @@ export const interiorMethods = {
       P(rk, m.tray, gBox(0.7, 0.2, 0.95, 0, y, 0.2)); P(rk, m.trayFace, gBox(0.66, 0.16, 0.012, 0, y + 0.02, 0.681));
       for (const sx of [-1, 1]) P(rk, m.steel, gBox(0.02, 0.1, 0.03, sx * 0.315, y + 0.05, 0.7));
       P(rk, m.pipeS, gCylZ(0.014, 0.29, -0.3, y + 0.1, -0.415, 6)); P(rk, m.pipeR, gCylZ(0.014, 0.29, 0.3, y + 0.1, -0.415, 6));
-      for (let i = 0; i < 8; i++) lay.rack.push([-0.245 + i * 0.07, y + 0.1, 0.695, 1, n]);
+      for (let i = 0; i < 8; i++) {
+        const x = -0.245 + i * 0.07;
+        lay.rack.push([x, y + 0.172, 0.695, 1, n]);   // 每张卡一条状态灯，在面板上沿
+        // 卡的面板：金属边框、散热格栅、下沿的助拔扳手
+        P(rk, m.tray2, gBox(0.062, 0.15, 0.006, x, y + 0.025, 0.684)); P(rk, m.trayFace, gBox(0.05, 0.1, 0.004, x, y + 0.055, 0.689));
+        for (let s = 0; s < 6; s++) P(rk, m.tray2, gBox(0.042, 0.004, 0.003, x, y + 0.064 + s * 0.015, 0.692));
+        P(rk, m.steel, gBox(0.034, 0.012, 0.016, x, y + 0.034, 0.694));
+      }
       this.part(rk, 0, y + 0.1, 0.2, 0.72, 0.21, 0.98, { name: `计算节点 ${n + 1}（NPU 刀片 + CPU 刀片）`, hint: '点击抽出查看', info: () => nodeInfo(n), click: () => { this.select(`${cur().id}/n${n}`); this.pullNode(n); } });
     }
     // 中部：2 块灵衢 IO 转换刀片（UB ↔ RoCE，把节点接到参数面；各对应 4 个节点），面板上是 8 个参数面光口
@@ -204,7 +211,7 @@ export const interiorMethods = {
     this.icPort.frustumCulled = false; ic.add(this.icPort);
     P(ic, m.fiber, gBox(0.05, 2.12, 0.05, -0.345, 0.46, 0.71));
     this.cabLayout = lay;
-    this.cabNpu = new THREE.InstancedMesh(new THREE.BoxGeometry(0.05, 0.11, 0.014), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), 64);
+    this.cabNpu = new THREE.InstancedMesh(new THREE.BoxGeometry(0.046, 0.011, 0.012), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), 64);
     this.cabNpu.frustumCulled = false; g.add(this.cabNpu);
     this.cabPsu = [-0.18, 0.18].map((x) => lamp(g, 0.26, 0.03, x, 0.325, 0.656));
     this.cabFlow = makeFlow(this, 24, 0.1); g.add(this.cabFlow);

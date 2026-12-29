@@ -17,7 +17,7 @@ import { HV_SITES } from '../../model/campus.ts';
 // 整个园区的取景范围：从西端的 220kV 站到东端的 220kV 站
 const PARK = (() => { const x0 = HV_SITES[0].x - 90, x1 = Math.max(...HV_SITES.map((s) => s.x)) + 90, z0 = Math.min(...HV_SITES.map((s) => s.z)) - 80, z1 = 125; return { cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, w: x1 - x0, d: z1 - z0 }; })();
 import { BUILDINGS, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, SN_PER_POD, UPS_CAP, bldOf } from '../../sim/sim.js';
-import { PLAN_Y, PLAN_Z, PLAN_MID, PLAN_PITCH, DIR_TOP, DIR_TOP_SIDE, HALF_D, grainTexture, LED_OK, STATUS_COLOR, PITCH, NPB, B_HALF, FLOOR_Y, GAP, podLX, SN_POS, C_SUPPLY, MODE_SHORT, DIR_CAMPUS, DIR_IN, DIR_SN, LEVELS, _m, _a, _one, _c, clamp01, mix, smooth, pctS, gBox, mg, ledStrips, KIND, dotTexture, terrainTexture, skyTexture, _e, _q, _qI, _b, _p, _s, _v, UP, _c2, C_RETURN } from './common.js';
+import { PLAN_Y, PLAN_Z, PLAN_MID, PLAN_PITCH, DIR_TOP, DIR_TOP_SIDE, HALF_D, grainTexture, LED_OK, STATUS_COLOR, PITCH, NPB, B_HALF, FLOOR_Y, GAP, podLX, SN_POS, C_SUPPLY, MODE_SHORT, DIR_CAMPUS, DIR_IN, DIR_SN, LEVELS, _m, _a, _one, _c, clamp01, mix, smooth, pctS, gBox, mg, ledStrips, KIND, dotTexture, terrainTexture, skyTexture, pcbTexture, _e, _q, _qI, _b, _p, _s, _v, UP, _c2, C_RETURN } from './common.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -150,7 +150,7 @@ export class Twin {
       tree: M(0x3f6b38, { roughness: 1 }), tree2: M(0x527a3e, { roughness: 1 }), trunk: M(0x5b4a38),
       car1: M(0xd4d8dc, { metalness: 0.5, roughness: 0.4 }), car2: M(0x2c3e5c, { metalness: 0.5, roughness: 0.4 }), car3: M(0x8c2f2a, { metalness: 0.5, roughness: 0.4 }),
       // 楼内
-      slab: M(0x9aa1a8, { roughness: 0.85 }, true), slabEdge: M(0x6d757d, {}, true), roof: M(0xc8ccd0, { roughness: 0.9 }, true), plinth: M(0x7b858f, {}, true),
+      slab: M(0x9aa1a8, { roughness: 0.85 }), slabEdge: M(0x6d757d, {}, true), roof: M(0xc8ccd0, { roughness: 0.9 }), plinth: M(0x7b858f, {}, true),
       steel: M(0x9aa5ae, { metalness: 0.6, roughness: 0.45 }), dark: M(0x24292f), door: M(0x15181c, { roughness: 0.6 }),
       white: M(0xeef0f1), light: M(0xc4cace), ceramic: M(0xb7a48b), resin: M(0x8f4630, { roughness: 0.5 }),
       glass: M(0x4f83ad, { metalness: 0.5, roughness: 0.15, ...glow(0x2a5e8a, 0.25) }),
@@ -159,7 +159,7 @@ export class Twin {
       fiber: M(0xff9a2e, glow(0xff7a00, 0.35)),
       // 设备内部
       tray: M(0x58616c, { metalness: 0.5, roughness: 0.5 }), trayFace: M(0x191d22, { roughness: 0.5 }), copper: M(0xc47a3a, { metalness: 0.8, roughness: 0.35, ...glow(0x6a3008, 0.25) }),
-      pcb: M(0x1f4a35, { roughness: 0.6 }), pumpBody: M(0x3f7896, { metalness: 0.4, roughness: 0.5 }),
+      pcb: M(0xffffff, { roughness: 0.55, metalness: 0.1, map: pcbTexture() }), pumpBody: M(0x3f7896, { metalness: 0.4, roughness: 0.5 }),
       psuA: M(0x9a8226, { metalness: 0.4 }), psuB: M(0x6650a4, { metalness: 0.4 }),
       cabGlass: new THREE.MeshStandardMaterial({ color: 0xbfd8ee, transparent: true, opacity: 0.12, roughness: 0.1, metalness: 0.3, depthWrite: false, side: THREE.DoubleSide }),
       rackFace: M(0xb4bcc3, { metalness: 0.55, roughness: 0.38 }), icFace: M(0x86a3b0, { metalness: 0.55, roughness: 0.38 }), stoFace: M(0xa3abb2, { metalness: 0.55, roughness: 0.4 }), tray2: M(0x8d98a2, { metalness: 0.5, roughness: 0.5 }),
@@ -171,7 +171,8 @@ export class Twin {
       wire: new THREE.LineBasicMaterial({ color: 0x5f6a75, transparent: true, opacity: 0.85 }),
       lattice: new THREE.MeshBasicMaterial({ color: 0x77828d, wireframe: true }),
     };
-    for (const k of ['ground', 'pad', 'asphalt', 'grass']) this.m[k].userData.worldUV = true;   // 这几种材质的贴图按现实里的米数铺，不跟着方块的大小拉伸
+    this.m.itFloor.userData.noCast = false;   // 楼板要投影：楼里不该被太阳直晒，设备在灯光和环境光下才有层次
+    for (const k of ['ground', 'pad', 'asphalt', 'grass', 'slab', 'concrete']) this.m[k].userData.worldUV = true;   // 这几种材质的贴图按现实里的米数铺，不跟着方块的大小拉伸
     this.m.cabGlass.userData.noCast = true; this.m.cabDoor.userData.noCast = true; this.m.meshDoor.userData.noCast = true; this.m.lamp.userData.noCast = true;
     this.ledMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
     this.riserMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.45, roughness: 0.45 });
@@ -288,8 +289,8 @@ export class Twin {
     const fanGeo = mg([new THREE.BoxGeometry(3.1, 0.06, 0.5), new THREE.BoxGeometry(0.5, 0.06, 3.1)]);
     for (const b of this.instB.values()) {
       const K = KIND[b.kind], n = b.items.length, node = this.node(b.root, b.f, b.sys), G = this.kindGeo(b.kind);
-      const cast = b.f === 3 || !b.root.bld;   // 只有室外设备投射阴影
-      const mk = (geo, mat, c) => { const o = new THREE.InstancedMesh(geo, mat, n); o.castShadow = c; o.receiveShadow = c; node.add(o); return o; };
+      const cast = true;   // 阴影图是静态的（只在布局变化时重算），室内设备也投影，机柜之间、设备脚下才有接触阴影
+      const mk = (geo, mat, c) => { const o = new THREE.InstancedMesh(geo, mat, n); o.castShadow = c; o.receiveShadow = true; node.add(o); return o; };
       b.body = mk(G.body, G.bodyMat, cast); b.body.receiveShadow = true;
       b.led = mk(G.led, this.ledMat, false);
       b.deco = G.deco.map(([geo, mat]) => mk(geo, mat, false));

@@ -181,6 +181,24 @@ export function terrainTexture() {
   return t;
 }
 
+// 电路板：绿油底色、成组的走线、焊盘和小器件。贴在节点主板和 NPU 基板上，近看不再是一块纯色
+export function pcbTexture() {
+  const n = 512, c = document.createElement('canvas'); c.width = c.height = n;
+  const g = c.getContext('2d'); let seed = 11; const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  g.fillStyle = '#17442f'; g.fillRect(0, 0, n, n);
+  g.lineWidth = 1.2;
+  for (let k = 0; k < 46; k++) {   // 一束一束平行的走线，中途拐 45°
+    let x = r() * n, y = r() * n; const lanes = 3 + Math.floor(r() * 6), dir = r() < 0.5, len = 60 + r() * 180, bend = 20 + r() * 60;
+    g.strokeStyle = r() < 0.5 ? '#1f5c40' : '#256b4a';
+    for (let l = 0; l < lanes; l++) { const o = l * 4; g.beginPath(); if (dir) { g.moveTo(x, y + o); g.lineTo(x + len, y + o); g.lineTo(x + len + bend, y + o + bend); } else { g.moveTo(x + o, y); g.lineTo(x + o, y + len); g.lineTo(x + o + bend, y + len + bend); } g.stroke(); }
+  }
+  for (let k = 0; k < 420; k++) { const x = r() * n, y = r() * n; g.fillStyle = '#b9a96a'; g.beginPath(); g.arc(x, y, 1.1, 0, 7); g.fill(); }   // 过孔
+  for (let k = 0; k < 150; k++) { const x = r() * n, y = r() * n, w = 4 + r() * 5, h = 2 + r() * 2.5, t = r(); g.fillStyle = t < 0.5 ? '#2a2c2e' : t < 0.8 ? '#8a6f4a' : '#c9c4b4'; if (r() < 0.5) g.fillRect(x, y, w, h); else g.fillRect(x, y, h, w); }   // 阻容
+  for (let k = 0; k < 14; k++) { const x = r() * n, y = r() * n, s = 14 + r() * 22; g.fillStyle = '#1b1d1f'; g.fillRect(x, y, s, s); g.strokeStyle = '#8f8a78'; g.lineWidth = 0.8; g.strokeRect(x - 1.5, y - 1.5, s + 3, s + 3); }   // 芯片
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+
 // 带细微颗粒的地面贴图（草地 / 混凝土），避免大面积纯色显得像模型底板
 export function grainTexture(base, spread, repeat, joints = 0) {
   const n = 256, c = document.createElement('canvas'); c.width = c.height = n;
