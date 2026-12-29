@@ -446,3 +446,30 @@ body:has(#story:not(.hidden)) { --r: 420px; }
 .sv-hud .chips { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 8px; } .sv-hud .chips button { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; font-variant-numeric: tabular-nums; }
 .sv-hud .chips i { width: 9px; height: 9px; border-radius: 3px; } .sv-hud .now { margin: 8px 0 0; color: #3a434c; } .sv-hud .now b { margin-right: 8px; color: var(--ink); }
 .sv-hud .strip { display: flex; height: 8px; margin-top: 8px; border-radius: 4px; overflow: hidden; background: #e6e9ec; position: relative; cursor: pointer; } .sv-hud .strip u { position: absolute; top: 0; bottom: 0; }
+
+/* ---- 训练容错页 ---- */
+.tr .tr-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.tr .tr-head .grow { flex: 1; }
+.tr .tr-btns { display: flex; gap: 8px; margin: 8px 0; }
+.tr .tr-btns button { flex: 1; }
+.tr .wb-cards { grid-template-columns: repeat(5, 1fr); }
+.tr .tr-bar { width: 100%; max-width: none; height: auto; }
+.tr .wb-chart text.xs { font-size: 9.5px; }
+.tr .tr-stat { padding: 2px 10px; border-radius: 10px; background: #eef2f6; color: var(--muted); white-space: nowrap; }
+.tr .tr-legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 2px 0 10px; color: var(--muted); font-size: 11.5px; }
+.tr .tr-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+#sn950 .tr .wb-t.tr-op td:first-child, #sn950 .tr .wb-t.tr-ph td:first-child { width: auto; }
+#sn950 .tr .wb-t.tr-ph td { padding: 4px 10px; font-size: 12px; vertical-align: middle; }
+#sn950 .tr .wb-t.tr-ph .tr-ph-g { width: 150px; min-width: 150px; padding-right: 0; }
+.tr .tr-ph-g svg { display: block; width: 100%; height: 12px; }
+#sn950 .tr .wb-t.tr-ph tr.past td { color: var(--muted); }
+#sn950 .tr .wb-t.tr-ph tr.on td { background: #fdf4e6; }
+.tr .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; }
+.tr .num { text-align: right; font-variant-numeric: tabular-nums; }
+.tr .tr-two { display: grid; grid-template-columns: 1fr 340px; gap: 12px; align-items: start; }
+#sn950 .tr .wb-t.tr-rk th, #sn950 .tr .wb-t.tr-rk td { white-space: nowrap; }
+#sn950 .tr .wb-t.tr-rk td:first-child { width: auto; }
+#sn950 .tr .wb-t.tr-ph th { white-space: nowrap; }
+#sn950 .tr .wb-t.tr-ph td:nth-child(2) { width: 230px; }
+#sn950 .tr .wb-t.tr-ph td:nth-child(3) { width: 72px; }
+.tr .wb-t.tr-ph .sub.mono { font-size: 11px; }

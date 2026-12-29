@@ -232,12 +232,21 @@ export const siteMethods = {
         : { on: u.feedOK, speed: 0.45 + u.load / UPS_CAP, dens: u.load / UPS_CAP });
       const by = isA ? 3.75 : 4.05, bz = isA ? -2.6 : 2.6;
       this.line(R, 'power', L([[sx * 12, 1.4, 2.5, 2], [sx * 13.4, 1.4, 2.5, 2], [sx * 13.4, by, 2.5, 1], [sx * 13.4, by, bz, 1], [-sx * 11, by, bz, 1]]),
-        { r: 0.17, mat, color: col, spacing: 1.05, state: out });
-      // 母线槽 → 各超节点的插接箱 → 机柜顶部的配电母排（每个超节点 A / B 各一路，粒子疏密 = 这一路的电流）
+        { r: 0.115, mat, color: col, spacing: 1.05, state: out });
+      // 母线槽 → 各超节点的插接箱 → 每排机柜上方的配电小母线 → 每柜柜顶母排（粒子疏密 = 这一路的电流）
+      // A 路走每排靠通道一侧、B 路再往外 0.22 米，和柜后的冷却支管分开，哪一路给哪台柜供电一眼能看出来
       for (const k in SN_POS) {
-        const [cx, cz] = SN_POS[k], x = cx + sx * 0.5;
-        this.line(R, 'power', L([[x, by, bz, 1], [x, by, cz, 1], [x, CAB_H + 0.3, cz, 1]]), { r: 0.07, mat, color: col, spacing: 0.55, speed: 4, state: out });
+        const [cx, cz] = SN_POS[k], x = cx + sx * 2.9, yb = CAB_H + 0.3 + (isA ? 0 : 0.17);
         this.box(n1p, m.light, 0.5, 0.36, 0.5, px + x, by - 0.18, bz);   // 插接箱
+        for (const [rz, face] of [[cz + ROW_Z, -1], [cz - ROW_Z, 1]]) {
+          const zb = rz + face * (isA ? 0.3 : 0.52);
+          this.line(R, 'power', L([[x, by, bz, 1], [x, by, zb, 1], [x, yb, zb, 1], [cx - sx * 3.34, yb, zb, 1]]),
+            { r: 0.045, mat, color: col, spacing: 0.8, speed: 4, state: out });
+          for (let i = 0; i < 10; i++) {   // 每柜一根下引线，落在柜顶 A / B 两条母排上
+            const bx = px + cx + (i - 4.5) * RACK_PITCH + (isA ? -0.056 : 0.056) * face;
+            this.seg(n1p, mat, bx, yb, zb, bx, CAB_H + 0.01, zb, 0.022);
+          }
+        }
       }
       // 低压配电柜
       this.box(n2, m.light, 5, 2.4, 1.2, px + sx * 5.3, 0, -7.5);
@@ -246,39 +255,81 @@ export const siteMethods = {
       this.hint(n2, `低压配电柜 ${side}`, `POD-${p} · ${side} 路 0.4kV 配电`, px + sx * 5.3, 0, -7.5, 5, 2.5, 1.3, p);
     }
 
-    // ===== 冷却：1F 冷机 + 蓄冷罐，屋面冷却塔，2F CDU =====
+    // ===== 冷却：1F 冷源（冷机 + 一次泵 + 分集水器）、屋面冷却塔、2F CDU 与末端 =====
+    // 从冷源到冷板的每一段都画出来、都接得上：
+    // 冷凝器 ↔ 冷却塔｜蒸发器 → 一次泵 → 分水器 → 立管 → CDU 一次侧 → 板换 → 二次泵 → 排上方主管 → 每柜支管 → 柜顶分水管 → 柜内分集水器 → 节点软管 → NPU 冷板
+    const nc0 = this.node(R, 0, 'cooling'), nc1 = this.node(R, 1, 'cooling');
+    const ZS = 1.25, ZR = 2.15, HY = 1.45;   // 分水器（供）/ 集水器（回）的 z 和轴心标高
+    const cwm = { r: 0.16, matS: m.pipeCW, matR: m.pipeCW, colS: C_CW, colR: C_CW };
+    // 分水器 / 集水器：横贯 POD 的两根集管，冷机、一次泵、各超节点立管、蓄冷罐都接在它上面
+    for (const [z, mat] of [[ZS, m.pipeS], [ZR, m.pipeR]]) {
+      this.seg(nc0, mat, px - 12.9, HY, z, px + 12.9, HY, z, 0.3);
+      for (const s of [-1, 1]) this.cyl(nc0, m.light, 0.31, 0.12, px + s * 13.0, HY, z, { rz: Math.PI / 2, seg: 14 });
+    }
+    this.hint(nc0, '分水器 / 集水器', `POD-${p} · 一次侧冷冻水集管：上游接 4 台冷机和一次泵，下游接 4 个超节点的立管`, px, 0.95, (ZS + ZR) / 2, 26.4, 1.0, 1.9, p);
+
     pod.chillers.forEach((ch, i) => {
-      const ct = pod.towers[i], x = (i - 1.5) * 7;
+      const ct = pod.towers[i], x = (i - 1.5) * 7, pmx = x - 1.9;
       this.equip(ch.id, R, 0, 'cooling', 'chiller', px + x, -4.5);
       this.equip(ct.id, R, 3, 'cooling', 'tower', px + x, 4.5);
-      const cw = { r: 0.16, mat: m.pipeCW, color: C_CW };
-      // 冷却水：冷机 → 1F 集管；屋面集管 → 冷却塔
-      this.line(R, 'cooling', L([[x, 1.8, -7.7, 0], [x, 1.8, -9.4, 0], [0, 1.8, -9.4, 0]]), { ...cw, state: () => ({ on: ch.mode === 'running', speed: 1 }) });
-      this.line(R, 'cooling', L([[0, 0.5, 0.9, 3], [x, 0.5, 0.9, 3], [x, 0.5, 2, 3]]), { ...cw, state: () => ({ on: ct.mode === 'running', speed: 1 }) });
-      // 冷冻水：冷机 → 一次侧供回水集管
-      this.pipePair(R, L([[x, 0.9, -1.3, 0], [x, 0.9, 1.2, 0]]), { off: [0.45, 0, 0], supply: () => ({ on: ch.mode === 'running', speed: 1 }) });
+      const chOn = () => ({ on: ch.mode === 'running', speed: 1 });
+      // 冷却水（绿）：冷凝器筒体后端 ↔ 1F 冷却水集管（供回两根）
+      this.pipePair(R, L([[x - 0.62, 1.8, -7.7, 0], [x - 0.62, 1.8, -9.3, 0], [0, 1.8, -9.3, 0]]), { ...cwm, off: [0, 0, -0.6], supply: chOn });
+      // 屋面集管 ↔ 冷却塔进出水口
+      this.pipePair(R, L([[0, 0.5, 0.95, 3], [x, 0.5, 0.95, 3], [x, 0.5, 2.1, 3]]), { ...cwm, off: [0, 0, -0.55], supply: () => ({ on: ct.mode === 'running', speed: 1 }) });
+      // 冷冻水（蓝）：蒸发器出水 → 一次泵吸入口 → 泵出口 → 分水器
+      this.cyl(nc0, m.steel, 0.3, 0.78, px + pmx, 0, 0.1, { seg: 14 }); this.cyl(nc0, m.pumpBody, 0.22, 0.46, px + pmx, 0.78, 0.1, { seg: 14 });
+      this.line(R, 'cooling', L([[x - 0.62, 1.2, -1.3, 0], [x - 0.62, 1.2, -0.72, 0], [pmx, 1.2, -0.72, 0], [pmx, 0.62, -0.72, 0], [pmx, 0.62, 0.1, 0]]),
+        { r: 0.17, mat: m.pipeS, color: C_SUPPLY, state: chOn, speed: 6 });
+      this.line(R, 'cooling', L([[pmx, 1.1, 0.1, 0], [pmx, HY, 0.1, 0], [pmx, HY, ZS, 0]]), { r: 0.17, mat: m.pipeS, color: C_SUPPLY, state: chOn, speed: 6 });
+      // 冷冻水（橙）：集水器 → 蒸发器回水
+      this.line(R, 'cooling', L([[x + 0.62, HY, ZR, 0], [x + 0.62, 0.62, ZR, 0], [x + 0.62, 0.62, -0.72, 0], [x + 0.62, 1.2, -0.72, 0], [x + 0.62, 1.2, -1.3, 0]]),
+        { r: 0.17, mat: m.pipeR, color: C_RETURN, state: chOn, speed: 6 });
+      for (const [zz, dx] of [[ZS, pmx], [ZR, x + 0.62]]) this.box(nc0, m.steel, 0.17, 0.2, 0.17, px + dx, HY - 0.42, zz);   // 接管上的关断阀
+      this.hint(nc0, `一次泵 ${i + 1}`, `POD-${p} · 冷冻水一次侧循环泵，与 ${i + 1} 号冷机串联`, px + pmx, 0, 0.1, 0.9, 1.3, 0.9, p);
     });
-    // 冷却水立管 1F → 屋面
-    this.line(R, 'cooling', L([[0, 1.8, -9.4, 0], [0, 1.8, -10.6, 0], [0, 0.5, -10.6, 3], [0, 0.5, 0.9, 3]]),
-      { r: 0.22, mat: m.pipeCW, color: C_CW, state: () => ({ on: pod.nCH > 0 && pod.nCT > 0, speed: 1 }) });
-    const nc0 = this.node(R, 0, 'cooling');
-    this.cyl(nc0, m.white, 1.8, 5.4, px + 11.5, 0, 7.5, { seg: 20 }); this.cyl(nc0, m.light, 1.85, 0.5, px + 11.5, 5.4, 7.5, { rt: 0.3, seg: 20 });   // 蓄冷罐
-    this.hint(nc0, '蓄冷罐', `POD-${p} · 冷站失电时放冷维持供水`, px + 11.5, 0, 7.5, 3.8, 6, 3.8, p);
-    for (const x of [-4.5, -1.5, 1.5, 4.5]) { this.cyl(nc0, m.pipeS, 0.38, 0.9, px + x, 0, 4.5, { seg: 10 }); this.box(nc0, m.dark, 0.5, 0.5, 0.9, px + x, 0.2, 3.8); }   // 一次泵
-    this.hint(nc0, '一次泵组', `POD-${p} · 冷冻水一次侧循环`, px, 0, 4.2, 10.5, 1.2, 1.8, p);
+    // 冷却水立管 1F ↔ 屋面（一上一下两根）
+    this.pipePair(R, L([[0, 1.8, -9.3, 0], [0, 1.8, -10.7, 0], [0, 0.5, -10.7, 3], [0, 0.5, 0.95, 3]]),
+      { ...cwm, r: 0.16, off: [-0.62, 0, 0], supply: () => ({ on: pod.nCH > 0 && pod.nCT > 0, speed: 1 }) });
+    // 蓄冷罐：接在一次侧集管上，冷站失电时放冷维持供水
+    this.cyl(nc0, m.white, 1.8, 5.4, px + 11.5, 0, 7.6, { seg: 20 }); this.cyl(nc0, m.light, 1.85, 0.5, px + 11.5, 5.4, 7.6, { rt: 0.3, seg: 20 });
+    this.hint(nc0, '蓄冷罐', `POD-${p} · 冷站失电时放冷维持供水`, px + 11.5, 0, 7.6, 3.8, 6, 3.8, p);
+    const tank = () => ({ on: pod.nCH === 0 && pod.tfws < 45, speed: 1 });
+    this.line(R, 'cooling', L([[10.7, 2.4, 5.9, 0], [10.7, HY, 5.9, 0], [10.7, HY, ZS, 0]]), { r: 0.12, mat: m.pipeS, color: C_SUPPLY, state: tank });
+    this.line(R, 'cooling', L([[10.1, HY, ZR, 0], [10.1, HY, 5.9, 0], [10.1, 2.4, 5.9, 0]]), { r: 0.12, mat: m.pipeR, color: C_RETURN, state: tank });
 
     for (const sn of pod.sns) {
-      const [sx0, cz] = SN_POS[sn.k], sx = Math.sign(sx0), sz = Math.sign(cz), cx = sx * 12.3, cdu = sn.cdu, rz = cz - sz * 1.6;
-      this.equip(cdu.id, R, 1, 'cooling', 'cdu', px + cx, cz, 0, { face: 1, side: sx });
+      const [cx, cz] = SN_POS[sn.k], sx = Math.sign(cx), cdux = sx * 12.3, cdu = sn.cdu, zc = cz - 0.95;
+      this.equip(cdu.id, R, 1, 'cooling', 'cdu', px + cdux, cz, 0, { face: 1, side: sx });
       sn.pumps.forEach((pm, n) => this.equip(pm.id, R, 1, 'cooling', 'pump', px + sx * 13.55, cz + (n ? 0.6 : -0.6)));
-      // 一次侧：1F 集管 → 立管 → 2F CDU（供水颜色随水温变化）
+      // 一次侧：分水器 → 贴着 CDU 的立管穿 2F 楼板 → CDU 顶部一次侧进水口；回水口 → 立管 → 集水器
       const warm = () => ({ on: pod.nCH > 0 || pod.tfws < 45, speed: 0.9, color: this.waterColor(pod.tfws) });
-      this.pipePair(R, L([[0, 0.9, 1.2, 0], [cx, 0.9, 1.2, 0], [cx, 0.9, rz, 0], [cx, 1.0, rz, 1], [cx, 1.0, cz - sz * 1.15, 1]]),
-        { off: [0, 0.42, -sz * 0.4], supply: warm, ret: () => ({ on: true, speed: 0.9 }) });
-      // 二次侧：CDU → 超节点通道内的分水管 → 各机柜冷板
+      this.line(R, 'cooling', L([[cdux - 0.22, HY, ZS, 0], [cdux - 0.22, HY, zc, 0], [cdux - 0.22, 2.96, zc, 1]]),
+        { r: 0.105, mat: m.pipeS, color: C_SUPPLY, state: warm, speed: 6 });
+      this.line(R, 'cooling', L([[cdux + 0.22, 2.96, zc, 1], [cdux + 0.22, HY, zc, 0], [cdux + 0.22, HY, ZR, 0]]),
+        { r: 0.105, mat: m.pipeR, color: C_RETURN, state: () => ({ on: true, speed: 0.9 }), speed: 6 });
+      for (const dx of [-0.22, 0.22]) this.box(nc1, m.steel, 0.16, 0.18, 0.16, px + cdux + dx, 2.0, zc);   // 一次侧进出口的关断阀
+      // 二次侧：CDU 出水口 → 列头立管 → 每排机柜上方的供回水主管 → 每柜支管 → 柜顶分水管
       const sec = () => ({ on: cdu.flow > 0.08, speed: cdu.flow * 1.1 });
       const secRet = () => ({ on: cdu.flow > 0.08, speed: cdu.flow * 1.1, color: sn.temp > 85 ? C_RED : C_RETURN });
-      this.pipePair(R, L([[sx * 11.6, 0.25, cz - 0.3, 1], [sx * 2.3, 0.25, cz - 0.3, 1]]), { r: 0.12, off: [0, 0, 0.6], supply: sec, ret: secRet });
+      const yM = CAB_H + 0.74, xh = cx + sx * 3.64, xIn = cx - sx * 3.34, xo = cdux - sx * 0.7;
+      [[cz + ROW_Z, -1], [cz - ROW_Z, 1]].forEach(([rz, face], k) => {
+        const zS = rz - face * 0.52, zR = rz - face * 0.3, tS = cz - 0.3 - k * 0.22, tR = cz + 0.3 + k * 0.22;
+        this.line(R, 'cooling', L([[xo, 0.3, tS, 1], [xh, 0.3, tS, 1], [xh, yM, tS, 1], [xh, yM, zS, 1], [xIn, yM, zS, 1]]),
+          { r: 0.072, mat: m.pipeS, color: C_SUPPLY, state: sec, speed: 6, spacing: 1.3 });
+        this.line(R, 'cooling', L([[xIn, yM, zR, 1], [xh, yM, zR, 1], [xh, yM, tR, 1], [xh, 0.3, tR, 1], [xo, 0.3, tR, 1]]),
+          { r: 0.072, mat: m.pipeR, color: C_RETURN, state: secRet, speed: 6, spacing: 1.3 });
+        // 每台机柜一对支管：主管 → 关断阀 + 快速接头 → 柜顶分水管（支管只画管、不画粒子，否则画面全是点）
+        for (let i = 0; i < 10; i++) {
+          const rx = px + cx + (i - 4.5) * RACK_PITCH;
+          for (const [dx, zz, mt] of [[-0.2025, zS, m.pipeS], [0.2025, zR, m.pipeR]]) {
+            const bx = rx + dx * face;
+            this.seg(nc1, mt, bx, yM, zz, bx, CAB_H + 0.02, zz, 0.028);
+            this.box(nc1, m.steel, 0.075, 0.1, 0.075, bx, yM - 0.3, zz);
+          }
+        }
+      });
+      this.hint(nc1, `超节点 ${sn.k} 二次侧主管`, `CDU → 两排机柜上方的供回水主管 → 20 台机柜各接一对支管`, px + cx, yM - 0.1, cz, 7.6, 0.5, 4.4, p);
     }
 
     // ===== 计算：2F 超节点 = 16 计算柜 + 4 互联柜（4:1），两排面对面，互联柜居中 =====

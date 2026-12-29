@@ -77,6 +77,13 @@ export const interiorMethods = {
     // 液冷分水器（供 / 回）+ 铜排母线
     P(g, m.pipeS, gCyl(0.035, 2.4, -0.3, 0.08, -0.56, 10)); P(g, m.pipeR, gCyl(0.035, 2.4, 0.3, 0.08, -0.56, 10));
     P(g, m.copper, gBox(0.07, 2.3, 0.025, 0, 0.12, -0.66));
+    // 分集水器顶端 → 柜顶分水管：二次侧主管的支管就落在柜顶那两根管上，柜内每个节点再从分集水器接软管
+    for (const [x0, mat] of [[-0.3, m.pipeS], [0.3, m.pipeR]]) {
+      this.seg(g, mat, x0, 2.46, -0.56, x0 * 0.9, 2.56, -0.56, 0.032);
+      this.seg(g, mat, x0 * 0.9, 2.56, -0.56, x0 * 0.9, 2.56, 0.12, 0.032);
+      this.cyl(g, mat, 0.03, 0.14, x0 * 0.9, 2.56, -0.2, { seg: 8 });
+      this.box(g, m.steel, 0.07, 0.08, 0.07, x0 * 0.9, 2.6, -0.2);
+    }
     const feeds = () => { const u = pod().upss; return `A 路${u[0].feedOK ? '正常' : '失电'} · B 路${u[1].feedOK ? '正常' : '失电'}`; };
     this.part(g, -0.18, 0.22, 0.3, 0.34, 0.3, 0.72, { name: '电源框 A', info: feeds });
     this.part(g, 0.18, 0.22, 0.3, 0.34, 0.3, 0.72, { name: '电源框 B', info: feeds });
@@ -278,7 +285,8 @@ export const interiorMethods = {
     for (let i = 0; i < 15; i++) box(m.steel, 0.5, 1.36, 0.02, 0.15, 0.52, -0.77 + i * 0.043);
     for (const x of [-0.1, 0.4]) for (const y of [0.52, 1.88]) cyl(m.dark, 0.014, 0.76, x, y, -0.47, { rx: Math.PI / 2, seg: 6 });
     // 一次侧（冷冻水）与二次侧（去机柜冷板）管路
-    const PRI_S = [[0, 2.62, -0.95], [0, 1.75, -0.95], [0, 1.75, -0.82]], PRI_R = [[0.3, 0.75, -0.82], [0.3, 0.75, -0.95], [0.3, 2.62, -0.95]];
+    const PRI_S = [[-0.22, 3.0, -0.95], [-0.22, 1.75, -0.95], [0, 1.75, -0.95], [0, 1.75, -0.82]];
+    const PRI_R = [[0.3, 0.75, -0.82], [0.3, 0.75, -0.95], [0.22, 0.75, -0.95], [0.22, 3.0, -0.95]];
     const SEC_S = [[0, 0.75, -0.12], [0, 0.75, 0.2], [0, 0.3, 0.2], [0, 0.3, 0.65], [0.2, 0.3, 0.65], [0.2, 0.98, 0.65], [-0.45, 0.98, 0.65], [-0.45, 0.98, -0.3], [-0.45, 0.25, -0.3], [-0.78, 0.25, -0.3]];
     const SEC_R = [[-0.78, 0.25, 0.3], [-0.58, 0.25, 0.3], [-0.58, 1.75, 0.3], [0.3, 1.75, 0.3], [0.3, 1.75, -0.12]];
     pipe(m.pipeS, 0.06, PRI_S); pipe(m.pipeR, 0.06, PRI_R); pipe(m.pipeS, 0.05, SEC_S); pipe(m.pipeR, 0.05, SEC_R);
@@ -376,6 +384,12 @@ export const interiorMethods = {
       } else if (v.kind === 'cdu') {
         g = this.cduG; g.scale.x = v.side; hide.push(...this.sim.sns[v.comp.sn].pumps.map((p) => this.vis[p.id]));
       } else g = this.upsG;
+      // 进到机柜里面时，把 2F 柜顶上方的冷却支管和配电小母线收起来，否则正好挡在镜头和机柜之间
+      if (v.kind === 'rack' || v.kind === 'ic' || v.kind === 'sto') {
+        const R = v.root;
+        this.dimmed = ['cooling', 'power'].flatMap((sy) => [R.nodes[`1${sy}`], R.dyn[sy]]).filter((n) => n && n.visible);
+        for (const n of this.dimmed) n.visible = false;
+      }
       v.batch.body.parent.add(g); g.position.set(v.x, 0, v.z);
       g.add(this.inTag); this.inTag.position.set(0, h + 0.3, 0);
       this.cab = { v, g, others, hide, k: 0, target: 1 };
@@ -390,6 +404,7 @@ export const interiorMethods = {
   restoreCab() {
     const cb = this.cab; if (!cb) return;
     for (const o of cb.others.concat(cb.hide)) { o.sy = 1; this.setInst(o); }
+    if (this.dimmed) { for (const n of this.dimmed) n.visible = true; this.dimmed = null; }
     cb.g.visible = false; this.inTag.visible = false; this.cab = null; this.nodeOut = null; this.npuOpen = null;
   },
 

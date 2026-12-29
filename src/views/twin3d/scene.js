@@ -357,11 +357,11 @@ export class Twin {
     if (color !== undefined) this.flow(root, sys, pts, { color, state, spacing, speed });
   }
 
-  // 供/回水管成对
-  pipePair(root, pts, { r = 0.16, off = [0, 0.42, 0], supply, ret }) {
-    this.line(root, 'cooling', pts, { r, mat: this.m.pipeS, color: C_SUPPLY, state: supply, speed: 6 });
+  // 供/回水管成对：回水管由供水管平移 off 后反向，保证两根首尾对应、流向相反
+  pipePair(root, pts, { r = 0.16, off = [0, 0.42, 0], supply, ret, matS, matR, colS = C_SUPPLY, colR = C_RETURN, spacing }) {
+    this.line(root, 'cooling', pts, { r, mat: matS || this.m.pipeS, color: colS, state: supply, speed: 6, spacing });
     const back = pts.map((p) => [p[0] + off[0], p[1] + off[1], p[2] + off[2], p[3]]).reverse();
-    this.line(root, 'cooling', back, { r, mat: this.m.pipeR, color: C_RETURN, state: ret || supply, speed: 6 });
+    this.line(root, 'cooling', back, { r, mat: matR || this.m.pipeR, color: colR, state: ret || supply, speed: 6, spacing });
   }
 
   waterColor(t) {

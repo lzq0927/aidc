@@ -170,6 +170,12 @@ sn950.onServe3d = (ep) => {
   sim.serveOverlay = { rack, at: overlayAt }; serveHud.enter(); sn950.close(); userMoved();
   if (ep == null) twin.enter(rack); else twin.focus(`${rack}/n${Math.floor(ep / 8)}`, true);
 };
+// 训练容错页：回到 3D 看出故障的那张卡
+sn950.onTrain3d = (rank) => {
+  const rack = sim.serveOverlay?.rack || serveRack();
+  sn950.close(); userMoved();
+  if (rank == null) twin.enter(rack); else twin.focus(`${rack}/n${rank}`, true);
+};
 // 在机柜内部打开时直接看计算柜内部那一页，其余层级看整机组网
 $('#btn-950').onclick = () => (sn950.isOpen ? sn950.close() : sn950.open(view.level === 'rack' && sim.comps[view.rack]?.type === 'rack' ? 'cab' : undefined));
 addEventListener('keydown', (e) => {
