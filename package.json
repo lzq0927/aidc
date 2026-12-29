@@ -8,7 +8,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run tests/unit",
     "test:regression": "vitest run tests/regression",
-    "check": "tsc --noEmit && vitest run && vite build"
+    "check": "tsc --noEmit && vitest run && vite build",
+    "assets": "node server/index.ts",
+    "start": "vite build && node server/index.ts"
   },
   "keywords": [],
   "author": "",

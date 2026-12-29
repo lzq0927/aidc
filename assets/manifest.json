@@ -1,0 +1,49 @@
+{
+  "version": "aidc-assets.v1",
+  "devices": {},
+  "scene": {
+    "sky": {
+      "env": "sky/kloofendal_48d_partly_cloudy_puresky_1k.hdr",
+      "background": "sky/kloofendal_48d_partly_cloudy_puresky_6k.jpg",
+      "sunAzimuthDeg": 36.3,
+      "sunElevationDeg": 48.1,
+      "source": "Poly Haven，CC0（可免费商用，不要求署名）。Kloofendal 48d Partly Cloudy (Pure Sky)，作者 Greg Zaal、Jarod Guest。背景由官方 8k 色调映射图缩到 6k。"
+    },
+    "materials": {
+      "ground": {
+        "map": "tex/aerial_grass_rock_diff_1k.jpg",
+        "normal": "tex/aerial_grass_rock_nor_1k.jpg",
+        "rough": "tex/aerial_grass_rock_rough_1k.jpg",
+        "tile": 45,
+        "source": "Poly Haven，CC0（可免费商用，不要求署名）。Aerial Grass Rock，作者 Rob Tuytel。实拍范围 15 米，这里放大到 45 米铺。"
+      },
+      "asphalt": {
+        "map": "tex/asphalt_02_diff_1k.jpg",
+        "normal": "tex/asphalt_02_nor_1k.jpg",
+        "rough": "tex/asphalt_02_rough_1k.jpg",
+        "tile": 6,
+        "source": "Poly Haven，CC0（可免费商用，不要求署名）。Asphalt 02，作者 Rob Tuytel。实拍范围 3 米，这里按 6 米铺。"
+      },
+      "pad": {
+        "map": "tex/gravel_concrete_03_diff_1k.jpg",
+        "normal": "tex/gravel_concrete_03_nor_1k.jpg",
+        "rough": "tex/gravel_concrete_03_rough_1k.jpg",
+        "tile": 6,
+        "source": "Poly Haven，CC0（可免费商用，不要求署名）。Gravel Concrete 03，作者 Charlotte Baglioni。"
+      },
+      "clad": {
+        "normal": "tex/corrugated_iron_02_nor_1k.jpg",
+        "rough": "tex/corrugated_iron_02_rough_1k.jpg",
+        "tile": 2.7,
+        "source": "Poly Haven，CC0（可免费商用，不要求署名）。Corrugated Iron 02，作者 Jenelle van Heerden、Sergej Majboroda。只用法线和粗糙度（压型板的棱），底色仍是楼的浅灰。"
+      },
+      "grass": {
+        "map": "tex/aerial_grass_rock_diff_1k.jpg",
+        "normal": "tex/aerial_grass_rock_nor_1k.jpg",
+        "rough": "tex/aerial_grass_rock_rough_1k.jpg",
+        "tile": 18,
+        "source": "Poly Haven，CC0（可免费商用，不要求署名）。Aerial Grass Rock，作者 Rob Tuytel。实拍范围 15 米，绿化带按 18 米铺。"
+      }
+    }
+  }
+}

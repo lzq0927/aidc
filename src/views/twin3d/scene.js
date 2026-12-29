@@ -12,6 +12,7 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { CAB_SCALE, CAB_H } from './common.js';
+import { loadAssets, worldUV } from './assets.js';
 import { HV_SITES } from '../../model/campus.ts';
 // 整个园区的取景范围：从西端的 220kV 站到东端的 220kV 站
 const PARK = (() => { const x0 = HV_SITES[0].x - 90, x1 = Math.max(...HV_SITES.map((s) => s.x)) + 90, z0 = Math.min(...HV_SITES.map((s) => s.z)) - 80, z1 = 125; return { cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, w: x1 - x0, d: z1 - z0 }; })();
@@ -80,7 +81,7 @@ export class Twin {
     sun.position.set(150, 240, 210); sun.target.position.set(0, 0, 0);
     sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.08;
     Object.assign(sun.shadow.camera, { left: -240, right: 240, top: 190, bottom: -190, near: 10, far: 900 });
-    this.scene.add(sun, sun.target); this.sun = sun; this.sunZone = 'g1';
+    this.scene.add(sun, sun.target); this.sun = sun; this.sunZone = 'g1'; this.sunDir = sunDir.clone();
 
     this.dot = dotTexture();
     this.unitCyl = new THREE.CylinderGeometry(1, 1, 1, 8);
@@ -128,6 +129,8 @@ export class Twin {
 
     this.bindPointer();
     this.resize();
+    this.assets = { state: 'loading', used: [], problems: [] };
+    loadAssets(this).then((a) => { this.assets = a; this.onAssets?.(a); });
     new ResizeObserver(() => this.resize()).observe(container);
   }
 
@@ -140,8 +143,8 @@ export class Twin {
     const glow = (color, k = 0.5) => ({ emissive: color, emissiveIntensity: k });
     this.m = {
       // 室外
-      ground: M(0xffffff, { roughness: 1, map: terrainTexture() }, true), field1: M(0xa8a47c, { roughness: 1 }, true), field2: M(0x86965f, { roughness: 1 }, true),
-      pad: M(0xffffff, { roughness: 0.95, map: grainTexture(0xc3c6c8, 0.07, 14, 4) }, true), asphalt: M(0x43474c, { roughness: 0.95 }, true), trench: M(0x5a5f65, { roughness: 0.9 }, true),
+      ground: M(0xffffff, { roughness: 1, map: (() => { const t = terrainTexture(); t.repeat.set(1 / 1500, 1 / 1500); return t; })() }, true), field1: M(0xa8a47c, { roughness: 1 }, true), field2: M(0x86965f, { roughness: 1 }, true),
+      pad: M(0xffffff, { roughness: 0.95, map: (() => { const t = grainTexture(0xc3c6c8, 0.07, 1 / 24, 4); return t; })() }, true), asphalt: M(0x43474c, { roughness: 0.95 }, true), trench: M(0x5a5f65, { roughness: 0.9 }, true),
       curb: M(0xd0d2d3, {}, true), line: M(0xf3f0e4, {}, true), grass: M(0x5f8448, { roughness: 1 }, true), gravel: M(0xa59f94, { roughness: 1 }, true),
       concrete: M(0xb3b7ba, {}, true), shed: M(0xcfd3d6), shedRoof: M(0x8f979e, {}, true), fence: M(0x8b959f, { metalness: 0.5 }),
       tree: M(0x3f6b38, { roughness: 1 }), tree2: M(0x527a3e, { roughness: 1 }), trunk: M(0x5b4a38),
@@ -168,14 +171,16 @@ export class Twin {
       wire: new THREE.LineBasicMaterial({ color: 0x5f6a75, transparent: true, opacity: 0.85 }),
       lattice: new THREE.MeshBasicMaterial({ color: 0x77828d, wireframe: true }),
     };
+    for (const k of ['ground', 'pad', 'asphalt', 'grass']) this.m[k].userData.worldUV = true;   // 这几种材质的贴图按现实里的米数铺，不跟着方块的大小拉伸
     this.m.cabGlass.userData.noCast = true; this.m.cabDoor.userData.noCast = true; this.m.meshDoor.userData.noCast = true; this.m.lamp.userData.noCast = true;
     this.ledMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
     this.riserMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.45, roughness: 0.45 });
     // 楼体外壳材质每栋楼一套，便于单独淡出
-    this.shellMats = () => ({
-      clad: M(0xe3e6e9, { roughness: 0.6, metalness: 0.25 }), trim: M(0xbfc5cb, { roughness: 0.6, metalness: 0.25 }, true), dark: M(0x59626c, { roughness: 0.7 }),
+    this.shells = [];
+    this.shellMats = () => { const s = {
+      clad: Object.assign(M(0xe3e6e9, { roughness: 0.6, metalness: 0.25 }), { userData: { worldUV: true } }), trim: M(0xbfc5cb, { roughness: 0.6, metalness: 0.25 }, true), dark: M(0x59626c, { roughness: 0.7 }),
       louver: M(0x77808a, { roughness: 0.6, metalness: 0.3 }, true), glass: M(0x4f83ad, { metalness: 0.5, roughness: 0.15, ...glow(0x2a5e8a, 0.3) }),
-    });
+    }; this.shells.push(s); return s; };
   }
 
   // 每类设备的几何体与材质（各实例共享）
@@ -217,7 +222,8 @@ export class Twin {
 
   flush() {
     for (const [parent, m] of this.batches) for (const [mat, geos] of m) {
-      const mesh = new THREE.Mesh(mg(geos), mat);
+      const geo = mg(geos); if (mat.userData.worldUV) worldUV(geo);
+      const mesh = new THREE.Mesh(geo, mat);
       mesh.castShadow = !mat.userData.noCast; mesh.receiveShadow = true;
       parent.add(mesh);
     }
@@ -865,9 +871,10 @@ export class Twin {
     const near = dist > 500 ? 12 : 1; if (this.camera.near !== near) { this.camera.near = near; this.camera.updateProjectionMatrix(); }
     // 阴影范围：园区和组团层级罩住全部组团，进楼以后只罩 1 号组团（分辨率高）
     const sz = lv === 'campus' ? 'park' : 'g1';
-    if (sz !== this.sunZone) {
+    if (sz !== this.sunZone || this.sunDirty) {
+      this.sunDirty = false;
       this.sunZone = sz; const s = this.sun, c = s.shadow.camera, o = sz === 'park' ? [PARK.cx, PARK.cz] : [0, 0];
-      s.target.position.set(o[0], 0, o[1]); s.position.set(o[0] + 150 * (sz === 'park' ? 6 : 1), 240 * (sz === 'park' ? 6 : 1), o[1] + 210 * (sz === 'park' ? 6 : 1));
+      s.target.position.set(o[0], 0, o[1]); const d = this.sunDir, k = sz === 'park' ? 2100 : 352; s.position.set(o[0] + d.x * k, d.y * k, o[1] + d.z * k);
       Object.assign(c, sz === 'park' ? { left: -1500, right: 1500, top: 900, bottom: -900, near: 100, far: 4500 } : { left: -240, right: 240, top: 190, bottom: -190, near: 10, far: 900 });
       s.shadow.normalBias = sz === 'park' ? 0.6 : 0.08; c.updateProjectionMatrix(); s.target.updateMatrixWorld(); this.renderer.shadowMap.needsUpdate = true;
     }

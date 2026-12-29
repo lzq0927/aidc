@@ -337,6 +337,16 @@ const seg = (sel, fn) => $(sel).querySelectorAll('button').forEach((b) => (b.onc
 seg('#viewmode', (v) => (twin.viewMode = v));
 seg('#speed', (v) => (speed = +v));
 seg('#quality', (v) => twin.setQuality(v));
+// 真实素材：换上了哪些、来源是什么、哪些有问题
+twin.onAssets = (a) => {
+  const box = $('#assets-info'); box.textContent = '';
+  if (a.state === 'offline') { box.textContent = '资产服务没有启动（npm run assets），现在全部是代码生成的外形和贴图。'; return; }
+  if (a.state === 'empty' && !a.problems.length) { box.textContent = '资产清单是空的，现在全部是代码生成的外形和贴图。'; return; }
+  for (const u of a.used) { const d = el('div', '', ''); d.appendChild(el('b', '', u.what)); d.appendChild(document.createTextNode('：' + u.source)); box.appendChild(d); }
+  for (const p of a.problems) box.appendChild(el('div', 'bad', '未换上 · ' + p));
+  box.appendChild(el('div', '', '设备（机柜、冷机、UPS…）和楼体仍是代码生成的外形，除非上面列出了对应的模型。'));
+};
+if (twin.assets.state !== 'loading') twin.onAssets(twin.assets);
 const setPaused = (p) => { paused = p; $('#btn-pause').textContent = p ? '继续' : '暂停'; };
 const togglePause = () => setPaused(!paused);
 $('#btn-pause').onclick = togglePause;
