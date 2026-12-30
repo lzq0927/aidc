@@ -5,14 +5,15 @@ import { BUILDINGS, PODS, SN_PER_POD, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, N_
 
 describe('园区规模', () => {
   const L = levels(), by = Object.fromEntries(L.map((l) => [l.id, l]));
-  it('50 万卡以上、GW 级', () => {
-    expect(by.campus.cards).toBe(524288);
-    expect(by.campus.itMw).toBeGreaterThan(1000); expect(by.campus.itMw).toBeLessThan(1300);
+  it('12 栋机房楼、GW 级', () => {
+    expect(by.building.count).toBe(12);   // 用户给定：园区 12 个 DC，一个 DC 是一栋机房楼
+    expect(by.campus.cards).toBe(393216);   // 每栋 8 个 POD 时约 39 万卡，不到 50 万（每栋加到 11 个 POD 才够，待用户定）
+    expect(by.campus.itMw).toBeGreaterThan(850); expect(by.campus.itMw).toBeLessThan(950);
     expect(by.building.cards).toBe(32768); expect(by.pod.cards).toBe(4096); expect(by.sn.cards).toBe(1024);
   });
   it('每一级的卡数 = 下一级的卡数 × 个数', () => {
     for (let i = 0; i + 1 < L.length; i++) expect(L[i].cards).toBe(L[i + 1].cards * L[i + 1].per);
-    expect(by.pod.count).toBe(128); expect(by.building.count).toBe(16); expect(by.sn.count).toBe(512); expect(by.cab.count).toBe(8192);
+    expect(by.pod.count).toBe(96); expect(by.building.count).toBe(12); expect(by.sn.count).toBe(384); expect(by.cab.count).toBe(6144);
   });
   it('逐柜仿真的那个组团和事件仿真里的取值一致', () => {
     expect(BUILDINGS.length).toBe(CAMPUS.buildingsPerGroup * CAMPUS.simulatedGroups); expect(PODS.length).toBe(CAMPUS.buildingsPerGroup * CAMPUS.podsPerBuilding);

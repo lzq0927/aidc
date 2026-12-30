@@ -1,7 +1,7 @@
 // 园区（露天）、机房楼外观、POD 内的设备布置。这些方法混入 Twin（见 scene.js 末尾）。
 import * as THREE from 'three';
 import { BUILDINGS, UPS_CAP } from '../../sim/sim.js';
-import { CAB_H, GEN_SLOTS, TANK_Z } from './common.js';
+import { CAB_H, GEN_SLOTS, GEN_POS, TANK_Z } from './common.js';
 import { CAMPUS, HV_SITES, groupOrigin, levels } from '../../model/campus.ts';
 import { PLAN_Y, PLAN_MID, PLAN_PITCH, PITCH, HALF_D, B_HALF, FLOOR_Y, BLD_POS, podLX, SN_POS, RACK_PITCH, ROW_Z, C_FEED_A, C_FEED_B, C_SRC, C_SUPPLY, C_RETURN, C_CW, C_RED, STATUS_COLOR, _m, _c } from './common.js';
 
@@ -30,8 +30,6 @@ export const siteMethods = {
     for (const z of [34.5, -34.5]) box(m.asphalt, 313, 0.05, 5, 0, 0, z);   // 楼后检修 / 消防车道
     box(m.asphalt, 8, 0.05, 22, 60, 0, 99);
     for (const z of [73.5, -73.5]) box(m.grass, 300, 0.04, 6, 0, 0, z);
-    box(m.grass, 334, 0.04, 12, 0, 0, -98);
-    box(m.grass, 150, 0.04, 16, -45, 0, 99);
     for (const z of [78.6, 89.4, -78.6, -89.4]) box(m.curb, 334, 0.14, 0.3, 0, 0, z);
     // 路灯
     for (let x = -150; x <= 150; x += 30) for (const z of [89.8, -89.8]) { cyl(m.fence, 0.1, 7.5, x, 0, z, { seg: 6 }); box(m.dark, 0.35, 0.12, 1.5, x, 7.4, z - Math.sign(z) * 0.6); }
@@ -48,8 +46,6 @@ export const siteMethods = {
     // 树：围墙内侧一圈针叶 + 南侧草坪阔叶，园区外零散树丛
     const pine = (x, z, s = 1) => { cyl(m.trunk, 0.25 * s, 1.6 * s, x, 0, z, { seg: 6 }); cyl(m.tree, 1.7 * s, 4.6 * s, x, 1.4 * s, z, { rt: 0.05, seg: 8 }); };
     const leaf = (x, z, s = 1, y0 = 0) => { cyl(m.trunk, 0.28 * s, 2.6 * s, x, y0, z, { seg: 6 }); ball(m.tree2, 2.3 * s, x, y0 + 4.1 * s, z, 0.85); ball(m.tree, 1.6 * s, x + 0.9 * s, y0 + 3.3 * s, z + 0.6 * s, 0.8); };
-    for (let x = -160, i = 0; x <= 160; x += 10, i++) pine(x, -98 + (i % 2) * 3, 0.85 + ((i * 7) % 5) * 0.07);
-    for (let x = -116, i = 0; x <= 26; x += 9.5, i++) leaf(x, 95 + (i % 2) * 7, 0.8 + (i % 3) * 0.1);
     for (let x = -140, i = 0; x <= 140; x += 20, i++) for (const z of [73.5, -73.5]) leaf(x + (z > 0 ? 0 : 10), z, 0.62 + (i % 3) * 0.06);
     for (let i = 0; i < 260; i++) {
       const a = i * 2.399, r = 250 + ((i * 37) % 53) * 30, x = Math.cos(a) * r * 1.25, z = Math.sin(a) * r;
@@ -98,21 +94,22 @@ export const siteMethods = {
     S.add(new THREE.LineSegments(wg, m.wire));
     hint('GIS / 继保室', '110kV 开关设备与保护', -106, 0, 10, 7, 31);
 
-    // 中压配电房、柴发并机组（4 组 × 12 台）、储油罐
+    // 中压配电房在能源中轴；柴发并机组（4 组 × 12 台）在组团前后两边；储油罐在东端
     this.equip('mv', R, 0, 'power', 'mv', -70, 0);
-    box(m.concrete, 152, 0.08, 56, 44, 0, 0);
-    this.sim.gens.forEach((g, i) => this.equip(g.id, R, 0, 'power', 'gen', -10 + i * 36, 0));
+    this.sim.gens.forEach((g, i) => { const [x, z] = GEN_POS[i]; box(m.concrete, 62, 0.08, 14, x, 0, z); this.equip(g.id, R, 0, 'power', 'gen', x, z); });
     for (const x of [131, 137.5]) for (const z of [-9, 9]) { cyl(m.white, 1.6, 10, x, 2.2, z, { rx: Math.PI / 2, seg: 16 }); for (const dz of [-3, 3]) box(m.dark, 2.4, 0.7, 0.7, x, 0, z + dz); }
     for (const s of [-1, 1]) { box(m.concrete, 16, 0.9, 0.3, 134.2, 0, s * 17); box(m.concrete, 0.3, 0.9, 34, 134.2 + s * 8, 0, 0); }   // 防火堤
     hint('储油罐区', '4 × 50 m³ 柴油，满载可运行约 12 小时', 134.2, 0, 16, 5, 34);
 
     // 园区电缆沟（深色盖板上走电缆，粒子表示电能流向）
     const cab = (pts, mat, color, state, r = 0.2) => this.line(R, 'power', pts.map((p) => [...p, 0]), { r, mat, color, state, spacing: 3 });
-    box(m.trench, 46, 0.06, 2.2, -100, 0, 0); box(m.trench, 166, 0.06, 4.6, 19, 0, 0.2);
+    box(m.trench, 46, 0.06, 2.2, -100, 0, 0); box(m.trench, 190, 0.06, 4.6, 31, 0, 0.2);
     cab([[-121.5, 0.15, 0], [-78, 0.15, 0]], m.cabSrc, C_SRC, () => ({ on: c.mv.source === 'utility', speed: 1 }), 0.26);
+    if (this.sim.gen === 'gen2') { box(m.concrete, 16, 0.08, 24, -141, 0, 54); this.equip('bess', R, 0, 'power', 'bess', -141, 54); hint('园区构网型储能', '市电失压约 1 秒后带上负载，撑到柴发并机；平时削峰和支撑电网', -141, 0, 14, 4, 22); cab([[-141, 0.15, 43.5], [-141, 0.15, 30], [-76, 0.15, 30], [-76, 0.15, 9]], m.cabSrc, C_SRC, () => ({ on: c.mv.source === 'bess', speed: 1 })); }
     this.sim.gens.forEach((g, i) => {
-      const z = -1.2 + i * 0.8;
-      cab([[-10 + i * 36, 0.15, z], [-62, 0.15, z]], m.cabSrc, C_SRC, () => ({ on: g.mode === 'running', speed: 1 }));
+      // 柴发电缆：从前后两边沿道路内侧走到楼的东端，绕过山墙进能源中轴，再到中压配电房
+      const [x0, z0] = GEN_POS[i], s = Math.sign(z0), zs = s * (90.6 + (i % 2) * 0.6), xe = 122.2 + i * 0.5, z = -1.2 + i * 0.8;
+      cab([[x0, 0.15, z0 - s * 5.5], [x0, 0.15, zs], [xe, 0.15, zs], [xe, 0.15, z], [-62, 0.15, z]], m.cabSrc, C_SRC, () => ({ on: g.mode === 'running', speed: 1 }));
     });
     const live = () => ({ on: c.mv.live, speed: 1 });
     for (const b of BUILDINGS) {
@@ -169,10 +166,9 @@ export const siteMethods = {
       for (const z of [-18, 0, 18]) box(m.steel, 0.5, 10.5, 0.5, gx - 143, 0, gz + z);
       box(m.steel, 0.5, 0.5, 37, gx - 143, 10.5, gz);
       box(m.light, 16, 5.2, 22, gx - 70, 0, gz); box(m.dark, 16.8, 0.25, 22.8, gx - 70, 5.2, gz);
-      box(m.concrete, 152, 0.08, 56, gx + 44, 0, gz); box(m.trench, 166, 0.06, 4.6, gx + 19, 0, gz + 0.2);
-      for (let i = 0; i < CAMPUS.gens.sets; i++) for (const [sx, sz, sd] of GEN_SLOTS) { const x = gx - 10 + i * 36 + sx; box(m.white, 3.2, 3.4, 11, x, 0, gz + sz); box(m.dark, 2.6, 2.3, 0.06, x, 0.6, gz + sz + sd * 5.52); }
+      box(m.trench, 166, 0.06, 4.6, gx + 19, 0, gz + 0.2);
+      for (let i = 0; i < CAMPUS.gens.sets; i++) { const [px, pz] = GEN_POS[i]; box(m.concrete, 62, 0.08, 14, gx + px, 0, gz + pz); for (const [sx, sz, sd] of GEN_SLOTS) { const x = gx + px + sx; box(m.white, 3.2, 3.4, 11, x, 0, gz + pz + sz); box(m.dark, 2.6, 2.3, 0.06, x, 0.6, gz + pz + sz + sd * 5.52); } }
       for (const x of [131, 137.5]) for (const z of [-9, 9]) cyl(m.white, 1.6, 10, gx + x, 2.2, gz + z, { rx: Math.PI / 2, seg: 12 });
-      for (let x = -150, i = 0; x <= 150; x += 15, i++) { cyl(m.trunk, 0.22, 1.5, gx + x, 0, gz - 98, { seg: 6 }); cyl(m.tree, 1.5, 4.2, gx + x, 1.3, gz - 98, { rt: 0.05, seg: 7 }); }
       this.hint(S, `${g + 1} 号组团`, `2 栋机房楼 · ${CAMPUS.buildingsPerGroup * CAMPUS.podsPerBuilding} 个 POD · ${num(L.group.cards)} 张 NPU 卡 · 峰值 IT ${Math.round(L.group.itMw)} MW。和 1 号组团同构，只画了外观，不逐柜仿真`, gx, 0, gz + 2, CAMPUS.padW, 30, CAMPUS.padD);
       const tg = this.tag(this.croot.g, 'bld-tag grp-tag', `<b>${g + 1} 号组团</b><span>${num(L.group.cards)} 卡 · ${Math.round(L.group.itMw)} MW</span>`, gx, 44, gz);
       this.groupTags.push(tg);
@@ -304,7 +300,9 @@ export const siteMethods = {
       this.box(n2, m.door, 8.8, 0.02, 0.56, gx, 2.785, 2.5); this.box(n2, m.door, 8.8, 0.21, 0.02, gx, 2.265, 3.425);
       this.box(n2, m.white, 0.06, 0.05, 0.62, gx + 1.433, 2.785, 2.5); this.box(n2, m.white, 0.06, 0.27, 0.035, gx + 1.433, 2.235, 3.43);
       R.gauges.push({ u, x: gx, z: 2.5 });
-      this.equip(`bat_${p}_${side}`, R, 3, 'power', 'bat', px + sx * 8, -8);
+      // 当前一代：屋面锂电集装箱。下一代：备电下沉到 2F 机柜旁的侧柜（CBU + BBU），屋面不再有电池
+      if (this.sim.gen === 'gen2') this.equip(`bat_${p}_${side}`, R, 1, 'power', 'bbu', px + sx * 2.6, 0.9, 0, { face: 1 });
+      else this.equip(`bat_${p}_${side}`, R, 3, 'power', 'bat', px + sx * 8, -8);
       // 园区中压干线（楼背面）→ 立管上 3F → 变压器
       const X = sx * 13.6, ty = isA ? 0.15 : 0.32, tz = isA ? -13.2 : -13.9;
       this.line(R, 'power', L([[X, ty, tz, 0], [X, ty, -11.3, 0], [X, 0.6, -11.3, 2], [X, 0.6, -7.5, 2], [sx * 12.3, 0.6, -7.5, 2]]),
@@ -430,6 +428,8 @@ export const siteMethods = {
       let ri = 0, ii = 0;
       for (const [row, rz, face] of [[0, cz + ROW_Z, -1], [1, cz - ROW_Z, 1]]) for (let i = 0; i < 10; i++) {
         const x = px + cx + (i - 4.5) * RACK_PITCH, ex = { sn: sn.id, row, col: i, face };
+        // 下一代：每排机柜的列头放一台侧柜（直流配电 + CBU + BBU），一个超节点两台（A / B）
+        if (this.sim.gen === 'gen2' && i === 0) { const sxs = Math.sign(cx) || 1, ex2 = px + cx + sxs * (5 * RACK_PITCH + 0.42); this.box(nk, m.dark, 0.62, CAB_H, 1.3, ex2, 0, rz); this.box(nk, m.copper, 0.64, 0.1, 1.32, ex2, CAB_H - 0.3, rz); this.box(nk, m.alu, 0.5, 1.6, 0.02, ex2, 0.3, rz - face * 0.66); }
         if (i === 4 || i === 5) this.equip(sn.ics[ii++].id, R, 1, 'compute', 'ic', x, rz, 0, ex);
         else this.equip(sn.racks[ri++].id, R, 1, 'compute', 'rack', x, rz, 0, ex);
       }

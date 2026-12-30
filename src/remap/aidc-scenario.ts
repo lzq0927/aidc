@@ -46,8 +46,8 @@ export const FACILITY_GROUPS = [
 ] as const;
 
 export const FACILITY: FacilitySpec[] = [
-  { id: 'hv-station', group: 'fac-grid', name: '220kV 变电站', units: 3, unitNote: '3 座', fault: '整站失电', mtbfYears: 20, absorbed: 0.98, switchSeconds: 10,
-    blastCards: CARDS / 3, blast: '约三分之一园区', repairHours: 4, redundancy: '3 座站 N-1 仍够用；切换期间由 UPS 和锂电顶住' },
+  { id: 'hv-station', group: 'fac-grid', name: '220kV 变电站', units: K.hv.stations, unitNote: `${K.hv.stations} 座`, fault: '整站失电', mtbfYears: 20, absorbed: 0.98, switchSeconds: 10,
+    blastCards: CARDS / K.hv.stations, blast: `约 1/${K.hv.stations} 园区`, repairHours: 4, redundancy: '各站 N-1 仍够用；切换期间由 UPS 和锂电顶住' },
   { id: 'mv-ring', group: 'fac-grid', name: '园区中压环网', units: C.buildings * 2, unitNote: '每栋楼 A / B 两路进线', fault: '中压进线或开关柜故障', mtbfYears: 50, absorbed: 0.99, switchSeconds: 5,
     blastCards: CARDS / C.buildings, blast: '一栋楼', repairHours: 6, redundancy: '每栋楼两路进线，一路失电另一路带全部负载' },
   { id: 'gen-set', group: 'fac-backup', name: '柴发并机组', units: 1, unitNote: '全园区按一套计', fault: '市电全失且后备没有接上', mtbfYears: 50, absorbed: 0.97, switchSeconds: 60,
@@ -74,7 +74,8 @@ export const FACILITY: FacilitySpec[] = [
 
 
 // ── 下一代：800V 直流 + 侧柜（CBU + BBU），TMU + 空冷岛（结构见 model/generation.ts）──
-// 口径：园区规模、超节点（1,024 卡）和计算侧不变，只换设施；机柜按 600 kW 算，一个超节点 4 台计算柜、每柜 256 卡。
+// 口径：园区还是 128 个 POD、512 个超节点；机柜按 600 kW 算，一个超节点 4 台计算柜。集群组网和超节点另外选（见 GEN2_PRESET）。
+// 设施故障的折算只用到“波及的卡占全园区的比例”，所以超节点换成多少卡都不影响设施侧的数。
 // 取值全部是假设。标了 novel 的是新形态设备，没有长期运行数据，比当前一代的取值更不可靠。
 const G2_CABS = SNS * 4, G2_CAB_CARDS = CARDS_SN / 4;
 export const FACILITY_GROUPS_GEN2 = [
@@ -100,7 +101,7 @@ export const FACILITY_GEN2: FacilitySpec[] = [
   { id: 'sn-bbu', group: 'fac-power', name: 'BBU（锂电）', units: SNS * 2, unitNote: '每台侧柜 1 套', fault: '电池模组故障退出', mtbfYears: 15, absorbed: 0.999, switchSeconds: 0,
     blastCards: CARDS_SN, blast: '一个超节点', repairHours: 2, redundancy: '只在市电失压时才用到；另一台侧柜的 BBU 仍在', novel: true },
   { id: 'rack-feed', group: 'fac-power', name: '柜内 DC/DC 电源框', units: G2_CABS, unitNote: '每台计算柜一套（A / B）', fault: '电源框故障', mtbfYears: 200, absorbed: 0.98, switchSeconds: 0,
-    blastCards: G2_CAB_CARDS, blast: '一台计算柜（256 卡）', repairHours: 2, redundancy: '柜内 A / B 两个电源框，各能带整柜' },
+    blastCards: G2_CAB_CARDS, blast: '一台计算柜（四分之一个超节点）', repairHours: 2, redundancy: '柜内 A / B 两个电源框，各能带整柜' },
   { id: 'cool-dry', group: 'fac-cooling', name: '空冷岛干冷器', units: PODS * 8, unitNote: '每 POD 8 台（7 用 1 备）', fault: '风机或盘管故障', mtbfYears: 12, absorbed: 0.998, switchSeconds: 60,
     blastCards: POD, blast: '一个 POD', repairHours: 4, redundancy: 'N+1：备用干冷器投入；风机多，单台故障影响小' },
   { id: 'cool-heat', group: 'fac-cooling', name: '极端高温（空冷岛能力不足）', units: 1, unitNote: '全园区同时发生', fault: '室外温度超过设计点，补冷没有顶上', mtbfYears: 0.5, absorbed: 0.95, switchSeconds: 0,
@@ -112,7 +113,7 @@ export const FACILITY_GEN2: FacilitySpec[] = [
   { id: 'cool-tmu', group: 'fac-cooling', name: 'TMU（热管理单元）', units: C.supernodes, unitNote: '每个超节点 1 台', fault: 'TMU 故障', mtbfYears: 20, absorbed: 0.95, switchSeconds: 10,
     blastCards: C.cardsPerSn, blast: '一个超节点', repairHours: 2, redundancy: '厂商口径：双路供电、关键器件冗余、不停机补液；没有独立验证', novel: true },
   { id: 'cool-loop', group: 'fac-cooling', name: '二次侧管路与快接头', units: G2_CABS, unitNote: '每台计算柜一套', fault: '漏液', mtbfYears: 150, absorbed: 0, switchSeconds: 0,
-    blastCards: G2_CAB_CARDS, blast: '一台计算柜（256 卡）', repairHours: 4, redundancy: '没有冗余；全液冷后每柜接头更多（假设漏液率是当前的两倍），一台柜的卡数是当前的 4 倍' },
+    blastCards: G2_CAB_CARDS, blast: '一台计算柜（四分之一个超节点）', repairHours: 4, redundancy: '没有冗余；全液冷后每柜接头更多（假设漏液率是当前的两倍），一台柜的卡数是当前的 4 倍' },
 ];
 export const facilityOf = (gen: GenId = 'gen1') => (gen === 'gen2' ? FACILITY_GEN2 : FACILITY);
 export const facilityGroupsOf = (gen: GenId = 'gen1') => (gen === 'gen2' ? FACILITY_GROUPS_GEN2 : FACILITY_GROUPS);
@@ -155,10 +156,13 @@ export function facilityLoss(gen: GenId = 'gen1', opts: { on?: Set<string>; pess
   return { rows, hoursPerYear, availability: 1 - hoursPerYear / YEAR };
 }
 
-export function aidcScenario(gen: GenId = 'gen1'): CoreModel {
+/** 下一代默认用哪种集群组网。下一代的超节点（980）没有查到公开规格，先用用户 2026-12-28 给 ReMAP 的“72 卡 pod · 1152 卡超节点 · 全光互联”口径占位，页面上可以换。 */
+export const GEN2_PRESET = 'pod72';
+export const presetOf = (gen: GenId) => (gen === 'gen2' ? GEN2_PRESET : 'atlas950');
+export function aidcScenario(gen: GenId = 'gen1', preset: string = presetOf(gen)): CoreModel {
   const FAC = facilityOf(gen), GROUPS = facilityGroupsOf(gen);
-  const model = structuredClone(topologyScenario('atlas950', 50)) as CoreModel;
-  // 规模对齐本项目的园区：512 个超节点、524,288 张卡
+  const model = structuredClone(topologyScenario(preset, 50)) as CoreModel;
+  // 规模对齐本项目的园区：512 个超节点（Atlas 950 是 524,288 张卡；换了组网，卡数跟着每超节点的卡数变）
   model.topology!.supernodes = C.supernodes;
   syncTopology(model);
 
@@ -187,8 +191,8 @@ export function aidcScenario(gen: GenId = 'gen1'): CoreModel {
     ({ ...structuredClone(made), id, name, category, modeIds, effects, applicability: 1, enabled, hold: false, evidence: 'planned', rationale: rationale + '。取值是本项目的假设', source: 'AIDC 数字孪生（假设）' });
   for (const m of facilityMeasures(gen)) model.measures.push(M(m.id, m.name, m.category, m.ids.map((id) => `${id}-fault`),
     m.absorbTo != null ? [{ param: 'quiet.success', op: 'set', value: m.absorbTo, cap: Math.min(0.9999, m.absorbTo + 0.0005) }] : [{ param: 'fit', op: 'reduce', value: m.cut!, cap: Math.min(0.9, m.cut! + 0.2) }], m.enabled, m.rationale));
-  model.name = `整座 AIDC（${gen === 'gen2' ? '下一代设施' : '当前一代设施'}）· ${(CARDS / 10000).toFixed(1)} 万卡 · ${C.groups} 组团 ${PODS} POD`;
-  model.source = `计算侧：ReMAP 组网口径（Atlas 950 参考设计）原样沿用。设施侧：按本项目园区模型分层补上，失效率、冗余接住的比例、修复时间都是假设。${model.source}`;
+  model.name = `整座 AIDC（${gen === 'gen2' ? '下一代' : '当前一代'}）· ${(model.scenario.cards / 10000).toFixed(1)} 万卡 · ${C.groups} 组团 ${PODS} POD`;
+  model.source = `计算侧：ReMAP 组网口径（${preset}）。设施侧：按本项目园区模型分层补上，失效率、冗余接住的比例、修复时间都是假设。${model.source}`;
   return parseCoreModel(model);
 }
 

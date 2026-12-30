@@ -75,7 +75,7 @@ export function ArchTab() {
             <rect x={px(o.x - 150)} y={pz(o.z - 22)} width={300 * s1} height={44 * s1} fill="#f3e6bf" opacity={0.8} />
             <text x={x + w / 2} y={y + h / 2 + 4} textAnchor="middle" className="ar-t">{g + 1} 号组团{g === 0 ? '（逐柜仿真）' : ''}</text>
           </g>; })}
-        <text x={px(-700)} y={pz(-600)} className="ar-s">灰条 = 机房楼，黄带 = 能源中轴，虚线 = 110kV 进线（示意）。北 ↑</text>
+        <text x={px(-700)} y={pz(-600)} className="ar-s">灰条 = 机房楼，黄带 = 能源中轴（降压站和中压配电；柴发在每个组团的前后两边），虚线 = 110kV 进线（示意）。北 ↑</text>
 
         {/* ② 组团 */}
         <Side y={Y2} n={2} name="组团" lines={[`每个园区 ${c.groups} 个；${c.buildingsPerGroup} 栋楼背靠背`, `${num(L.group.cards)} 张卡 · 峰值 IT ${mwText(L.group.itMw)}`, `供电：110kV 降压站（${c.stepDown.tx} 台主变）→ 10kV`, `　　　${c.gens.sets} 组柴发（每组 ${c.gens.perSet} 台）经 ATS 切换`, '　　　A、B 两条中压干线沿楼背面进每个 POD', '制冷：没有组团级设备']} go="在 3D 里看 1 号组团" onGo={go ? () => go('group') : undefined} />
@@ -83,10 +83,10 @@ export function ArchTab() {
         {[[-54, '2 号楼'], [54, '1 号楼']].map(([z, n]) => <g key={n}>{Array.from({ length: 8 }, (_, i) => <rect key={i} x={gx(-120 + i * 30)} y={gz(+z - 12)} width={30 * s2} height={24 * s2} fill="#dfe5ea" stroke="#5b6570" strokeWidth={0.8} />)}<text x={gx(0)} y={gz(+z) + 4} textAnchor="middle" className="ar-t">{n} · 8 个 POD</text></g>)}
         <Box x={gx(-150)} y={gz(-26)} w={52 * s2} h={52 * s2} t="110kV 降压站" s={`${c.stepDown.tx} 台主变`} fill="#eef0f2" stroke={C.hv} bold />
         <Box x={gx(-80)} y={gz(-14)} w={22 * s2} h={28 * s2} t="中压" s="ATS" fill="#fbf3d6" stroke={C.mv} bold />
-        {[0, 1, 2, 3].map((i) => <Box key={i} x={gx(-24 + i * 36)} y={gz(-14)} w={29 * s2} h={28 * s2} t={`柴发 G${i + 1}`} s={`${c.gens.perSet} 台`} />)}
+        {([[-90, 99], [-20, 99], [-35, -97], [35, -97]] as const).map(([x, z], i) => <Box key={i} x={gx(x - 29)} y={gz(z) - 5.5 * s2} w={58 * s2} h={11 * s2} t={`柴发 G${i + 1} · ${c.gens.perSet} 台`} />)}
         <Box x={gx(124)} y={gz(-17)} w={20 * s2} h={34 * s2} t="油罐" />
         <Ln p={[[gx(-98), gz(0)], [gx(-80), gz(0)]]} c={C.mv} w={3} />
-        <Ln p={[[gx(-24), gz(18)], [gx(-58), gz(18)], [gx(-58), gz(14)]]} c={C.mv} w={2} dash /><Ln p={[[gx(-24), gz(18)], [gx(113), gz(18)]]} c={C.mv} w={2} dash />
+        {[1, -1].map((s) => <Ln key={s} p={[[gx(-20), gz(s * 91)], [gx(123), gz(s * 91)], [gx(123), gz(0)], [gx(-58), gz(0)]]} c={C.mv} w={2} dash />)}
         {[1, -1].map((s) => <g key={s}><Ln p={[[gx(-73), gz(s * 14)], [gx(-73), gz(s * 38)], [gx(120), gz(s * 38)]]} c={C.A} w={2.2} /><Ln p={[[gx(-67), gz(s * 14)], [gx(-67), gz(s * 34)], [gx(120), gz(s * 34)]]} c={C.B} w={2.2} /><Ln p={[[gx(-73), gz(s * 38)], [gx(-120), gz(s * 38)]]} c={C.A} w={2.2} /><Ln p={[[gx(-67), gz(s * 34)], [gx(-120), gz(s * 34)]]} c={C.B} w={2.2} /></g>)}
         <g transform={`translate(${gx(200)} ${Y2 + 40})`}>
           <text className="ar-t" y={0}>一个组团的电是这样来的</text>

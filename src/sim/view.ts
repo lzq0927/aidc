@@ -14,6 +14,8 @@ export interface SimView {
   readonly sns: Readonly<Record<string, any>>;
   readonly jobs: readonly any[];
   readonly gens: readonly any[];
+  /** 设施架构：gen1 当前一代，gen2 下一代 */
+  readonly gen: string;
   /** 一个计算柜里 8 个节点、64 张 NPU 的状态 */
   rackUnits(rackId: string): any;
   /** 一张 NPU 里 36 个 AI 子系统的状态 */
@@ -22,7 +24,7 @@ export interface SimView {
   unitName(path: string): string;
 }
 
-const READ = ['t', 'resetCount', 'comps', 'pods', 'sns', 'jobs', 'gens'] as const;
+const READ = ['t', 'resetCount', 'comps', 'pods', 'sns', 'jobs', 'gens', 'gen'] as const;
 const CALL = ['rackUnits', 'npuCores', 'unitName'] as const;
 
 /** 给仿真对象套一层只读外壳。读清单以外的成员会直接报错，方便在开发时发现视图越界。 */

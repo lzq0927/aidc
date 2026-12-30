@@ -7,8 +7,10 @@
 // 楼的长宽、组团的划分、柴发和降压站的配置官方没有公开，都是本项目的假设。
 
 export const CAMPUS = {
-  /** 组团：两栋楼背靠背，中间是能源中轴（降压站、中压配电、柴发）。4 列 × 2 排。 */
-  groups: 8, cols: 4, rows: 2,
+  /** 组团：两栋机房楼背靠背，中间是能源中轴（降压站、中压配电），柴发在组团前后两边。3 列 × 2 排，共 12 栋机房楼。
+   *  用户 2026-12-30 给定：园区 12 个 DC，一个 DC 就是一栋机房楼；柴发放到前后两边。
+   *  每栋楼 8 个 POD 时全园区约 39 万卡，不到早先说的 50 万卡；要到 50 万以上，每栋楼得有 11 个 POD 左右（待用户定）。 */
+  groups: 6, cols: 3, rows: 2,
   /** 组团之间的中心距，米。一个组团的场坪是 340 × 216 米。 */
   pitchX: 400, pitchZ: 300, padW: 340, padD: 216,
   buildingsPerGroup: 2, podsPerBuilding: 8, snPerPod: 4, cabsPerSn: 16, icabsPerSn: 4, nodesPerCab: 8, npusPerNode: 8,
@@ -19,7 +21,7 @@ export const CAMPUS = {
   /** 设计 PUE（事件仿真稳态算出来约 1.18 ~ 1.19）。 */
   pue: 1.19,
   /** 园区 220kV 变电站：座数、每座主变台数、单台容量 MVA。 */
-  hv: { stations: 3, txPerStation: 8, txMva: 100 },   // 两座在每站坏一台主变时带不动峰值（约 1.41GW），所以是三座
+  hv: { stations: 3, txPerStation: 8, txMva: 100 },   // 峰值约 1.06GW；三座里整站退出一座、另两座各坏一台主变仍带得动
   /** 每个组团的 110 / 10kV 降压站：主变台数（2 用 1 备）。 */
   stepDown: { tx: 3 },
   /** 每个组团的柴发：并机组数（3 用 1 备）、每组台数。 */
@@ -33,7 +35,7 @@ export const CAMPUS = {
 /** 第 g 个组团（从 0 起）场坪中心的位置，米。0 号在原点，往东、往北排开。 */
 export const groupOrigin = (g: number) => ({ x: (g % CAMPUS.cols) * CAMPUS.pitchX, z: -Math.floor(g / CAMPUS.cols) * CAMPUS.pitchZ });
 /** 三座 220kV 变电站的位置：园区东西两端各一座，北侧中间一座。 */
-export const HV_SITES = [{ id: 'A', x: -600, z: 0 }, { id: 'B', x: (CAMPUS.cols - 1) * CAMPUS.pitchX + 390, z: -CAMPUS.pitchZ }, { id: 'C', x: 1.5 * CAMPUS.pitchX, z: -CAMPUS.pitchZ - 230 }] as const;
+export const HV_SITES = [{ id: 'A', x: -600, z: 0 }, { id: 'B', x: (CAMPUS.cols - 1) * CAMPUS.pitchX + 390, z: -CAMPUS.pitchZ }, { id: 'C', x: ((CAMPUS.cols - 1) / 2) * CAMPUS.pitchX, z: -(CAMPUS.rows - 1) * CAMPUS.pitchZ - 230 }] as const;
 
 export interface Level { id: string; name: string; /** 上一级里有几个 */ per: number; count: number; cards: number; /** 峰值 IT 功率 MW */ itMw: number; what: string }
 
@@ -44,7 +46,7 @@ export function levels(c: typeof CAMPUS = CAMPUS): Level[] {
   const pods = c.groups * c.buildingsPerGroup * c.podsPerBuilding, blds = c.groups * c.buildingsPerGroup;
   return [
     { id: 'campus', name: '园区', per: 1, count: 1, cards: pods * cardsPod, itMw: pods * podMw, what: `${c.groups} 个组团 + ${c.hv.stations} 座 220kV 变电站 + 运维中心` },
-    { id: 'group', name: '组团', per: c.groups, count: c.groups, cards: c.buildingsPerGroup * c.podsPerBuilding * cardsPod, itMw: c.buildingsPerGroup * c.podsPerBuilding * podMw, what: `${c.buildingsPerGroup} 栋机房楼背靠背 + 能源中轴（110kV 降压站、中压配电、${c.gens.sets} 组柴发）` },
+    { id: 'group', name: '组团', per: c.groups, count: c.groups, cards: c.buildingsPerGroup * c.podsPerBuilding * cardsPod, itMw: c.buildingsPerGroup * c.podsPerBuilding * podMw, what: `${c.buildingsPerGroup} 栋机房楼背靠背 + 能源中轴（110kV 降压站、中压配电），${c.gens.sets} 组柴发在前后两边` },
     { id: 'building', name: '机房楼', per: c.buildingsPerGroup, count: blds, cards: c.podsPerBuilding * cardsPod, itMw: c.podsPerBuilding * podMw, what: `${c.podsPerBuilding} 个 POD 并排；四层：1F 冷源 / 2F IT / 3F 供电 / 屋面锂电和冷却塔` },
     { id: 'pod', name: 'POD', per: c.podsPerBuilding, count: pods, cards: cardsPod, itMw: podMw, what: `10MW 级独立单元：${c.snPerPod} 个超节点 + 自己的 A / B 两路供电和一套冷源` },
     { id: 'sn', name: '超节点', per: c.snPerPod, count: pods * c.snPerPod, cards: cardsSn, itMw: snMw, what: `${c.cabsPerSn} 计算柜 + ${c.icabsPerSn} 互联柜，一台 CDU` },

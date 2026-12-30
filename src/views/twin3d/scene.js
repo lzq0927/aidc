@@ -11,7 +11,7 @@ import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
-import { CAB_SCALE, CAB_H } from './common.js';
+import { CAB_SCALE, CAB_H, G2_KIND } from './common.js';
 import { loadAssets, worldUV } from './assets.js';
 import { HV_SITES } from '../../model/campus.ts';
 // 整个园区的取景范围：从西端的 220kV 站到东端的 220kV 站
@@ -271,6 +271,7 @@ export class Twin {
 
   // ---------- 设备（实例化）----------
   equip(id, root, f, sys, kind, x, z, y = 0, extra = null) {
+    if (this.sim.gen === 'gen2' && G2_KIND[kind]) kind = G2_KIND[kind];   // 下一代：同一个位置换外形
     const K = KIND[kind], sc = CAB_SCALE[kind] || [1, 1, 1], w = K.size[0] * sc[0], h = K.size[1] * sc[1], d = K.size[2] * sc[2], comp = this.sim.comps[id];
     const key = `${root.id}|${f}|${sys}|${kind}`;
     let b = this.instB.get(key); if (!b) this.instB.set(key, (b = { root, f, sys, kind, items: [] }));
@@ -674,7 +675,7 @@ export class Twin {
     else if (sn) this.focusSn(sn); else this.focusPod(pod);
   }
 
-  // 整个园区（8 个组团 + 220kV 变电站）
+  // 整个园区（6 个组团 12 栋楼 + 220kV 变电站）
   park() {
     this.closeCabinet(); this.setActive(null);
     const c = new THREE.Vector3(PARK.cx, 0, PARK.cz);

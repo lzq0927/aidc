@@ -1,5 +1,5 @@
 import './style.css';
-import { Sim, PRESETS, PODS, BUILDINGS, SN_PER_POD, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, UPS_CAP, STATUS_TEXT } from '../../sim/sim.js';
+import { Sim, PRESETS, PRESETS_GEN2, PODS, BUILDINGS, SN_PER_POD, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, UPS_CAP, STATUS_TEXT } from '../../sim/sim.js';
 import { LAYERS, FTYPE, FAULT_MODES, MODE, MODE_OF_TYPE, MCLASS, MECHANISMS, MECH, fmtReal } from '../../data/library.ts';
 import { CAMPUS, capacity, levels } from '../../model/campus.ts';
 import { mountWorkbench } from '../workbench/Workbench.tsx';
@@ -17,7 +17,9 @@ const num = (n) => n.toLocaleString('en-US');
 const mw = (kw) => (kw / 1000).toFixed(1);
 const pct = (v) => `${Math.round(v * 100)}%`;
 
-const sim = new Sim();
+// 设施架构（当前一代 / 下一代）记在本地，切换时重新加载：3D 场景只在启动时搭一次
+const GEN = (() => { try { return localStorage.getItem('aidc.gen') === 'gen2' ? 'gen2' : 'gen1'; } catch { return 'gen1'; } })();
+const sim = new Sim(undefined, { gen: GEN });
 const twin = new Twin($('#view'), viewOf(sim));   // 3D 只拿到只读接口
 window.sim = sim; window.twin = twin; // 便于调试
 // 调试辅助 window.ff 在文件末尾定义（按固定步长推进，浏览器标签页在后台被限速时使用）
@@ -255,12 +257,13 @@ function buildFaultLib() {
     }
   }
   box.appendChild(el('div', 'lib-group', '组合注入<small>同时注入多个故障</small>'));
-  for (const p of PRESETS) {
+  for (const p of GEN === 'gen2' ? PRESETS_GEN2 : PRESETS) {
     const b = el('button', 'preset', p.title);
     b.onclick = () => { sim.runPreset(p); setPaused(false); follow = true; focusKey = ''; twin.select(null); if (libTab) openLib(libTab); if (p.pod) twin.focusPod(p.pod, true); else twin.overview(); refresh(); };
     box.appendChild(b);
   }
 }
+{ const b = $('#btn-gen'); if (b) { b.textContent = GEN === 'gen2' ? '设施：下一代' : '设施：当前一代'; b.onclick = () => { try { localStorage.setItem('aidc.gen', GEN === 'gen2' ? 'gen1' : 'gen2'); } catch { /* 存不了就不切 */ } location.reload(); }; } }
 $('#btn-random').onclick = () => { const r = sim.injectRandom(); if (r) { setPaused(false); follow = true; focusKey = ''; twin.select(r.path); if (libTab) openLib(libTab); } };
 $('#chk-random').onchange = (e) => { randomOn = e.target.checked; randomAcc = 0; };
 

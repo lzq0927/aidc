@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { analyze, topologyScenario, verify } from '../../src/remap/index';
+import { analyze, syncTopology, topologyScenario, verify } from '../../src/remap/index';
 import { aidcScenario, FACILITY, FACILITY_GROUPS, eqHours, layerOfGroup } from '../../src/remap/aidc-scenario';
 
 describe('整座 AIDC 的可用度模型', () => {
   const model = aidcScenario(), a = analyze(model);
-  it('规模对齐园区模型：512 个超节点、524,288 张卡', () => {
-    expect(model.scenario.cards).toBe(524288);
-    expect(model.topology?.supernodes).toBe(512);
+  it('规模对齐园区模型：384 个超节点、393,216 张卡', () => {
+    expect(model.scenario.cards).toBe(393216);
+    expect(model.topology?.supernodes).toBe(384);
   });
   it('设施分四层，每种设备一个模块一个故障模式，原来笼统的供电模块已经拿掉', () => {
     for (const g of FACILITY_GROUPS) expect(model.groups.some((x) => x.id === g.id)).toBe(true);
@@ -17,7 +17,7 @@ describe('整座 AIDC 的可用度模型', () => {
   it('一次接不住的设施故障的折算：任务级恢复 10 分钟 + 受影响部分的产能', () => {
     const gen = FACILITY.find((f) => f.id === 'gen-set')!, cab = FACILITY.find((f) => f.id === 'cool-loop')!;
     expect(eqHours(gen)).toBeCloseTo(1 / 6 + 4, 6);                 // 全园区受影响
-    expect(eqHours(cab)).toBeCloseTo(1 / 6 + (4 * 64) / 524288, 9);   // 只影响一台柜
+    expect(eqHours(cab)).toBeCloseTo(1 / 6 + (4 * 64) / 393216, 9);   // 只影响一台柜
   });
   it('各层的损失加起来等于系统的故障损失；损失主要在计算侧', () => {
     const sum = a.design.groups.reduce((s, g) => s + g.lossHoursPerWeek, 0);
@@ -26,7 +26,7 @@ describe('整座 AIDC 的可用度模型', () => {
     expect(fac / sum).toBeLessThan(0.05);
   });
   it('设施侧加进来以后，整体不会比只算计算侧更好', () => {
-    const it = topologyScenario('atlas950', 50), b = analyze(it);
+    const it = structuredClone(topologyScenario('atlas950', 50)); it.topology!.supernodes = 384; syncTopology(it); const b = analyze(it);
     expect(a.design.system.availability).toBeLessThan(b.design.system.availability + 0.005);
     expect(a.design.system.availability).toBeGreaterThan(a.baseline.system.availability);
   });
@@ -39,13 +39,14 @@ describe('整座 AIDC 的可用度模型', () => {
 import { facilityLoss, facilityOf, facilityMeasures, GEN2_RISKS } from '../../src/remap/aidc-scenario';
 describe('两代设施的可用度模型', () => {
   it('下一代能建模、能分析，规模和计算侧不变', () => {
-    const m = aidcScenario('gen2'), a = analyze(m);
-    expect(m.scenario.cards).toBe(524288);
+    const m = aidcScenario('gen2'), a = analyze(m), same = aidcScenario('gen2', 'atlas950');
+    expect(m.topology?.supernodes).toBe(384); expect(m.scenario.cards).toBe(384 * 1152);   // 下一代默认用 72 卡 pod · 1152 卡超节点占位
+    expect(aidcScenario('gen2', 'atlas950').scenario.cards).toBe(393216);
     for (const f of facilityOf('gen2')) expect(m.modes.some((x) => x.moduleId === f.id)).toBe(true);
     expect(m.modules.some((x) => x.id === 'pod-ups' || x.id === 'cool-cdu')).toBe(false);   // 没有 UPS 和 CDU
     expect(a.design.system.availability).toBeGreaterThan(a.baseline.system.availability);
     const it1 = aidcScenario('gen1').modules.filter((x) => !facilityOf('gen1').some((f) => f.id === x.id)).map((x) => x.id);
-    expect(m.modules.filter((x) => !facilityOf('gen2').some((f) => f.id === x.id)).map((x) => x.id)).toEqual(it1);
+    expect(same.modules.filter((x) => !facilityOf('gen2').some((f) => f.id === x.id)).map((x) => x.id)).toEqual(it1);   // 组网相同时计算侧相同
   });
   it('只算设施侧的结果和整座模型里设施各层的损失对得上', () => {
     for (const g of ['gen1', 'gen2'] as const) {

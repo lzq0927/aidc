@@ -4,7 +4,7 @@
 import { useMemo, useState } from 'react';
 import { GEN1, GEN2, backupRelay, heatDay, DRY } from '../../model/generation.ts';
 import * as R from '../../remap/index';
-import { aidcScenario, facilityOf, facilityGroupsOf, facilityLoss, facilityMeasures, GEN2_RISKS, eqHours, layerOfGroup, type GenId } from '../../remap/aidc-scenario';
+import { aidcScenario, facilityOf, facilityGroupsOf, facilityLoss, facilityMeasures, GEN2_RISKS, presetOf, eqHours, layerOfGroup, type GenId } from '../../remap/aidc-scenario';
 
 type Scope = 'compute' | 'aidc';
 const STEPS = [['alloc', '1 目标分解'], ['assess', '2 评估（现状）'], ['design', '3 设计'], ['verify', '4 验证'], ['gens', '5 两代对比与下一代风险']] as const;
@@ -64,9 +64,10 @@ function Onion({ a, model, gen }: { a: R.Analysis; model: R.CoreModel; gen: GenI
 export function RelTab({ scope }: { scope: Scope }) {
   const [preset, setPreset] = useState('atlas950'), [tiers, setTiers] = useState(50), [step, setStep] = useState<Step>('alloc');
   const [gen, setGen] = useState<GenId>('gen1');
+  const [aPreset, setAPreset] = useState<Record<GenId, string>>({ gen1: presetOf('gen1'), gen2: presetOf('gen2') });
   const FACILITY = facilityOf(gen), FACILITY_GROUPS = facilityGroupsOf(gen);
   const [flip, setFlip] = useState<Record<string, boolean>>({}), [ver, setVer] = useState<{ key: string; r: R.VerificationResult } | null>(null);
-  const base = useMemo(() => (scope === 'aidc' ? aidcScenario(gen) : R.topologyScenario(preset, tiers)), [scope, preset, tiers, gen]);
+  const base = useMemo(() => (scope === 'aidc' ? aidcScenario(gen, aPreset[gen]) : R.topologyScenario(preset, tiers)), [scope, preset, tiers, gen, aPreset]);
   const model = useMemo(() => ({ ...base, measures: base.measures.map((m) => (m.id in flip ? { ...m, enabled: flip[m.id] } : m)) }) as R.CoreModel, [base, flip]);
   const a = useMemo(() => R.analyze(model), [model]);
   const names = R.levelNamesOf(model) as Record<string, string>;
@@ -86,7 +87,7 @@ export function RelTab({ scope }: { scope: Scope }) {
   return <div className="wb-page ar rl">
     <h2>{scope === 'aidc' ? '整座 AIDC 的可靠性：从园区往里一层层拆' : '计算侧可靠性（ReMAP 组网口径）'}</h2>
     <p className="wb-note">{scope === 'aidc'
-      ? '计算侧原样沿用 ReMAP 的组网口径（Atlas 950 参考设计）；设施侧按本项目的园区模型分四层补上。设施侧的失效率、冗余能接住的比例、修复时间都是假设，没有实测或厂商数据。'
+      ? '计算侧用 ReMAP 的组网口径；设施侧按本项目的园区模型分四层补上。设施侧的失效率、冗余能接住的比例、修复时间都是假设，没有实测或厂商数据。'
       : '计算核心、故障库、措施库从 ReMAP（lzq0927/remap，main 分支）原样迁入，这里换成本项目的呈现方式。业界组网只换结构，故障率用同一套，不是各家实测值；标了“反推”“假设”的输入见每项的说明。'}</p>
     {scope === 'compute' && <div className="wb-acts rl-pick">
       <label className="wb-sel">典型组网<select value={preset} onChange={(e) => { setPreset(e.target.value); setFlip({}); }}>{R.topologyFamilies.map((f) => <optgroup key={f} label={R.topologyFamilyNames[f]}>{R.topologyPresets.filter((p) => p.family === f).map((p) => <option key={p.preset} value={p.preset}>{p.name}</option>)}</optgroup>)}</select></label>
@@ -98,7 +99,9 @@ export function RelTab({ scope }: { scope: Scope }) {
       <div><b>现状</b><em className={S.availability >= T ? 'rl-ok' : 'rl-bad'}>{pct(S.availability)}</em><span>MTBF {dur(S.mtbfHours)} · 单次等效损失 {dur(S.mttrHours)}</span></div>
       <div><b>设计后</b><em className={D.availability >= T ? 'rl-ok' : 'rl-bad'}>{pct(D.availability)}</em><span>MTBF {dur(D.mtbfHours)} · 单次等效损失 {dur(D.mttrHours)} · {D.availability >= T ? '达标' : `差 ${pct(T - D.availability)}`}</span></div>
     </div>
-    {scope === 'aidc' && <><div className="wb-acts rl-pick"><span className="wb-note">设施架构：</span>{([['gen1', '当前一代（交流 + UPS，冷机 + 冷却塔 + CDU）'], ['gen2', '下一代（800V 直流 + 侧柜，TMU + 空冷岛）']] as const).map(([id, n]) => <button key={id} className={gen === id ? 'on' : ''} onClick={() => { setGen(id); setFlip({}); setVer(null); }}>{n}</button>)}</div>
+    {scope === 'aidc' && <><div className="wb-acts rl-pick"><span className="wb-note">设施架构：</span>{([['gen1', '当前一代（交流 + UPS，冷机 + 冷却塔 + CDU）'], ['gen2', '下一代（800V 直流 + 侧柜，TMU + 空冷岛）']] as const).map(([id, n]) => <button key={id} className={gen === id ? 'on' : ''} onClick={() => { setGen(id); setFlip({}); setVer(null); }}>{n}</button>)}
+        <label className="wb-sel">集群组网和超节点<select value={aPreset[gen]} onChange={(e) => { setAPreset({ ...aPreset, [gen]: e.target.value }); setFlip({}); setVer(null); }}>{R.topologyPresets.map((p) => <option key={p.preset} value={p.preset}>{p.name}</option>)}</select></label></div>
+      {gen === 'gen2' && <p className="wb-note">下一代的集群组网和超节点也会变（超节点换成 980）。980 超节点的规格没有查到公开资料，这里先用“72 卡 pod · 1152 卡超节点 · 全光互联”占位，可以在上面换成别的组网；拿到 980 的参数后再替换。园区按 12 栋机房楼、96 个 POD、384 个超节点排（每栋 8 个 POD 是假设）。</p>}
       <h3>分层拆解</h3><Onion a={a} model={model} gen={gen} /></>}
     <div className="wb-acts rl-steps">{STEPS.filter(([id]) => id !== 'gens' || scope === 'aidc').map(([id, name]) => <button key={id} className={step === id ? 'on' : ''} onClick={() => setStep(id)}>{name}</button>)}</div>
 
