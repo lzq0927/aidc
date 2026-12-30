@@ -662,7 +662,7 @@ export class Twin {
     this.labelAcc = 1; this.labelRenderer.domElement.dataset.lv = this.view.level; this.setHover(null); this.onView(this.view);
   }
 
-  setActive(b) { for (const B of BUILDINGS) { const R = this.roots[B.id]; R.eT = B.id === b ? 1 : 0; R.plT = this.top && B.id === b ? 1 : 0; } }
+  setActive(b) { if (this.coreG) this.coreG.visible = !b; for (const B of BUILDINGS) { const R = this.roots[B.id]; R.eT = B.id === b ? 1 : 0; R.plT = this.top && B.id === b ? 1 : 0; } }
 
   // 楼内局部坐标 → 世界坐标（不含楼层偏移）
   local(root, x, y, z, out = new THREE.Vector3()) { return out.set(root.x + x * root.cos + z * root.sin, y, root.z - x * root.sin + z * root.cos); }

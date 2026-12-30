@@ -76,22 +76,21 @@ export function ArchTab() {
         {DC_SITES.map((d) => { const h = c.dcSize / 2, sim = d.id <= 2;
           return <g key={d.id}>
             <rect x={px(d.x - h)} y={pz(d.z - h)} width={c.dcSize * s1} height={c.dcSize * s1} fill={sim ? '#cfe2f7' : '#cfd6dd'} stroke={sim ? '#2b7fd9' : '#5b6570'} strokeWidth={sim ? 1.8 : 0.8} />
-            <rect x={px(d.x - 57)} y={pz(d.z - 41)} width={114 * s1} height={82 * s1} fill="#fff" stroke="#9aa3ad" strokeWidth={0.5} />
             <text x={px(d.x)} y={pz(d.z) + 4} textAnchor="middle" className="ar-t">{d.id} 号楼</text>
           </g>; })}
         {GEN_SITES.map((g) => <g key={g.id}><rect x={px(g.x - c.genBldW / 2)} y={pz(g.z - c.genBldD / 2)} width={c.genBldW * s1} height={c.genBldD * s1} fill="#f3e6bf" stroke="#a8842a" strokeWidth={0.8} /><text x={px(g.x)} y={pz(g.z) + 4} textAnchor="middle" className="ar-s">G{g.id}</text></g>)}
-        <text x={px(700)} y={pz(-560)} className="ar-s">方块 = 机房楼（12 栋，3 排 × 4 栋，方形，屋面有锂电）</text>
+        <text x={px(700)} y={pz(-560)} className="ar-s">方块 = 机房楼（12 栋，3 排 × 4 栋，实心方形，屋面有锂电）</text>
         <text x={px(700)} y={pz(-510)} className="ar-s">黄块 = 柴发楼（北端 4 栋、南端 4 栋，长方形）</text>
         <text x={px(700)} y={pz(-460)} className="ar-s">小方块 = 110kV 降压站，各带东边两栋楼；虚线 = 110kV 进线（示意）</text>
         <text x={px(700)} y={pz(-410)} className="ar-s">蓝色的 1、2 号楼逐柜仿真。北 ↑</text>
 
         {/* ② 组团 */}
-        <Side y={Y2} n={2} name="组团" lines={[`每个园区 ${c.groups} 个；一座降压站带 ${c.buildingsPerGroup} 栋方形楼`, `${num(L.group.cards)} 张卡 · 峰值 IT ${mwText(L.group.itMw)}`, `供电：110kV 降压站（${c.stepDown.tx} 台主变）→ 10kV`, `　　　${c.gens.sets} 组柴发（每组 ${c.gens.perSet} 台，在柴发楼里）经 ATS 切换`, '　　　A、B 两条中压干线沿两翼内院一侧进每个 POD', '制冷：没有组团级设备']} go="在 3D 里看 1 号组团" onGo={go ? () => go('group') : undefined} />
+        <Side y={Y2} n={2} name="组团" lines={[`每个园区 ${c.groups} 个；一座降压站带 ${c.buildingsPerGroup} 栋方形楼`, `${num(L.group.cards)} 张卡 · 峰值 IT ${mwText(L.group.itMw)}`, `供电：110kV 降压站（${c.stepDown.tx} 台主变）→ 10kV`, `　　　${c.gens.sets} 组柴发（每组 ${c.gens.perSet} 台，在柴发楼里）经 ATS 切换`, '　　　A、B 两条中压干线走核心区底层进每个 POD', '制冷：没有组团级设备']} go="在 3D 里看 1 号组团" onGo={go ? () => go('group') : undefined} />
         <rect x={gx(-170)} y={gz(-106)} width={420 * s2} height={282 * s2} rx={6} fill="#f7f8f9" stroke={C.line} />
         {c.dcX.map((dx, k) => <g key={k}>
           {[54, -54].map((z) => Array.from({ length: 4 }, (_, i) => <rect key={`${z}${i}`} x={gx(dx - 60 + i * 30)} y={gz(z - 12)} width={30 * s2} height={24 * s2} fill="#dfe5ea" stroke="#5b6570" strokeWidth={0.8} />))}
-          {[-1, 1].map((e) => <rect key={e} x={gx(dx + e * 63.6 - 3.3)} y={gz(-46)} width={6.6 * s2} height={92 * s2} fill="#eef0f2" stroke="#5b6570" strokeWidth={0.8} />)}
-          <text x={gx(dx)} y={gz(-18)} textAnchor="middle" className="ar-t">{k + 1} 号楼</text><text x={gx(dx)} y={gz(-18) + 14} textAnchor="middle" className="ar-s">南北两翼各 4 个 POD</text>
+          <rect x={gx(dx - 67)} y={gz(-42)} width={134 * s2} height={84 * s2} fill="#eef0f2" stroke="#5b6570" strokeWidth={0.8} />
+          <text x={gx(dx)} y={gz(-18)} textAnchor="middle" className="ar-t">{k + 1} 号楼</text><text x={gx(dx)} y={gz(-18) + 14} textAnchor="middle" className="ar-s">南北两翼各 4 个 POD，中间是核心区</text>
           <Box x={gx(dx - 35)} y={gz(120)} w={70 * s2} h={46 * s2} t={`柴发楼 G${k + 1}`} s={`${c.genSetsPerBuilding} 组 × ${c.gens.perSet} 台`} fill="#fbf3d6" stroke="#a8842a" />
           <Ln p={[[gx(dx - 35), gz(136 + k * 8)], [gx(-86 - k * 4), gz(136 + k * 8)], [gx(-86 - k * 4), gz(4 + k * 3)], [gx(-80), gz(4 + k * 3)]]} c={C.mv} w={2} dash />
         </g>)}

@@ -10,7 +10,7 @@ export const CAMPUS = {
   /** 用户 2026-12-30 给定的总图：12 个 DC（机房楼）排 3 排、每排 4 栋，楼是方形的，楼顶有锂电；
    *  上面（北端）4 栋柴发楼、下面（南端）4 栋柴发楼，长方形。一共 20 栋楼。
    *  组团是本项目的划分：一座 110kV 降压站带东边相邻的两栋 DC，每排 2 个组团，3 排共 6 个。
-   *  每栋 DC 8 个 POD（用户确认保持），分南北两翼各 4 个，东西两端用连廊连成“回”字形，约 134 × 132 米。
+   *  每栋 DC 8 个 POD（用户确认保持），分南北两翼各 4 个，两翼之间是中部核心区（物流装配、运维用房、电缆和管线夹层），整栋是实心的方形，约 134 × 132 米（用户确认要实心方形）。
    *  全园区约 39 万卡，不到早先说的 50 万卡。 */
   groups: 6, cols: 2, rows: 3,
   /** 组团原点之间的距离，米。组团场坪 420 × 216 米，场坪中心在原点东边 40 米（西端是降压站）。 */
@@ -59,7 +59,7 @@ export function levels(c: typeof CAMPUS = CAMPUS): Level[] {
   return [
     { id: 'campus', name: '园区', per: 1, count: 1, cards: pods * cardsPod, itMw: pods * podMw, what: `${blds} 栋机房楼（3 排 × 4 栋）+ ${c.genBuildings} 栋柴发楼 + ${c.hv.stations} 座 220kV 变电站 + 运维中心` },
     { id: 'group', name: '组团', per: c.groups, count: c.groups, cards: c.buildingsPerGroup * c.podsPerBuilding * cardsPod, itMw: c.buildingsPerGroup * c.podsPerBuilding * podMw, what: `一座 110kV 降压站 + 中压配电，带 ${c.buildingsPerGroup} 栋机房楼；${c.gens.sets} 组柴发在园区南北两端的柴发楼里` },
-    { id: 'building', name: '机房楼', per: c.buildingsPerGroup, count: blds, cards: c.podsPerBuilding * cardsPod, itMw: c.podsPerBuilding * podMw, what: `方形楼，${c.podsPerBuilding} 个 POD 分南北两翼；四层：1F 冷源 / 2F IT / 3F 供电 / 屋面锂电和冷却塔` },
+    { id: 'building', name: '机房楼', per: c.buildingsPerGroup, count: blds, cards: c.podsPerBuilding * cardsPod, itMw: c.podsPerBuilding * podMw, what: `实心方形楼，${c.podsPerBuilding} 个 POD 分南北两翼、中间是核心区；四层：1F 冷源 / 2F IT / 3F 供电 / 屋面锂电和冷却塔` },
     { id: 'pod', name: 'POD', per: c.podsPerBuilding, count: pods, cards: cardsPod, itMw: podMw, what: `10MW 级独立单元：${c.snPerPod} 个超节点 + 自己的 A / B 两路供电和一套冷源` },
     { id: 'sn', name: '超节点', per: c.snPerPod, count: pods * c.snPerPod, cards: cardsSn, itMw: snMw, what: `${c.cabsPerSn} 计算柜 + ${c.icabsPerSn} 互联柜，一台 CDU` },
     { id: 'cab', name: '计算柜', per: c.cabsPerSn, count: pods * c.snPerPod * c.cabsPerSn, cards: cardsCab, itMw: c.cabPeakKw / 1000, what: `${c.nodesPerCab} 个节点 × ${c.npusPerNode} 张 NPU，冷板液冷，A / B 双路` },

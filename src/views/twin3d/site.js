@@ -28,7 +28,7 @@ export const siteMethods = {
     // 园区道路、标线、路缘绿化
     for (const z of [84, -84]) { box(m.asphalt, 414, 0.05, 8, 40, 0, z); for (let x = -162; x <= 242; x += 9) box(m.line, 3.6, 0.02, 0.18, x, 0.05, z); }
     for (const x of [-160, 240]) { box(m.asphalt, 7, 0.05, 176, x, 0, 0); for (let z = -80; z <= 80; z += 9) box(m.line, 0.18, 0.02, 3.6, x, 0.05, z); }
-    for (const z of [34.5, -34.5]) box(m.asphalt, 316, 0.05, 5, 78, 0, z);   // 内院里的检修 / 消防车道
+    for (const z of [34.5, -34.5]) box(m.asphalt, 316, 0.05, 5, 78, 0, z);   // 核心区底层的检修通道
     box(m.asphalt, 8, 0.05, 88, 60, 0, 132);
     for (const z of [73.5, -73.5]) box(m.grass, 380, 0.04, 6, 40, 0, z);
     for (const z of [78.6, 89.4, -78.6, -89.4]) box(m.curb, 414, 0.14, 0.3, 40, 0, z);
@@ -95,13 +95,20 @@ export const siteMethods = {
     S.add(new THREE.LineSegments(wg, m.wire));
     hint('GIS / 继保室', '110kV 开关设备与保护', -106, 0, 10, 7, 31);
 
-    // 中压配电房在降压站东边、1 号楼内院的西口
+    // 中压配电房在降压站东边、紧贴 1 号楼西墙
     this.equip('mv', R, 0, 'power', 'mv', -70, 0);
-    // 两栋方形 DC 的东西连廊：架在 2F 以上，把南北两翼连成“回”字，地面留给电缆沟和消防车道
-    for (const dx of DC_X) for (const e of [-1, 1]) {
-      const x = dx + e * (B_HALF + 3.6);
-      box(m.white, 6.6, 15.2, 92, x, 7.8, 0); box(m.dark, 7, 0.3, 92.4, x, 23, 0);
-      for (const y of [10.2, 17.2]) box(m.glass, 6.7, 1.4, 88, x, y, 0);
+    // 两栋实心方形 DC：南北两翼之间是中部核心区（物流装配大厅、运维用房，底层是电缆和管线夹层），东西两端的山墙把整栋楼封成一个方块。
+    // 进到某一翼里看剖面时核心区隐去，不挡视线
+    const core = (this.coreG = new THREE.Group()); S.add(core);
+    for (const dx of DC_X) {
+      this.box(core, m.white, B_HALF * 2 + 0.6, 22.2, 83.5, dx, FLOOR_Y[0], 0); this.box(core, m.dark, B_HALF * 2 + 1, 0.3, 84, dx, FLOOR_Y[0] + 22.2, 0);
+      this.box(core, m.roof, B_HALF * 2 - 0.4, 0.12, 82.6, dx, FLOOR_Y[0] + 22.5, 0);
+      for (let x = -45; x <= 45; x += 30) this.box(core, m.glass, 8, 0.5, 60, dx + x, FLOOR_Y[0] + 22.5, 0);   // 屋面采光带
+      for (const e of [-1, 1]) {
+        const x = dx + e * (B_HALF + 3.6);
+        this.box(core, m.white, 6.6, 24.8, 92, x, FLOOR_Y[0], 0); this.box(core, m.dark, 7, 0.3, 92.4, x, FLOOR_Y[0] + 24.8, 0);
+        for (const y of [3, 10.2, 17.2]) this.box(core, m.glass, 6.7, 1.4, 88, x, y, 0);
+      }
     }
     // 柴发楼：长方形，南端对着每栋 DC 一栋。每栋 3 组并机组，这两栋里各有两组是 1 号组团的（参与仿真），第三组给中间一排的 DC
     this.sim.gens.forEach((g, i) => { const [x, z] = GEN_POS[i]; this.equip(g.id, R, 0, 'power', 'gen', x, z); });
@@ -129,7 +136,7 @@ export const siteMethods = {
       cab([[x0 - 31, 0.15, z0], [x0 - 31, 0.15, zr], [xw, 0.15, zr], [xw, 0.15, z], [-78, 0.15, z]], m.cabSrc, C_SRC, () => ({ on: g.mode === 'running', speed: 1 }));
     });
     const live = () => ({ on: c.mv.live, speed: 1 });
-    // A、B 两条中压干线：从中压配电房分南北两支，沿两翼的背面（内院一侧）穿过两栋楼
+    // A、B 两条中压干线：从中压配电房分南北两支，沿两翼的背面走核心区底层的电缆夹层，穿过两栋楼
     for (const s of [1, -1]) {
       box(m.trench, 9.5, 0.06, 30, -70, 0, s * 26); box(m.trench, 300, 0.06, 1.8, 75, 0, s * 40.5);
       for (const [x, y, tz, mat, col] of [[-73.5, 0.15, 40.8, m.cabA, C_FEED_A], [-66.5, 0.32, 40.1, m.cabB, C_FEED_B]]) {
@@ -158,7 +165,7 @@ export const siteMethods = {
       for (const x of [-160, 240]) box(m.asphalt, 7, 0.05, 176, gx + x, 0, gz);
       for (const z of [73.5, -73.5]) box(m.grass, 380, 0.04, 6, cx, 0, gz + z);
       for (const y of [1.0, 2.1]) { for (const z of [zS, zN]) box(m.fence, 420, 0.08, 0.08, cx, y, gz + z); for (const x of [-170, 250]) box(m.fence, 0.08, 0.08, pd, gx + x, y, pz); }
-      // 两栋方形 DC：南北两翼（体块 + 立面分格 + 屋面的冷却塔和锂电集装箱）+ 东西连廊
+      // 两栋实心方形 DC：南北两翼（体块 + 立面分格 + 屋面的冷却塔和锂电集装箱）+ 中部核心区 + 东西山墙
       for (const dx of CAMPUS.dcX) {
         const bx = gx + dx;
         for (const s of [1, -1]) {
@@ -179,9 +186,11 @@ export const siteMethods = {
             box(m.pipeCW, 21, 0.32, 0.32, x, yr + 0.5, f(0.95));
           }
         }
-        for (const e of [-1, 1]) { const ex = bx + e * (B_HALF + 3.6); box(m.white, 6.6, 15.2, 92, ex, 7.8, gz); box(m.dark, 7, 0.3, 92.4, ex, 23, gz); for (const y of [10.2, 17.2]) box(m.glass, 6.7, 1.4, 88, ex, y, gz); }
+        box(m.white, LEN + 0.6, H, 83.5, bx, FLOOR_Y[0], gz); box(sm.dark, LEN + 1, 0.3, 84, bx, FLOOR_Y[0] + H, gz); box(m.roof, LEN - 0.4, 0.12, 82.6, bx, FLOOR_Y[0] + H + 0.3, gz);   // 中部核心区
+        for (let x = -45; x <= 45; x += 30) box(m.glass, 8, 0.5, 60, bx + x, FLOOR_Y[0] + H + 0.3, gz);
+        for (const e of [-1, 1]) { const ex = bx + e * (B_HALF + 3.6); box(m.white, 6.6, H + 2.6, 92, ex, FLOOR_Y[0], gz); box(m.dark, 7, 0.3, 92.4, ex, FLOOR_Y[0] + H + 2.6, gz); for (const y of [3, 10.2, 17.2]) box(m.glass, 6.7, 1.4, 88, ex, y, gz); }
         const id = g * 2 + CAMPUS.dcX.indexOf(dx) + 1;
-        this.hint(S, `${id} 号楼`, `方形机房楼：南北两翼各 ${NPB} 个 POD，共 ${CAMPUS.podsPerBuilding} 个 POD · ${num(L.building.cards)} 张 NPU 卡 · 峰值 IT ${Math.round(L.building.itMw)} MW，屋面是冷却塔和锂电。和 1、2 号楼同构，只画了外观，不逐柜仿真`, bx, 0, gz, 134, 26, 132);
+        this.hint(S, `${id} 号楼`, `实心方形机房楼：南北两翼各 ${NPB} 个 POD、中间是核心区，共 ${CAMPUS.podsPerBuilding} 个 POD · ${num(L.building.cards)} 张 NPU 卡 · 峰值 IT ${Math.round(L.building.itMw)} MW，屋面是冷却塔和锂电。和 1、2 号楼同构，只画了外观，不逐柜仿真`, bx, 0, gz, 134, 26, 132);
         this.groupTags.push(this.tag(this.croot.g, 'bld-tag grp-tag', `<b>${id} 号楼</b><span>${num(L.building.cards)} 卡 · ${Math.round(L.building.itMw)} MW</span>`, bx, 44, gz));
       }
       // 组团西端：110kV 降压站、GIS 室、中压配电房
