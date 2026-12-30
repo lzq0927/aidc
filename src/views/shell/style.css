@@ -521,3 +521,4 @@ body:has(#story:not(.hidden)) { --r: 420px; }
 .rl .rl-dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; } .rl text.rl-h { font-size: 14px; font-weight: 700; } .rl text.rl-s { font-size: 11.5px; fill: #5b6570; } .rl text.rl-t { font-size: 12.5px; font-weight: 600; }
 .rl td.barcell { position: relative; } .rl td.barcell i { position: absolute; left: 0; top: 4px; bottom: 4px; background: rgba(26, 111, 224, 0.16); border-radius: 3px; }
 .rl .ar-svg { max-width: none; width: 100%; height: auto; }
+.rl .rl-pick button.on { background: var(--ink); color: #fff; border-color: var(--ink); } .rl .rl-risk td { vertical-align: top; } .rl .rl-risk td.rl-n { max-width: 260px; }

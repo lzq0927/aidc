@@ -35,3 +35,33 @@ describe('整座 AIDC 的可用度模型', () => {
     expect(Math.abs(v.design.mean - v.analytic.design)).toBeLessThan(0.01);
   });
 });
+
+import { facilityLoss, facilityOf, facilityMeasures, GEN2_RISKS } from '../../src/remap/aidc-scenario';
+describe('两代设施的可用度模型', () => {
+  it('下一代能建模、能分析，规模和计算侧不变', () => {
+    const m = aidcScenario('gen2'), a = analyze(m);
+    expect(m.scenario.cards).toBe(524288);
+    for (const f of facilityOf('gen2')) expect(m.modes.some((x) => x.moduleId === f.id)).toBe(true);
+    expect(m.modules.some((x) => x.id === 'pod-ups' || x.id === 'cool-cdu')).toBe(false);   // 没有 UPS 和 CDU
+    expect(a.design.system.availability).toBeGreaterThan(a.baseline.system.availability);
+    const it1 = aidcScenario('gen1').modules.filter((x) => !facilityOf('gen1').some((f) => f.id === x.id)).map((x) => x.id);
+    expect(m.modules.filter((x) => !facilityOf('gen2').some((f) => f.id === x.id)).map((x) => x.id)).toEqual(it1);
+  });
+  it('只算设施侧的结果和整座模型里设施各层的损失对得上', () => {
+    for (const g of ['gen1', 'gen2'] as const) {
+      const a = analyze(aidcScenario(g)), fac = a.design.groups.filter((x) => layerOfGroup(x.id) < 5).reduce((s, x) => s + x.lossHoursPerWeek, 0);
+      // 整座模型里设施故障只在任务运行时才算损失，所以要除以系统可用度
+      expect(fac / a.design.system.availability * (8760 / 168)).toBeCloseTo(facilityLoss(g).hoursPerYear, 0);
+    }
+  });
+  it('按假设兑现时下一代设施损失更小；新设备打折以后反过来', () => {
+    const g1 = facilityLoss('gen1').hoursPerYear, g2 = facilityLoss('gen2').hoursPerYear, g2p = facilityLoss('gen2', { pessimistic: true }).hoursPerYear;
+    expect(g2).toBeLessThan(g1); expect(g2p).toBeGreaterThan(g1);
+    expect(facilityLoss('gen1', { pessimistic: true }).hoursPerYear).toBeCloseTo(g1, 9);   // 当前一代没有新形态设备
+  });
+  it('风险清单里引用的设施项和措施引用的设施项都存在', () => {
+    const ids = new Set(facilityOf('gen2').map((f) => f.id));
+    for (const r of GEN2_RISKS) for (const id of r.modeled) expect(ids.has(id), `${r.id} → ${id}`).toBe(true);
+    for (const g of ['gen1', 'gen2'] as const) { const s = new Set(facilityOf(g).map((f) => f.id)); for (const m of facilityMeasures(g)) for (const id of m.ids) expect(s.has(id), `${m.id} → ${id}`).toBe(true); }
+  });
+});

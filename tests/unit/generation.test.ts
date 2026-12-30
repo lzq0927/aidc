@@ -22,3 +22,21 @@ describe('两代架构', () => {
   });
   it('同一个超节点在下一代的机柜功率下柜数更少', () => { const sn = 16 * 140; expect(cabsFor(GEN1, sn)).toBe(16); expect(cabsFor(GEN2, sn)).toBe(4); });
 });
+
+import { backupRelay, heatDay } from '../../src/model/generation';
+describe('两代：备电接力和高温天', () => {
+  it('柴发一次起机成功，两代都撑得到', () => { for (const g of [GEN1, GEN2]) expect(backupRelay(g).ok).toBe(true); });
+  it('没有园区储能时，下一代能容忍的柴发起机失败次数比当前一代少', () => {
+    const a = backupRelay(GEN1, { startFails: 6 }), b = backupRelay(GEN2, { startFails: 6, bess: false });
+    expect(a.hold).toBe(300); expect(b.hold).toBe(180); expect(a.maxFails).toBe(9); expect(b.maxFails).toBe(5);
+    expect(a.ok).toBe(true); expect(b.ok).toBe(false);
+    expect(backupRelay(GEN2, { startFails: 6 }).ok).toBe(true);   // 储能在，就撑得住
+  });
+  it('电池衰减到七成，下一代的余量按比例缩短', () => expect(backupRelay(GEN2, { bess: false, health: 0.7 }).hold).toBeCloseTo(0.01 + 179.99 * 0.7, 6));
+  it('高温天：32℃ 以下不用补冷；补冷冷机在时 36℃ 以上才降载，不在时 32℃ 以上就降', () => {
+    expect(heatDay(GEN2, 30).need).toBe(0);
+    expect(heatDay(GEN2, 36).derate).toBeCloseTo(0, 9); expect(heatDay(GEN2, 40).derate).toBeCloseTo(0.4, 9);
+    expect(heatDay(GEN2, 36, { trimOK: false }).derate).toBeCloseTo(0.4, 9);
+    expect(heatDay(GEN1, 40).derate).toBe(0);
+  });
+});

@@ -88,3 +88,24 @@ export const OTHER_CHANGES: Change[] = [
   { topic: '园区电源', now: '市电 + 柴发', next: '源网荷储：构网型储能、自备电源，对电网削峰和平滑', conf: 'reported', impact: '柴发减少或被储能部分替代；多一个"负载平滑"的控制目标' },
   { topic: '建设方式', now: '四层堆叠、按 POD 预制', next: '沿用，电力模块进一步融合', conf: 'reported', impact: '3F 供电层因为没有 UPS 和集中电池而变小' },
 ];
+
+// ── 两个随条件变化的量：备电能撑到柴发并上吗、高温天要降多少负载。都是用上面的假设值算的，用来比较两代，不是设计校核。──
+/** 柴发每次起机并机的时间（秒），和事件仿真里的取值一致；起机失败就再来一次。 */
+export const GEN_ATTEMPT_S = 30;
+/** 市电失压以后备电接力：startFails = 柴发起机失败几次；bess = 园区储能在不在；health = 电池 / 电容还剩多少容量（0 ~ 1）。 */
+export function backupRelay(g: Generation, o: { startFails?: number; bess?: boolean; health?: number } = {}) {
+  const fails = o.startFails ?? 0, health = o.health ?? 1, gensAt = GEN_ATTEMPT_S * (fails + 1);
+  const tiers = g.backup.filter((b) => b.id !== 'gen' && (b.id !== 'bess' || o.bess !== false))
+    .map((b) => ({ id: b.id, name: b.name, from: b.from, to: b.id === 'bess' ? b.to : b.from + (b.to - b.from) * health })).sort((a, b) => a.from - b.from);
+  let hold = 0; const used: string[] = [];
+  for (const t of tiers) if (t.from <= hold + 1e-9 && t.to > hold) { hold = t.to; used.push(t.name); } else if (t.from <= 1e-9) used.push(t.name);
+  return { gensAt, hold, ok: hold >= gensAt, margin: hold - gensAt, /** 柴发最多能失败几次还不掉电 */ maxFails: Math.floor(hold / GEN_ATTEMPT_S + 1e-9) - 1, handoffs: used.length, used };
+}
+/** 空冷岛的取值（假设）：干冷器出水比室外高多少度、一次侧供回水温差、补冷冷机能带多大比例的负载。 */
+export const DRY = { approachK: 8, loopDK: 10, trimShare: 0.4 };
+/** 室外 ambient ℃ 时：要补冷多少、要降多少负载（占 IT 负载的比例）。当前一代冷机全年开机，这里不随气温降额（冷却塔受湿球温度的影响没有算）。 */
+export function heatDay(g: Generation, ambient: number, o: { trimOK?: boolean } = {}) {
+  if (g.id === 'gen1') return { need: 0, trim: 0, derate: 0 };
+  const need = Math.max(0, Math.min(1, (ambient + DRY.approachK - g.supplyC) / DRY.loopDK)), trim = o.trimOK === false ? 0 : Math.min(need, DRY.trimShare);
+  return { need, trim, derate: need - trim };
+}
