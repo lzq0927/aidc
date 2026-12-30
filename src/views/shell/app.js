@@ -8,6 +8,7 @@ import { parseUnit, JOB_STATE, NODES_PER_SN, CORES_PER_NPU, STEP_SEC } from '../
 import { buildSteps } from '../../sim/story.ts';
 import { viewOf } from '../../sim/view.ts';
 import { Twin, STATUS_COLOR } from '../twin3d/scene.js';
+import { WINGS } from '../twin3d/common.js';
 import { Chart, ClusterChart, phaseSegs } from '../shared/charts.js';
 
 const $ = (s) => document.querySelector(s);
@@ -33,7 +34,7 @@ function renderCrumbs() {
   const v = view, idx = LV.indexOf(v.level);
   const items = [['园区', () => twin.park()]];
   if (v.zone !== 'park') items.push(['1 号组团', () => twin.overview()]);
-  if (idx >= 1) items.push([BUILDINGS.find((b) => b.id === v.bld).name, () => twin.building(v.bld)]);
+  if (idx >= 1) items.push([WINGS.find((b) => b.id === v.bld).name, () => twin.building(v.bld)]);
   if (idx >= 2) items.push([`POD-${v.pod}`, () => twin.focusPod(v.pod)]);
   if (idx >= 3 && v.sn) items.push([`超节点 ${v.sn}`, () => twin.focusSn(v.sn)]);
   if (idx >= 4) items.push([sim.comps[v.rack].short, () => twin.enter(v.rack)]);
@@ -55,10 +56,10 @@ function renderCrumbs() {
 const N = { pod: PODS.length, sn: PODS.length * SN_PER_POD };
 function scaleInfo() {
   const v = view, racks = (sns) => `${num(sns * RACKS_PER_SN)} 计算柜 + ${num(sns * ICS_PER_SN)} 互联柜`, cards = (sns) => `<em>${num(sns * RACKS_PER_SN * NPU_PER_RACK)} 张 NPU 卡</em>`;
-  if (v.level === 'campus' && v.zone === 'park') { const L = Object.fromEntries(levels().map((l) => [l.id, l])), c = capacity(); return ['AIDC 园区（GW 级）', `${CAMPUS.groups} 个组团 · ${L.building.count} 栋机房楼 · ${L.pod.count} 个 POD · ${num(L.sn.count)} 个超节点 · <em>${num(L.campus.cards)} 张 NPU 卡</em> · 峰值 IT ${(c.itMw / 1000).toFixed(2)} GW · ${CAMPUS.hv.stations} 座 220kV 变电站。只有 1 号组团逐柜仿真，其余是同构的外观`]; }
-  if (v.level === 'campus') return ['1 号组团', `${BUILDINGS.length} 栋机房楼 · ${N.pod} 个 POD · ${N.sn} 个超节点 · ${racks(N.sn)} · ${cards(N.sn)} · IT 负载 ${mw(sim.kpi.itPower)} MW`];
+  if (v.level === 'campus' && v.zone === 'park') { const L = Object.fromEntries(levels().map((l) => [l.id, l])), c = capacity(); return ['AIDC 园区（GW 级）', `${L.building.count} 栋机房楼（3 排 × 4 栋）+ ${CAMPUS.genBuildings} 栋柴发楼 · ${L.pod.count} 个 POD · ${num(L.sn.count)} 个超节点 · <em>${num(L.campus.cards)} 张 NPU 卡</em> · 峰值 IT ${(c.itMw / 1000).toFixed(2)} GW · ${CAMPUS.hv.stations} 座 220kV 变电站。只有 1 号组团逐柜仿真，其余是同构的外观`]; }
+  if (v.level === 'campus') return ['1、2 号楼', `${BUILDINGS.length} 栋方形机房楼（各分南北两翼）· ${N.pod} 个 POD · ${N.sn} 个超节点 · ${racks(N.sn)} · ${cards(N.sn)} · IT 负载 ${mw(sim.kpi.itPower)} MW`];
   if (v.level === 'building') {
-    const b = BUILDINGS.find((x) => x.id === v.bld), p = b.pods.reduce((s, x) => s + sim.pods[x].power, 0), n = b.pods.length * SN_PER_POD;
+    const b = WINGS.find((x) => x.id === v.bld), p = b.pods.reduce((s, x) => s + sim.pods[x].power, 0), n = b.pods.length * SN_PER_POD;
     return [b.name, `${b.pods.length} 个 POD · ${n} 个超节点 · ${racks(n)} · ${cards(n)} · IT 负载 ${mw(p)} MW`];
   }
   const pod = sim.pods[v.pod];

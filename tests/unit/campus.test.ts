@@ -1,6 +1,6 @@
 // 园区规模：各层级的数量和卡数自洽；达到 50 万卡、GW 级；220kV 主变在 N-1 下够用；和事件仿真里的取值一致。
 import { describe, expect, it } from 'vitest';
-import { CAMPUS, HV_SITES, capacity, groupOrigin, levels } from '../../src/model/campus.ts';
+import { CAMPUS, HV_SITES, capacity, groupOrigin, levels, DC_SITES, GEN_SITES } from '../../src/model/campus.ts';
 import { BUILDINGS, PODS, SN_PER_POD, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, N_GEN, N_CH, UPS_CAP } from '../../src/sim/sim.js';
 
 describe('园区规模', () => {
@@ -26,9 +26,16 @@ describe('园区规模', () => {
     expect(c.upsSingleOk).toBe(false);
     expect(c.podCoolKw).toBeGreaterThan(c.podIt * 1000);
   });
-  it('组团不重叠，变电站在组团范围之外', () => {
+  it('总图：12 栋方形机房楼排 3 排 × 4 栋，南北两端各 4 栋长方形柴发楼，一共 20 栋；互不重叠，变电站在外面', () => {
+    expect(DC_SITES.length).toBe(12); expect(GEN_SITES.length).toBe(8); expect(DC_SITES.length + GEN_SITES.length).toBe(20);
+    expect(new Set(DC_SITES.map((d) => d.z)).size).toBe(3); expect(new Set(DC_SITES.map((d) => d.x)).size).toBe(4);
+    expect(GEN_SITES.filter((g) => g.south).length).toBe(4); expect(CAMPUS.genBldW).toBeGreaterThan(CAMPUS.genBldD);
+    expect(CAMPUS.genBuildings * CAMPUS.genSetsPerBuilding).toBe(CAMPUS.groups * CAMPUS.gens.sets);
+    const zs = DC_SITES.map((d) => d.z), h = CAMPUS.dcSize / 2;
+    for (const g of GEN_SITES) expect(g.south ? g.z - CAMPUS.genBldD / 2 > Math.max(...zs) + h : g.z + CAMPUS.genBldD / 2 < Math.min(...zs) - h).toBe(true);
+    for (let a = 0; a < 12; a++) for (let b = a + 1; b < 12; b++) expect(Math.abs(DC_SITES[a].x - DC_SITES[b].x) >= CAMPUS.dcSize + 10 || Math.abs(DC_SITES[a].z - DC_SITES[b].z) >= CAMPUS.dcSize + 10).toBe(true);
     const o = Array.from({ length: CAMPUS.groups }, (_, g) => groupOrigin(g));
-    for (let a = 0; a < o.length; a++) for (let b = a + 1; b < o.length; b++) expect(Math.abs(o[a].x - o[b].x) >= CAMPUS.padW + 40 || Math.abs(o[a].z - o[b].z) >= CAMPUS.padD + 40).toBe(true);
-    for (const s of HV_SITES) for (const g of o) expect(Math.abs(s.x - g.x) > CAMPUS.padW / 2 + 75 || Math.abs(s.z - g.z) > CAMPUS.padD / 2 + 65).toBe(true);
+    for (let a = 0; a < o.length; a++) for (let b = a + 1; b < o.length; b++) expect(Math.abs(o[a].x - o[b].x) >= CAMPUS.padW || Math.abs(o[a].z - o[b].z) >= CAMPUS.padD).toBe(true);
+    for (const s of HV_SITES) for (const d of [...DC_SITES, ...GEN_SITES]) expect(Math.abs(s.x - d.x) > h + 75 || Math.abs(s.z - d.z) > h + 65).toBe(true);
   });
 });

@@ -1,6 +1,6 @@
 // 总体架构：从最外层的园区一层一层讲到机柜，每一层有几个、多少卡、多少功率，供电和制冷在这一层长什么样。
 // 数量和位置取自 model/campus.ts（3D 的园区布局也用它），所以这张图和 3D 是同一个规模。
-import { CAMPUS, HV_SITES, capacity, groupOrigin, levels } from '../../model/campus.ts';
+import { CAMPUS, HV_SITES, capacity, groupOrigin, levels, DC_SITES, GEN_SITES } from '../../model/campus.ts';
 import { exportSvg } from './TopologyTab.tsx';
 import { hooks, setState } from './store.ts';
 import { useRef } from 'react';
@@ -31,9 +31,9 @@ export function ArchTab() {
   const L = Object.fromEntries(levels().map((l) => [l.id, l])), cap = capacity(), c = CAMPUS, go = hooks.arch;
   const X0 = 270, W = 1500;
   // 第 1 层：园区平面（米 → 像素）
-  const s1 = 0.4, px = (x: number) => X0 + 60 + (x + 700) * s1, pz = (z: number) => 52 + (z + 620) * s1;
+  const s1 = 0.3, px = (x: number) => X0 + 60 + (x + 700) * s1, pz = (z: number) => 46 + (z + 870) * s1;
   // 第 2 层：一个组团的平面
-  const Y2 = 400, s2 = 1.5, gx = (x: number) => X0 + 300 + x * s2, gz = (z: number) => Y2 + 190 + z * s2;
+  const Y2 = 400, s2 = 1.25, gx = (x: number) => X0 + 290 + x * s2, gz = (z: number) => Y2 + 152 + z * s2;
   const Y3 = 790, Y4 = 1060, Y5 = 1580, podW = 135, fx = (i: number) => X0 + 70 + i * (podW + 4);
   const FL = [['屋面', '锂电 · 冷却塔', '#f1f3f5'], ['3F', '供电', '#fdf4dd'], ['2F', 'IT 机房', '#eaf1f8'], ['1F', '冷源', '#e3f4f1']] as const;
 
@@ -64,38 +64,50 @@ export function ArchTab() {
         {[390, 780, 1050, 1570].map((y) => <path key={y} d={`M12 ${y}L${W - 12} ${y}`} stroke="#d5dae0" strokeDasharray="2 5" />)}
 
         {/* ① 园区 */}
-        <Side y={20} n={1} name="园区" lines={[`${c.groups} 个组团 · ${L.building.count} 栋楼 · ${L.pod.count} 个 POD`, `${num(L.campus.cards)} 张 NPU 卡`, `峰值 IT ${mwText(cap.itMw)}，总用电 ${mwText(cap.totalMw)}`, `供电：${c.hv.stations} 座 220kV 站，110kV 送各组团`, '制冷：不设集中冷站，每个 POD 自带']} go="在 3D 里看整个园区" onGo={go ? () => go('park') : undefined} />
-        <rect x={px(-720)} y={pz(132) - 5} width={(2450) * s1} height={10} fill="#c9ced3" /><text x={px(1700)} y={pz(132) + 22} textAnchor="end" className="ar-s">市政道路 · 园区大门</text>
+        <Side y={20} n={1} name="园区" lines={[`${L.building.count} 栋机房楼 + ${c.genBuildings} 栋柴发楼 · ${L.pod.count} 个 POD`, `${num(L.campus.cards)} 张 NPU 卡`, `峰值 IT ${mwText(cap.itMw)}，总用电 ${mwText(cap.totalMw)}`, `供电：${c.hv.stations} 座 220kV 站，110kV 送各组团`, '制冷：不设集中冷站，每个 POD 自带']} go="在 3D 里看整个园区" onGo={go ? () => go('park') : undefined} />
+        <rect x={px(-720)} y={pz(200) - 4} width={1900 * s1} height={8} fill="#c9ced3" /><text x={px(1180)} y={pz(200) + 18} textAnchor="end" className="ar-s">市政道路 · 园区大门</text>
         {HV_SITES.map((h) => <g key={h.id}><Box x={px(h.x - 75)} y={pz(h.z - 65)} w={150 * s1} h={130 * s1} t={`220kV ${h.id}`} s={`${c.hv.txPerStation}×${c.hv.txMva}MVA`} fill="#eef0f2" stroke={C.hv} bold /></g>)}
-        {Array.from({ length: c.groups }, (_, g) => { const o = groupOrigin(g), hv = HV_SITES.reduce((a, b) => (Math.hypot(b.x - o.x, b.z - o.z) < Math.hypot(a.x - o.x, a.z - o.z) ? b : a)); const x = px(o.x - 170), y = pz(o.z - 106), w = 340 * s1, h = 216 * s1;
+        {Array.from({ length: c.groups }, (_, g) => { const o = groupOrigin(g), hv = HV_SITES.reduce((a, b) => (Math.hypot(b.x - o.x, b.z - o.z) < Math.hypot(a.x - o.x, a.z - o.z) ? b : a));
           return <g key={g}>
-            <Ln p={[[px(hv.x), pz(hv.z)], [px(hv.x), pz(o.z - 130)], [px(o.x - 124), pz(o.z - 130)], [px(o.x - 124), pz(o.z)]]} c={C.hv} w={1.3} dash />
-            <rect x={x} y={y} width={w} height={h} rx={4} fill={g === 0 ? '#e6f0fb' : '#f7f8f9'} stroke={g === 0 ? '#2b7fd9' : C.line} strokeWidth={g === 0 ? 2 : 1} />
-            {[54, -54].map((z) => <rect key={z} x={px(o.x - 120)} y={pz(o.z + z - 12)} width={240 * s1} height={24 * s1} fill="#cfd6dd" stroke="#5b6570" strokeWidth={0.7} />)}
-            <rect x={px(o.x - 150)} y={pz(o.z - 22)} width={300 * s1} height={44 * s1} fill="#f3e6bf" opacity={0.8} />
-            <text x={x + w / 2} y={y + h / 2 + 4} textAnchor="middle" className="ar-t">{g + 1} 号组团{g === 0 ? '（逐柜仿真）' : ''}</text>
+            <Ln p={[[px(hv.x), pz(hv.z)], [px(hv.x), pz(o.z - 100)], [px(o.x - 124), pz(o.z - 100)], [px(o.x - 124), pz(o.z)]]} c={C.hv} w={1.2} dash />
+            <rect x={px(o.x - 150)} y={pz(o.z - 26)} width={52 * s1} height={52 * s1} fill="#eef0f2" stroke={C.hv} />
+            <rect x={px(o.x - 78)} y={pz(o.z - 11)} width={16 * s1} height={22 * s1} fill="#fbf3d6" stroke={C.mv} />
           </g>; })}
-        <text x={px(-700)} y={pz(-600)} className="ar-s">灰条 = 机房楼，黄带 = 能源中轴（降压站和中压配电；柴发在每个组团的前后两边），虚线 = 110kV 进线（示意）。北 ↑</text>
+        {DC_SITES.map((d) => { const h = c.dcSize / 2, sim = d.id <= 2;
+          return <g key={d.id}>
+            <rect x={px(d.x - h)} y={pz(d.z - h)} width={c.dcSize * s1} height={c.dcSize * s1} fill={sim ? '#cfe2f7' : '#cfd6dd'} stroke={sim ? '#2b7fd9' : '#5b6570'} strokeWidth={sim ? 1.8 : 0.8} />
+            <rect x={px(d.x - 57)} y={pz(d.z - 41)} width={114 * s1} height={82 * s1} fill="#fff" stroke="#9aa3ad" strokeWidth={0.5} />
+            <text x={px(d.x)} y={pz(d.z) + 4} textAnchor="middle" className="ar-t">{d.id} 号楼</text>
+          </g>; })}
+        {GEN_SITES.map((g) => <g key={g.id}><rect x={px(g.x - c.genBldW / 2)} y={pz(g.z - c.genBldD / 2)} width={c.genBldW * s1} height={c.genBldD * s1} fill="#f3e6bf" stroke="#a8842a" strokeWidth={0.8} /><text x={px(g.x)} y={pz(g.z) + 4} textAnchor="middle" className="ar-s">G{g.id}</text></g>)}
+        <text x={px(700)} y={pz(-560)} className="ar-s">方块 = 机房楼（12 栋，3 排 × 4 栋，方形，屋面有锂电）</text>
+        <text x={px(700)} y={pz(-510)} className="ar-s">黄块 = 柴发楼（北端 4 栋、南端 4 栋，长方形）</text>
+        <text x={px(700)} y={pz(-460)} className="ar-s">小方块 = 110kV 降压站，各带东边两栋楼；虚线 = 110kV 进线（示意）</text>
+        <text x={px(700)} y={pz(-410)} className="ar-s">蓝色的 1、2 号楼逐柜仿真。北 ↑</text>
 
         {/* ② 组团 */}
-        <Side y={Y2} n={2} name="组团" lines={[`每个园区 ${c.groups} 个；${c.buildingsPerGroup} 栋楼背靠背`, `${num(L.group.cards)} 张卡 · 峰值 IT ${mwText(L.group.itMw)}`, `供电：110kV 降压站（${c.stepDown.tx} 台主变）→ 10kV`, `　　　${c.gens.sets} 组柴发（每组 ${c.gens.perSet} 台）经 ATS 切换`, '　　　A、B 两条中压干线沿楼背面进每个 POD', '制冷：没有组团级设备']} go="在 3D 里看 1 号组团" onGo={go ? () => go('group') : undefined} />
-        <rect x={gx(-170)} y={gz(-106)} width={340 * s2} height={216 * s2} rx={6} fill="#f7f8f9" stroke={C.line} />
-        {[[-54, '2 号楼'], [54, '1 号楼']].map(([z, n]) => <g key={n}>{Array.from({ length: 8 }, (_, i) => <rect key={i} x={gx(-120 + i * 30)} y={gz(+z - 12)} width={30 * s2} height={24 * s2} fill="#dfe5ea" stroke="#5b6570" strokeWidth={0.8} />)}<text x={gx(0)} y={gz(+z) + 4} textAnchor="middle" className="ar-t">{n} · 8 个 POD</text></g>)}
+        <Side y={Y2} n={2} name="组团" lines={[`每个园区 ${c.groups} 个；一座降压站带 ${c.buildingsPerGroup} 栋方形楼`, `${num(L.group.cards)} 张卡 · 峰值 IT ${mwText(L.group.itMw)}`, `供电：110kV 降压站（${c.stepDown.tx} 台主变）→ 10kV`, `　　　${c.gens.sets} 组柴发（每组 ${c.gens.perSet} 台，在柴发楼里）经 ATS 切换`, '　　　A、B 两条中压干线沿两翼内院一侧进每个 POD', '制冷：没有组团级设备']} go="在 3D 里看 1 号组团" onGo={go ? () => go('group') : undefined} />
+        <rect x={gx(-170)} y={gz(-106)} width={420 * s2} height={282 * s2} rx={6} fill="#f7f8f9" stroke={C.line} />
+        {c.dcX.map((dx, k) => <g key={k}>
+          {[54, -54].map((z) => Array.from({ length: 4 }, (_, i) => <rect key={`${z}${i}`} x={gx(dx - 60 + i * 30)} y={gz(z - 12)} width={30 * s2} height={24 * s2} fill="#dfe5ea" stroke="#5b6570" strokeWidth={0.8} />))}
+          {[-1, 1].map((e) => <rect key={e} x={gx(dx + e * 63.6 - 3.3)} y={gz(-46)} width={6.6 * s2} height={92 * s2} fill="#eef0f2" stroke="#5b6570" strokeWidth={0.8} />)}
+          <text x={gx(dx)} y={gz(-18)} textAnchor="middle" className="ar-t">{k + 1} 号楼</text><text x={gx(dx)} y={gz(-18) + 14} textAnchor="middle" className="ar-s">南北两翼各 4 个 POD</text>
+          <Box x={gx(dx - 35)} y={gz(120)} w={70 * s2} h={46 * s2} t={`柴发楼 G${k + 1}`} s={`${c.genSetsPerBuilding} 组 × ${c.gens.perSet} 台`} fill="#fbf3d6" stroke="#a8842a" />
+          <Ln p={[[gx(dx - 35), gz(136 + k * 8)], [gx(-86 - k * 4), gz(136 + k * 8)], [gx(-86 - k * 4), gz(4 + k * 3)], [gx(-80), gz(4 + k * 3)]]} c={C.mv} w={2} dash />
+        </g>)}
         <Box x={gx(-150)} y={gz(-26)} w={52 * s2} h={52 * s2} t="110kV 降压站" s={`${c.stepDown.tx} 台主变`} fill="#eef0f2" stroke={C.hv} bold />
         <Box x={gx(-80)} y={gz(-14)} w={22 * s2} h={28 * s2} t="中压" s="ATS" fill="#fbf3d6" stroke={C.mv} bold />
-        {([[-90, 99], [-20, 99], [-35, -97], [35, -97]] as const).map(([x, z], i) => <Box key={i} x={gx(x - 29)} y={gz(z) - 5.5 * s2} w={58 * s2} h={11 * s2} t={`柴发 G${i + 1} · ${c.gens.perSet} 台`} />)}
-        <Box x={gx(124)} y={gz(-17)} w={20 * s2} h={34 * s2} t="油罐" />
+        <Box x={gx(77)} y={gz(126)} w={16 * s2} h={34 * s2} t="油罐" />
         <Ln p={[[gx(-98), gz(0)], [gx(-80), gz(0)]]} c={C.mv} w={3} />
-        {[1, -1].map((s) => <Ln key={s} p={[[gx(-20), gz(s * 91)], [gx(123), gz(s * 91)], [gx(123), gz(0)], [gx(-58), gz(0)]]} c={C.mv} w={2} dash />)}
-        {[1, -1].map((s) => <g key={s}><Ln p={[[gx(-73), gz(s * 14)], [gx(-73), gz(s * 38)], [gx(120), gz(s * 38)]]} c={C.A} w={2.2} /><Ln p={[[gx(-67), gz(s * 14)], [gx(-67), gz(s * 34)], [gx(120), gz(s * 34)]]} c={C.B} w={2.2} /><Ln p={[[gx(-73), gz(s * 38)], [gx(-120), gz(s * 38)]]} c={C.A} w={2.2} /><Ln p={[[gx(-67), gz(s * 34)], [gx(-120), gz(s * 34)]]} c={C.B} w={2.2} /></g>)}
-        <g transform={`translate(${gx(200)} ${Y2 + 40})`}>
+        {[1, -1].map((s) => <g key={s}><Ln p={[[gx(-73), gz(s * 14)], [gx(-73), gz(s * 40)], [gx(219), gz(s * 40)]]} c={C.A} w={2.2} /><Ln p={[[gx(-67), gz(s * 14)], [gx(-67), gz(s * 36)], [gx(219), gz(s * 36)]]} c={C.B} w={2.2} /></g>)}
+        <g transform={`translate(${gx(275)} ${Y2 + 40})`}>
           <text className="ar-t" y={0}>一个组团的电是这样来的</text>
           {['220kV 站 → 110kV 线路 → 组团降压站', `降压站 ${c.stepDown.tx} 台主变（2 用 1 备）→ 10kV 中压母线`, `市电失压：${c.gens.sets} 组柴发起机并机（3 用 1 备），ATS 切到柴发`, '起机这段时间（仿真里约 30 秒）靠各 POD 屋面的锂电', '中压母线 → A（黄）、B（紫）两条干线 → 每个 POD 的两台变压器', '冷机、冷却塔、一次泵也从中压取电，不经过 UPS'].map((t, i) => <text key={i} y={24 + i * 20} className="ar-p">{i + 1}. {t}</text>)}
           <Ln p={[[0, 160], [26, 160]]} c={C.mv} w={3} /><text x={32} y={164} className="ar-s">10kV</text><Ln p={[[80, 160], [106, 160]]} c={C.A} w={3} /><text x={112} y={164} className="ar-s">A 路</text><Ln p={[[150, 160], [176, 160]]} c={C.B} w={3} /><text x={182} y={164} className="ar-s">B 路</text><Ln p={[[220, 160], [246, 160]]} c={C.mv} w={2} dash /><text x={252} y={164} className="ar-s">柴发</text>
         </g>
 
         {/* ③ 机房楼 */}
-        <Side y={Y3} n={3} name="机房楼（剖面）" lines={[`每个组团 ${c.buildingsPerGroup} 栋；${c.podsPerBuilding} 个 POD 并排`, `${num(L.building.cards)} 张卡 · 峰值 IT ${mwText(L.building.itMw)}`, '四层垂直堆叠，每个 POD 是一根独立的"柱子"：', '　上下四层只服务自己，坏一个不牵连邻居', '供电从上往下，冷量从下往上，路径都很短']} go="在 3D 里看 1 号楼" onGo={go ? () => go('building') : undefined} />
+        <Side y={Y3} n={3} name="机房楼（剖面）" lines={[`方形楼，${c.podsPerBuilding} 个 POD 分南北两翼（图上画的是展开）`, `${num(L.building.cards)} 张卡 · 峰值 IT ${mwText(L.building.itMw)}`, '四层垂直堆叠，每个 POD 是一根独立的"柱子"：', '　上下四层只服务自己，坏一个不牵连邻居', '供电从上往下，冷量从下往上，路径都很短']} go="在 3D 里看 1 号楼" onGo={go ? () => go('building') : undefined} />
         {FL.map(([f, what, fill], r) => <g key={f}><text x={X0 + 60} y={Y3 + 44 + r * 52} textAnchor="end" className="ar-t">{f}</text><text x={X0 + 60} y={Y3 + 57 + r * 52} textAnchor="end" className="ar-s">{what}</text>
           {Array.from({ length: 8 }, (_, i) => <rect key={i} x={fx(i)} y={Y3 + 22 + r * 52} width={podW} height={48} fill={fill} stroke={i === 0 ? '#2b7fd9' : C.line} strokeWidth={i === 0 ? 1.8 : 0.8} />)}</g>)}
         {Array.from({ length: 8 }, (_, i) => <g key={i}><text x={fx(i) + podW / 2} y={Y3 + 14} textAnchor="middle" className="ar-t">POD-{i + 1}</text>

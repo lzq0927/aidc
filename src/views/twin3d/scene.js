@@ -1,4 +1,4 @@
-// 3D 数字孪生场景：露天园区 → 机房楼（2 栋）→ POD（每栋 8 个）→ 超节点（每 POD 4 个）→ 机柜 / 设备内部
+// 3D 数字孪生场景：露天园区 → 机房楼（逐柜仿真 2 栋，每栋南北两翼）→ POD（每翼 4 个）→ 超节点（每 POD 4 个）→ 机柜 / 设备内部
 // 本文件是场景核心（渲染、合批、交互、镜头、标注）；园区与建筑见 site.js，设备内部见 interior.js，公共常量见 common.js。
 // 楼层分工参考华为「3D 数据中心」：1F 冷源、2F IT、3F 供电、屋面 锂电 + 冷却塔。
 // 外观模式看到真实楼体；进入某栋楼后外墙隐去、楼层竖向拉开；逐级点击下钻，镜头慢速环绕推进到机柜内部。
@@ -15,8 +15,9 @@ import { CAB_SCALE, CAB_H, G2_KIND } from './common.js';
 import { loadAssets, worldUV } from './assets.js';
 import { HV_SITES } from '../../model/campus.ts';
 // 整个园区的取景范围：从西端的 220kV 站到东端的 220kV 站
-const PARK = (() => { const x0 = HV_SITES[0].x - 90, x1 = Math.max(...HV_SITES.map((s) => s.x)) + 90, z0 = Math.min(...HV_SITES.map((s) => s.z)) - 80, z1 = 125; return { cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, w: x1 - x0, d: z1 - z0 }; })();
-import { BUILDINGS, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, SN_PER_POD, UPS_CAP, bldOf } from '../../sim/sim.js';
+const PARK = (() => { const x0 = HV_SITES[0].x - 90, x1 = Math.max(...HV_SITES.map((s) => s.x)) + 90, z0 = Math.min(...HV_SITES.map((s) => s.z)) - 80, z1 = 215; return { cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, w: x1 - x0, d: z1 - z0 }; })();
+import { RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, SN_PER_POD, UPS_CAP } from '../../sim/sim.js';
+import { WINGS as BUILDINGS, wingOf as bldOf } from './common.js';   // 3D 里的“楼”这一层按翼来（一翼 4 个 POD）
 import { PLAN_Y, PLAN_Z, PLAN_MID, PLAN_PITCH, DIR_TOP, DIR_TOP_SIDE, HALF_D, grainTexture, LED_OK, STATUS_COLOR, PITCH, NPB, B_HALF, FLOOR_Y, GAP, podLX, SN_POS, C_SUPPLY, MODE_SHORT, DIR_CAMPUS, DIR_IN, DIR_SN, LEVELS, _m, _a, _one, _c, clamp01, mix, smooth, pctS, gBox, mg, ledStrips, KIND, dotTexture, terrainTexture, skyTexture, pcbTexture, _e, _q, _qI, _b, _p, _s, _v, UP, _c2, C_RETURN } from './common.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -675,7 +676,7 @@ export class Twin {
     else if (sn) this.focusSn(sn); else this.focusPod(pod);
   }
 
-  // 整个园区（6 个组团 12 栋楼 + 220kV 变电站）
+  // 整个园区（12 栋机房楼 + 8 栋柴发楼 + 220kV 变电站）
   park() {
     this.closeCabinet(); this.setActive(null);
     const c = new THREE.Vector3(PARK.cx, 0, PARK.cz);
@@ -683,21 +684,21 @@ export class Twin {
     this.setView({ level: 'campus', zone: 'park', bld: null, pod: null, sn: null, rack: null });
   }
 
-  // 1 号组团全景（逐柜仿真的两栋楼和它的能源中轴）
+  // 1 号组团全景（逐柜仿真的 1、2 号两栋方形楼、降压站和南边的柴发楼）
   overview() {
     this.closeCabinet(); this.setActive(null);
-    if (this.top) this.go(new THREE.Vector3(0, 0, 3), Math.min(900, this.fit(352, 238)), DIR_TOP);
-    else this.go(new THREE.Vector3(0, 2, 8), Math.min(880, this.fit(372, 206)), DIR_CAMPUS);
+    if (this.top) this.go(new THREE.Vector3(40, 0, 35), Math.min(1000, this.fit(436, 300)), DIR_TOP);
+    else this.go(new THREE.Vector3(40, 2, 40), Math.min(980, this.fit(450, 280)), DIR_CAMPUS);
     this.setView({ level: 'campus', bld: null, pod: null, sn: null, rack: null });
   }
 
-  // 一栋楼的全景（8 个 POD）：透视时是剖面，俯视时是四层平面
+  // 一翼的全景（4 个 POD）：透视时是剖面，俯视时是四层平面
   building(b) {
     b = b || this.view.bld || '1';
     const R = this.roots[b];
     this.closeCabinet(); this.setActive(b);
     if (this.top) this.go(this.local(R, 0, PLAN_Y, PLAN_MID), Math.min(900, this.fit(B_HALF * 2 + 30, 4 * PLAN_PITCH + 10)), this.dirOf(R, DIR_TOP));
-    else this.go(this.world(R, 0, 22, 0, 0, 0), Math.min(880, this.fit(272, 84)), this.dirOf(R, DIR_IN));
+    else this.go(this.world(R, 0, 22, 0, 0, 0), Math.min(880, this.fit(B_HALF * 2 + 32, 84)), this.dirOf(R, DIR_IN));
     this.setView({ level: 'building', bld: b, pod: null, sn: null, rack: null });
   }
 
