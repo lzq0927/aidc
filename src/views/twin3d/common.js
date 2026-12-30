@@ -7,17 +7,18 @@ export const STATUS_COLOR = { ok: 0x35b56a, warn: 0xf5a020, fault: 0xe5383b, sta
 
 export const PITCH = 30;                          // POD 开间
 export const HALF_D = 12;                         // POD 进深的一半
-export const NPB = 4;                             // 每一翼的 POD 数（一栋 DC 是南北两翼，各 4 个 POD）
+export const NPB = 4;                             // 每一排的 POD 数（一栋楼三排，各 4 个 POD）
 export const B_HALF = (NPB * PITCH) / 2;
 export const FLOOR_Y = [0.4, 7.4, 14.4, 21.4];    // 1F / 2F / 3F / 屋面 的楼面标高
 export const GAP = 7.5;                           // 剖面模式下每层额外拉开的高度
-// 3D 里按“翼”搭建和进入：1 号楼 = 1、2 两翼，2 号楼 = 3、4 两翼。南翼正面朝南，北翼转 180° 正面朝北，中间是核心区（实心方形楼）
+// 3D 里按“排”搭建和进入：一栋实心方形楼里 12 个 POD 分南、中、北三排，每排 4 个。逐柜仿真的是 1 号楼三排 + 2 号楼南排。
+// 南排、中排正面朝南，北排转 180° 正面朝北；排与排之间是楼内的通道和管线夹层
 export const DC_X = [0, 160];
 export const WINGS = [
-  { id: '1', dc: '1', name: '1 号楼 · 南翼', pods: ['1', '2', '3', '4'] }, { id: '2', dc: '1', name: '1 号楼 · 北翼', pods: ['5', '6', '7', '8'] },
-  { id: '3', dc: '2', name: '2 号楼 · 南翼', pods: ['9', '10', '11', '12'] }, { id: '4', dc: '2', name: '2 号楼 · 北翼', pods: ['13', '14', '15', '16'] }];
+  { id: '1', dc: '1', name: '1 号楼 · 南排', pods: ['1', '2', '3', '4'] }, { id: '2', dc: '1', name: '1 号楼 · 中排', pods: ['5', '6', '7', '8'] },
+  { id: '3', dc: '1', name: '1 号楼 · 北排', pods: ['9', '10', '11', '12'] }, { id: '4', dc: '2', name: '2 号楼 · 南排', pods: ['13', '14', '15', '16'] }];
 export const wingOf = (p) => String(Math.ceil(+p / NPB));
-export const BLD_POS = { 1: { x: DC_X[0], z: 54, rot: 0 }, 2: { x: DC_X[0], z: -54, rot: Math.PI }, 3: { x: DC_X[1], z: 54, rot: 0 }, 4: { x: DC_X[1], z: -54, rot: Math.PI } };
+export const BLD_POS = { 1: { x: DC_X[0], z: 54, rot: 0 }, 2: { x: DC_X[0], z: 0, rot: 0 }, 3: { x: DC_X[0], z: -54, rot: Math.PI }, 4: { x: DC_X[1], z: 54, rot: 0 } };
 export const podLX = (p) => (((+p - 1) % NPB) - (NPB - 1) / 2) * PITCH;         // POD 在楼内的局部 x
 export const SN_POS = { 1: [-6.4, 5.6], 2: [6.4, 5.6], 3: [-6.4, -5.6], 4: [6.4, -5.6] };   // 超节点在 POD 内的位置 [x, z]
 // 机柜的真实尺寸取自昇腾官网规格：计算柜和灵衢互联柜都是 600 × 2250 × 1400 mm（宽 × 高 × 深）。
@@ -60,11 +61,11 @@ export const ledStrips = (w, h, d) => {
 export const NODE_YS = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => 0.46 + n * 0.235 + (n >= 4 ? 0.15 : 0));   // 机柜内 8 个计算节点的安装高度
 export const rackDoors = () => mg([gBox(0.66, 2.1, 0.03, 0, 0.2, 0.75), gBox(0.66, 2.1, 0.03, 0, 0.2, -0.75)]);
 // 一组柴发并机组 = 12 台集装箱式柴发，两排对置，中间是电缆通道
-// 柴发：每组 12 台排成一排，三组一栋柴发楼。1 号组团的四组在南端对着 1、2 号楼的两栋柴发楼里，每栋两组；楼里第三组是给中间一排 DC 的
+// 柴发：每组 12 台排成一排，五组一栋柴发楼。参与仿真的四组在南端对着 1、2 号楼的两栋柴发楼里，每栋两组；其余三组只画外观
 export const GEN_SLOTS = [];
 for (let i = 0; i < 12; i++) GEN_SLOTS.push([(i - 5.5) * 4.8, 0, 1]);
-export const GEN_ROW_Z = [-14, 0, 14];   // 柴发楼里三组的位置（相对楼中心）
-export const GEN_BLD_Z = 143;
+export const GEN_ROW_Z = [-25, -12.5, 0, 12.5, 25];   // 柴发楼里五组的位置（相对楼中心）
+export const GEN_BLD_Z = 141;
 export const GEN_POS = [[DC_X[0], GEN_BLD_Z + GEN_ROW_Z[0]], [DC_X[0], GEN_BLD_Z + GEN_ROW_Z[1]], [DC_X[1], GEN_BLD_Z + GEN_ROW_Z[0]], [DC_X[1], GEN_BLD_Z + GEN_ROW_Z[1]]];
 export const TANK_Z = [-13, 0, 13];   // 变电站三台主变
 

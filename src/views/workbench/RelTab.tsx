@@ -101,7 +101,7 @@ export function RelTab({ scope }: { scope: Scope }) {
     </div>
     {scope === 'aidc' && <><div className="wb-acts rl-pick"><span className="wb-note">设施架构：</span>{([['gen1', '当前一代（交流 + UPS，冷机 + 冷却塔 + CDU）'], ['gen2', '下一代（800V 直流 + 侧柜，TMU + 空冷岛）']] as const).map(([id, n]) => <button key={id} className={gen === id ? 'on' : ''} onClick={() => { setGen(id); setFlip({}); setVer(null); }}>{n}</button>)}
         <label className="wb-sel">集群组网和超节点<select value={aPreset[gen]} onChange={(e) => { setAPreset({ ...aPreset, [gen]: e.target.value }); setFlip({}); setVer(null); }}>{R.topologyPresets.map((p) => <option key={p.preset} value={p.preset}>{p.name}</option>)}</select></label></div>
-      {gen === 'gen2' && <p className="wb-note">下一代的集群组网和超节点也会变（超节点换成 980）。980 超节点的规格没有查到公开资料，这里先用“72 卡 pod · 1152 卡超节点 · 全光互联”占位，可以在上面换成别的组网；拿到 980 的参数后再替换。园区按 12 栋机房楼、96 个 POD、384 个超节点排。</p>}
+      {gen === 'gen2' && <p className="wb-note">下一代的集群组网和超节点也会变（超节点换成 980）。980 超节点的规格没有查到公开资料，这里先用“72 卡 pod · 1152 卡超节点 · 全光互联”占位，可以在上面换成别的组网；拿到 980 的参数后再替换。园区按 12 栋机房楼、144 个 POD、576 个超节点排。</p>}
       <h3>分层拆解</h3><Onion a={a} model={model} gen={gen} /></>}
     <div className="wb-acts rl-steps">{STEPS.filter(([id]) => id !== 'gens' || scope === 'aidc').map(([id, name]) => <button key={id} className={step === id ? 'on' : ''} onClick={() => setStep(id)}>{name}</button>)}</div>
 

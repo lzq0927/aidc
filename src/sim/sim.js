@@ -16,11 +16,12 @@ import { workloadMethods, parseUnit, JOB_STATE, NODES_PER_SN, CORES_PER_NPU } fr
 const UNIT_AT = ['core', 'npu', 'node', 'opt', 'l1', 'sfu', 'rack', 'job'];   // 注入位置在计算柜内部的故障模式
 
 export const BUILDINGS = [
-  { id: '1', name: '1 号楼', pods: ['1', '2', '3', '4', '5', '6', '7', '8'] },
-  { id: '2', name: '2 号楼', pods: ['9', '10', '11', '12', '13', '14', '15', '16'] },
+  // 一栋楼 12 个 POD（南、中、北三排各 4 个）。逐柜仿真 16 个 POD：1 号楼整栋 + 2 号楼南排
+  { id: '1', name: '1 号楼', pods: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'] },
+  { id: '2', name: '2 号楼（南排）', pods: ['13', '14', '15', '16'] },
 ];
 export const PODS = BUILDINGS.flatMap((b) => b.pods);
-export const bldOf = (p) => (+p <= 8 ? '1' : '2');
+export const bldOf = (p) => (+p <= 12 ? '1' : '2');
 export const SN_PER_POD = 4;
 // 超节点的规模取自形态数据（src/data/profiles.ts）：Atlas 950 SuperPoD 1024 卡形态是 16 个计算柜 + 4 个灵衢互联柜，每柜 8 节点 × 8 NPU
 const D950 = derive(ATLAS950);

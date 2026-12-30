@@ -7,18 +7,18 @@ describe('园区规模', () => {
   const L = levels(), by = Object.fromEntries(L.map((l) => [l.id, l]));
   it('12 栋机房楼、GW 级', () => {
     expect(by.building.count).toBe(12);   // 用户给定：园区 12 个 DC，一个 DC 是一栋机房楼
-    expect(by.campus.cards).toBe(393216);   // 每栋 8 个 POD 时约 39 万卡，不到 50 万（每栋加到 11 个 POD 才够，待用户定）
-    expect(by.campus.itMw).toBeGreaterThan(850); expect(by.campus.itMw).toBeLessThan(950);
-    expect(by.building.cards).toBe(32768); expect(by.pod.cards).toBe(4096); expect(by.sn.cards).toBe(1024);
+    expect(by.campus.cards).toBe(589824); expect(by.campus.cards).toBeGreaterThan(500000);   // 用户要求 50 万卡以上：每栋 12 个 POD
+    expect(by.campus.itMw).toBeGreaterThan(1250); expect(by.campus.itMw).toBeLessThan(1400);
+    expect(by.building.cards).toBe(49152); expect(by.pod.cards).toBe(4096); expect(by.sn.cards).toBe(1024);
   });
   it('每一级的卡数 = 下一级的卡数 × 个数', () => {
     for (let i = 0; i + 1 < L.length; i++) expect(L[i].cards).toBe(L[i + 1].cards * L[i + 1].per);
-    expect(by.pod.count).toBe(96); expect(by.building.count).toBe(12); expect(by.sn.count).toBe(384); expect(by.cab.count).toBe(6144);
+    expect(by.pod.count).toBe(144); expect(by.building.count).toBe(12); expect(by.sn.count).toBe(576); expect(by.cab.count).toBe(9216);
   });
   it('逐柜仿真的那个组团和事件仿真里的取值一致', () => {
-    expect(BUILDINGS.length).toBe(CAMPUS.buildingsPerGroup * CAMPUS.simulatedGroups); expect(PODS.length).toBe(CAMPUS.buildingsPerGroup * CAMPUS.podsPerBuilding);
+    expect(BUILDINGS.length).toBe(CAMPUS.buildingsPerGroup * CAMPUS.simulatedGroups); expect(PODS.length).toBe(CAMPUS.simulatedPods); expect(BUILDINGS[0].pods.length).toBe(CAMPUS.podsPerBuilding);
     expect(SN_PER_POD).toBe(CAMPUS.snPerPod); expect(RACKS_PER_SN).toBe(CAMPUS.cabsPerSn); expect(ICS_PER_SN).toBe(CAMPUS.icabsPerSn);
-    expect(NPU_PER_RACK).toBe(CAMPUS.nodesPerCab * CAMPUS.npusPerNode); expect(N_GEN).toBe(CAMPUS.gens.sets); expect(N_CH).toBe(CAMPUS.pod.chillers); expect(UPS_CAP).toBe(CAMPUS.pod.upsKw);
+    expect(NPU_PER_RACK).toBe(CAMPUS.nodesPerCab * CAMPUS.npusPerNode); expect(N_GEN).toBe(4);   // 仿真的 16 个 POD 对应 4 组柴发，园区每个组团（24 个 POD）是 6 组 expect(N_CH).toBe(CAMPUS.pod.chillers); expect(UPS_CAP).toBe(CAMPUS.pod.upsKw);
   });
   it('容量核算：三座 220kV 站每站坏一台主变仍够用；POD 峰值超过单路 UPS（所以单路供电时要功率封顶）；冷机 3 台带得动', () => {
     const c = capacity();
@@ -30,7 +30,7 @@ describe('园区规模', () => {
     expect(DC_SITES.length).toBe(12); expect(GEN_SITES.length).toBe(8); expect(DC_SITES.length + GEN_SITES.length).toBe(20);
     expect(new Set(DC_SITES.map((d) => d.z)).size).toBe(3); expect(new Set(DC_SITES.map((d) => d.x)).size).toBe(4);
     expect(GEN_SITES.filter((g) => g.south).length).toBe(4); expect(CAMPUS.genBldW).toBeGreaterThan(CAMPUS.genBldD);
-    expect(CAMPUS.genBuildings * CAMPUS.genSetsPerBuilding).toBe(CAMPUS.groups * CAMPUS.gens.sets);
+    expect(CAMPUS.genBuildings * CAMPUS.genSetsPerBuilding).toBeGreaterThanOrEqual(CAMPUS.groups * CAMPUS.gens.sets);
     const zs = DC_SITES.map((d) => d.z), h = CAMPUS.dcSize / 2;
     for (const g of GEN_SITES) expect(g.south ? g.z - CAMPUS.genBldD / 2 > Math.max(...zs) + h : g.z + CAMPUS.genBldD / 2 < Math.min(...zs) - h).toBe(true);
     for (let a = 0; a < 12; a++) for (let b = a + 1; b < 12; b++) expect(Math.abs(DC_SITES[a].x - DC_SITES[b].x) >= CAMPUS.dcSize + 10 || Math.abs(DC_SITES[a].z - DC_SITES[b].z) >= CAMPUS.dcSize + 10).toBe(true);

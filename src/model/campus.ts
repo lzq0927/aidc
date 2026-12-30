@@ -10,16 +10,16 @@ export const CAMPUS = {
   /** 用户 2026-12-30 给定的总图：12 个 DC（机房楼）排 3 排、每排 4 栋，楼是方形的，楼顶有锂电；
    *  上面（北端）4 栋柴发楼、下面（南端）4 栋柴发楼，长方形。一共 20 栋楼。
    *  组团是本项目的划分：一座 110kV 降压站带东边相邻的两栋 DC，每排 2 个组团，3 排共 6 个。
-   *  每栋 DC 8 个 POD（用户确认保持），分南北两翼各 4 个，两翼之间是中部核心区（物流装配、运维用房、电缆和管线夹层），整栋是实心的方形，约 134 × 132 米（用户确认要实心方形）。
-   *  全园区约 39 万卡，不到早先说的 50 万卡。 */
+   *  每栋 DC 12 个 POD，分南、中、北三排各 4 个，整栋是实心的方形，约 134 × 132 米（用户确认要实心方形）。
+   *  用户 2026-12-30 要求整体 50 万卡以上：每栋 8 个 POD 只有约 39 万卡，所以加到 12 个，全园区约 59 万卡。每栋 12 个是本项目的取法。 */
   groups: 6, cols: 2, rows: 3,
   /** 组团原点之间的距离，米。组团场坪 420 × 216 米，场坪中心在原点东边 40 米（西端是降压站）。 */
   pitchX: 430, pitchZ: 230, padW: 420, padD: 216, padCx: 40,
   /** 一个组团里两栋 DC 的中心（相对组团原点的 x）；DC 南北两翼的中心离楼中心 54 米。 */
   dcX: [0, 160], dcSize: 134,
-  /** 柴发楼：南北两端各 4 栋，对着 4 列 DC；每栋 3 组并机组（中间一排 DC 的柴发分在南北两端）。尺寸 宽 × 深，米。 */
-  genBuildings: 8, genSetsPerBuilding: 3, genBldW: 70, genBldD: 46, genBldSouthZ: 143, genBldNorthZ: -141,
-  buildingsPerGroup: 2, podsPerBuilding: 8, snPerPod: 4, cabsPerSn: 16, icabsPerSn: 4, nodesPerCab: 8, npusPerNode: 8,
+  /** 柴发楼：南北两端各 4 栋，对着 4 列 DC；每栋 5 组并机组（中间一排 DC 的柴发分在南北两端）。尺寸 宽 × 深，米。 */
+  genBuildings: 8, genSetsPerBuilding: 5, genBldW: 70, genBldD: 64, genBldSouthZ: 141, genBldNorthZ: -141,
+  buildingsPerGroup: 2, podsPerBuilding: 12, rowsPerBuilding: 3, snPerPod: 4, cabsPerSn: 16, icabsPerSn: 4, nodesPerCab: 8, npusPerNode: 8,
   /** 计算柜峰值功率和互联柜功率，kW（和事件仿真里的取值一致）。 */
   cabPeakKw: 140, icabKw: 20,
   /** 每个 POD 的存储柜 + 管理柜。 */
@@ -30,12 +30,13 @@ export const CAMPUS = {
   hv: { stations: 3, txPerStation: 8, txMva: 100 },   // 峰值约 1.06GW；三座里整站退出一座、另两座各坏一台主变仍带得动
   /** 每个组团的 110 / 10kV 降压站：主变台数（2 用 1 备）。 */
   stepDown: { tx: 3 },
-  /** 每个组团的柴发：并机组数（3 用 1 备）、每组台数。6 个组团共 24 组，放在 8 栋柴发楼里，每栋 3 组。 */
-  gens: { sets: 4, perSet: 12 },
+  /** 每个组团的柴发：并机组数（5 用 1 备）、每组台数。6 个组团要 36 组；8 栋柴发楼每栋 5 组共 40 组，多出的 4 组是备用。
+   *  事件仿真只覆盖 16 个 POD，对应其中 4 组（3 用 1 备）。 */
+  gens: { sets: 6, perSet: 12 },
   /** 每个 POD：冷机 / 冷却塔台数（3 用 1 备）、单台制冷量 kW、UPS 单路容量 kW（2N）。 */
   pod: { chillers: 4, chillerKw: 3300, upsKw: 7200, cdus: 4 },
-  /** 逐柜仿真的范围：1 号组团（1 号、2 号两栋 DC，16 个 POD）。其余组团在 3D 里是同构的外观，不参与事件仿真。 */
-  simulatedGroups: 1,
+  /** 逐柜仿真的范围：1 号楼整栋（12 个 POD）+ 2 号楼南排（4 个 POD），共 16 个 POD。其余组团在 3D 里是同构的外观，不参与事件仿真。 */
+  simulatedGroups: 1, simulatedPods: 16,
 } as const;
 
 /** 第 g 个组团（从 0 起）原点的位置，米。0 号在原点（最南一排的西边），往东、往北排开。 */
@@ -59,7 +60,7 @@ export function levels(c: typeof CAMPUS = CAMPUS): Level[] {
   return [
     { id: 'campus', name: '园区', per: 1, count: 1, cards: pods * cardsPod, itMw: pods * podMw, what: `${blds} 栋机房楼（3 排 × 4 栋）+ ${c.genBuildings} 栋柴发楼 + ${c.hv.stations} 座 220kV 变电站 + 运维中心` },
     { id: 'group', name: '组团', per: c.groups, count: c.groups, cards: c.buildingsPerGroup * c.podsPerBuilding * cardsPod, itMw: c.buildingsPerGroup * c.podsPerBuilding * podMw, what: `一座 110kV 降压站 + 中压配电，带 ${c.buildingsPerGroup} 栋机房楼；${c.gens.sets} 组柴发在园区南北两端的柴发楼里` },
-    { id: 'building', name: '机房楼', per: c.buildingsPerGroup, count: blds, cards: c.podsPerBuilding * cardsPod, itMw: c.podsPerBuilding * podMw, what: `实心方形楼，${c.podsPerBuilding} 个 POD 分南北两翼、中间是核心区；四层：1F 冷源 / 2F IT / 3F 供电 / 屋面锂电和冷却塔` },
+    { id: 'building', name: '机房楼', per: c.buildingsPerGroup, count: blds, cards: c.podsPerBuilding * cardsPod, itMw: c.podsPerBuilding * podMw, what: `实心方形楼，${c.podsPerBuilding} 个 POD 分南、中、北三排；四层：1F 冷源 / 2F IT / 3F 供电 / 屋面锂电和冷却塔` },
     { id: 'pod', name: 'POD', per: c.podsPerBuilding, count: pods, cards: cardsPod, itMw: podMw, what: `10MW 级独立单元：${c.snPerPod} 个超节点 + 自己的 A / B 两路供电和一套冷源` },
     { id: 'sn', name: '超节点', per: c.snPerPod, count: pods * c.snPerPod, cards: cardsSn, itMw: snMw, what: `${c.cabsPerSn} 计算柜 + ${c.icabsPerSn} 互联柜，一台 CDU` },
     { id: 'cab', name: '计算柜', per: c.cabsPerSn, count: pods * c.snPerPod * c.cabsPerSn, cards: cardsCab, itMw: c.cabPeakKw / 1000, what: `${c.nodesPerCab} 个节点 × ${c.npusPerNode} 张 NPU，冷板液冷，A / B 双路` },

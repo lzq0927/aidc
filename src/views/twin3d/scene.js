@@ -662,7 +662,8 @@ export class Twin {
     this.labelAcc = 1; this.labelRenderer.domElement.dataset.lv = this.view.level; this.setHover(null); this.onView(this.view);
   }
 
-  setActive(b) { if (this.coreG) this.coreG.visible = !b; for (const B of BUILDINGS) { const R = this.roots[B.id]; R.eT = B.id === b ? 1 : 0; R.plT = this.top && B.id === b ? 1 : 0; } }
+  // 进到中排时，挡在前面的南排整排隐去
+  setActive(b) { if (this.coreG) this.coreG.visible = !b; if (this.roots['1']) this.roots['1'].g.visible = b !== '2'; for (const B of BUILDINGS) { const R = this.roots[B.id]; R.eT = B.id === b ? 1 : 0; R.plT = this.top && B.id === b ? 1 : 0; } }
 
   // 楼内局部坐标 → 世界坐标（不含楼层偏移）
   local(root, x, y, z, out = new THREE.Vector3()) { return out.set(root.x + x * root.cos + z * root.sin, y, root.z - x * root.sin + z * root.cos); }
@@ -684,7 +685,7 @@ export class Twin {
     this.setView({ level: 'campus', zone: 'park', bld: null, pod: null, sn: null, rack: null });
   }
 
-  // 1 号组团全景（逐柜仿真的 1、2 号两栋方形楼、降压站和南边的柴发楼）
+  // 1 号组团全景（逐柜仿真的 1 号楼和 2 号楼南排、降压站和南边的柴发楼）
   overview() {
     this.closeCabinet(); this.setActive(null);
     if (this.top) this.go(new THREE.Vector3(40, 0, 35), Math.min(1000, this.fit(436, 300)), DIR_TOP);
@@ -692,7 +693,7 @@ export class Twin {
     this.setView({ level: 'campus', bld: null, pod: null, sn: null, rack: null });
   }
 
-  // 一翼的全景（4 个 POD）：透视时是剖面，俯视时是四层平面
+  // 一排的全景（4 个 POD）：透视时是剖面，俯视时是四层平面
   building(b) {
     b = b || this.view.bld || '1';
     const R = this.roots[b];
@@ -1272,6 +1273,7 @@ export class Twin {
     }
 
     for (const g of this.groupTags) g.o.visible = lv === 'campus';
+    if (this.g2Tags) for (const g of this.g2Tags) g.o.visible = lv === 'campus' && vw.zone !== 'park';
     this.group1Tag.o.visible = lv === 'campus' && vw.zone === 'park';
     for (const B of BUILDINGS) {
       const R = this.roots[B.id], tg = this.bldTags[B.id], mine = vw.bld === B.id, open = R.e > 0.5;

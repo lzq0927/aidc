@@ -57,7 +57,7 @@ const N = { pod: PODS.length, sn: PODS.length * SN_PER_POD };
 function scaleInfo() {
   const v = view, racks = (sns) => `${num(sns * RACKS_PER_SN)} 计算柜 + ${num(sns * ICS_PER_SN)} 互联柜`, cards = (sns) => `<em>${num(sns * RACKS_PER_SN * NPU_PER_RACK)} 张 NPU 卡</em>`;
   if (v.level === 'campus' && v.zone === 'park') { const L = Object.fromEntries(levels().map((l) => [l.id, l])), c = capacity(); return ['AIDC 园区（GW 级）', `${L.building.count} 栋机房楼（3 排 × 4 栋）+ ${CAMPUS.genBuildings} 栋柴发楼 · ${L.pod.count} 个 POD · ${num(L.sn.count)} 个超节点 · <em>${num(L.campus.cards)} 张 NPU 卡</em> · 峰值 IT ${(c.itMw / 1000).toFixed(2)} GW · ${CAMPUS.hv.stations} 座 220kV 变电站。只有 1 号组团逐柜仿真，其余是同构的外观`]; }
-  if (v.level === 'campus') return ['1、2 号楼', `${BUILDINGS.length} 栋方形机房楼（各分南北两翼）· ${N.pod} 个 POD · ${N.sn} 个超节点 · ${racks(N.sn)} · ${cards(N.sn)} · IT 负载 ${mw(sim.kpi.itPower)} MW`];
+  if (v.level === 'campus') return ['1 号楼 + 2 号楼南排', `逐柜仿真：1 号楼整栋（三排 12 个 POD）和 2 号楼南排（4 个 POD）· ${N.pod} 个 POD · ${N.sn} 个超节点 · ${racks(N.sn)} · ${cards(N.sn)} · IT 负载 ${mw(sim.kpi.itPower)} MW`];
   if (v.level === 'building') {
     const b = WINGS.find((x) => x.id === v.bld), p = b.pods.reduce((s, x) => s + sim.pods[x].power, 0), n = b.pods.length * SN_PER_POD;
     return [b.name, `${b.pods.length} 个 POD · ${n} 个超节点 · ${racks(n)} · ${cards(n)} · IT 负载 ${mw(p)} MW`];
