@@ -66,3 +66,26 @@ describe('两代设施的可用度模型', () => {
     for (const g of ['gen1', 'gen2'] as const) { const s = new Set(facilityOf(g).map((f) => f.id)); for (const m of facilityMeasures(g)) for (const id of m.ids) expect(s.has(id), `${m.id} → ${id}`).toBe(true); }
   });
 });
+
+import { DRAWING } from '../../src/remap/aidc-scenario';
+describe('设施结构按华为公开图纸', () => {
+  const f = (id: string, g: 'gen1' | 'gen2' = 'gen1') => facilityOf(g).find((x) => x.id === id)!;
+  it('供电单元：2 台变压器、每侧 5 台 UPS 各带一个电池柜，波及一个超节点', () => {
+    expect(f('pod-tx').units).toBe(576 * 2); expect(f('pod-ups').units).toBe(576 * 10); expect(f('pod-bat').units).toBe(576 * 10);
+    for (const id of ['pod-tx', 'pod-ups', 'pod-bat', 'lv-tie']) expect(f(id).blastCards).toBe(1024);
+  });
+  it('中压和柴发按组：每栋 12 对中压母线各配一组柴发，A、B 的耦合点（母联、并机母线）没有冗余', () => {
+    expect(f('mv-bus').units).toBe(12 * DRAWING.mvPairs * 2); expect(f('gen-bus').units).toBe(12 * DRAWING.mvPairs);
+    for (const id of ['mv-tie', 'lv-tie', 'gen-bus']) expect(f(id).absorbed).toBe(0);
+    expect(f('gen-bus').blastCards).toBeCloseTo(49152 / 12, 6);
+  });
+  it('冷却按象限：没有冷机和蓄冷罐，冷却塔每栋 52 台，TMU 每个超节点 4 台', () => {
+    expect(facilityOf('gen1').some((x) => x.id === 'cool-chiller')).toBe(false);
+    expect(f('cool-tower').units).toBe(12 * 52); expect(f('cool-tower').blastCards).toBe(49152 / 4); expect(f('cool-cdu').units).toBe(576 * 4);
+    expect(facilityMeasures('gen1').some((m) => /蓄冷/.test(m.name))).toBe(false);
+  });
+  it('每一项都标了依据；下一代沿用图纸的外电和分区，但设备项都算假设', () => {
+    for (const g of ['gen1', 'gen2'] as const) for (const x of facilityOf(g)) expect(['drawing', 'assumed']).toContain(x.basis);
+    expect(f('mv-bus', 'gen2')).toBe(f('mv-bus')); expect(f('pod-sst', 'gen2').basis).toBe('assumed'); expect(f('pod-sst', 'gen2').blastCards).toBe(1024);
+  });
+});
