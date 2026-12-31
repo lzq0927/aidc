@@ -26,21 +26,16 @@ function Side({ y, n, name, lines, onGo, go }: { y: number; n: number; name: str
   </g>;
 }
 
-/** 下一代设施下，图上的用语怎么换。整句的替换排在前面，单个词排在后面。 */
+/** 下一代设施下，图上的用语怎么换。整句的替换排在前面，单个词排在后面。
+ *  结构不一样的地方（POD 剖面、容量表、楼层说明）在下面直接按 g2 分开写，不靠这张表；这张表只管两代共用的句子里的名词。 */
 const G2_TERMS: [RegExp, string][] = [
-  [/起机这段时间（仿真里约 30 秒）靠各 POD 屋面的锂电/, '失压约 1 秒后园区构网型储能带载；这 1 秒和起机期间靠侧柜的 CBU / BBU'],
-  [/冷机、冷却塔、一次泵也从中压取电，不经过 UPS/, '干冷器风机、补冷冷机、一次泵也从中压取电，不经过直流电源'],
-  [/供电 2N：A、B 两路各一台变压器 \+ 一套 UPS/, '供电 2N：A、B 两路各一台固态变压器（SST）'],
-  [/（([\d.]+ MW)）\+ 屋面锂电，两条母线槽到 2F/, '+ 800V 直流电源（$1）+ 2F 侧柜 CBU / BBU'],
-  [/制冷 N\+1：(\d+) 台冷机 \/ 冷却塔 3 用 1 备，/, '制冷：屋面 $1 台干冷器（空冷岛）3 用 1 备；高温天'],
-  [/蓄冷罐；(\d+) 台 CDU 把一次侧和二次侧隔开/, '补冷冷机投入，有蓄冷罐；$1 台 TMU 隔开一、二次侧'],
-  [/(\d+) 台冷机 3 用 1 备，3 台共/, '$1 台干冷器 3 用 1 备，设计点（32°C）下 3 台共'],
-  [/2 变压器 · 2 套 UPS/, 'SST × 2 · 800V 直流 × 2'], [/4 冷机 · 蓄冷罐/, '补冷冷机 × 4 · 蓄冷罐'],
-  [/冷却水（绿）/, '乙二醇水（绿）'], [/16 计算柜 \+ 4 互联柜/, '16+4 柜 · 2 侧柜 CBU/BBU'],
-  [/冷却塔 CT-/, '干冷器 DRY-'], [/冷却塔/g, '干冷器'], [/(?<!补冷)冷机/g, '补冷冷机'], [/\+ 一次泵/, '高温天投入'],
+  [/起机这段时间（仿真里约 30 秒）靠各超节点的 UPS 电池柜/, '失压约 1 秒后园区构网型储能带载；这 1 秒和起机期间靠侧柜的 CBU / BBU'],
+  [/冷却塔、水泵、CDU 由冷源 UPS 供电，中压失电时不停（电池约 10 分钟，假设）/, '干冷器风机、补冷冷机、一次泵从中压取电，不经过直流电源；中压失电时靠蓄冷罐'],
+  [/16 计算柜 \+ 4 互联柜/, '16+4 柜 · 2 侧柜 CBU/BBU'],
+  [/冷却塔 CT-/, '干冷器 DRY-'], [/冷却塔/g, '干冷器'], [/(?<!补冷)冷机/g, '补冷冷机'],
   [/变压器 TX-/, 'SST-'], [/10 \/ 0\.4kV/, '10kV / 800V DC'], [/(?<!固态)变压器/g, '固态变压器'],
-  [/UPS-/, '直流电源 DC-'], [/UPS/g, '800V 直流电源'], [/锂电 ([AB])/, '储能电池 $1'], [/^集装箱$/, '属园区储能'], [/(\d) 组锂电/, '$1 组储能电池'], [/锂电/g, '储能电池'],
-  [/配电柜 LV-/, '直流配电 '], [/母线槽/g, '800V 直流母线'], [/CDU/g, 'TMU'], [/电源框/g, 'DC/DC 框'],
+  [/UPS-/, '直流电源 DC-'], [/UPS/g, '800V 直流电源'], [/电池间/g, '储能电池'], [/锂电/g, '储能电池'],
+  [/CDU/g, 'TMU'], [/电源框/g, 'DC/DC 框'],
 ];
 
 export function ArchTab() {
@@ -61,7 +56,9 @@ export function ArchTab() {
   // 第 2 层：一个组团的平面
   const Y2 = 400, s2 = 1.25, gx = (x: number) => X0 + 290 + x * s2, gz = (z: number) => Y2 + 152 + z * s2;
   const Y3 = 790, Y4 = 1060, Y5 = 1580, podW = 135, fx = (i: number) => X0 + 70 + i * (podW + 4);
-  const FL = [['屋面', '锂电 · 冷却塔', '#f1f3f5'], ['3F', '供电', '#fdf4dd'], ['2F', 'IT 机房', '#eaf1f8'], ['1F', '冷源', '#e3f4f1']] as const;
+  // 四层楼各放什么。当前一代按华为公开图纸：屋面是冷却塔和电池间，1F 是水力模块（板换 + 泵），没有冷机
+  const FL = [['屋面', g2 ? '储能电池 · 干冷器' : '电池间 · 冷却塔', '#f1f3f5'], ['3F', '供电', '#fdf4dd'], ['2F', 'IT 机房', '#eaf1f8'], ['1F', g2 ? '冷源' : '水力模块', '#e3f4f1']] as const;
+  const P = c.pod, towerMw = ((P.towers - 1) * P.chillerKw) / 1000, upsMw = mwText(P.upsKw / 1000);
 
   return <div className="wb-two ar" ref={root} key={gen}>
     <aside className="ck-par">
@@ -76,11 +73,18 @@ export function ArchTab() {
         <tr><td>220kV 主变</td><td>{c.hv.stations} 座 × {c.hv.txPerStation} 台 × {c.hv.txMva} MVA = {num(cap.hvMva)} MVA；每站坏一台剩 {num(cap.hvN1Mva)} MVA，{cap.hvOk ? '够用' : '不够'}</td></tr>
         <tr><td>组团降压站</td><td>{c.stepDown.tx} 台主变 2 用 1 备，倒推每台约 {Math.round(cap.stepDownMvaEach)} MVA</td></tr>
         <tr><td>组团柴发</td><td>{c.gens.sets} 组 × {c.gens.perSet} 台，{c.gens.sets - 1} 用 1 备，倒推单机约 {cap.genMwEach.toFixed(1)} MW</td></tr>
-        <tr><td>POD 供电</td><td>A / B 两路 UPS 各 {mwText(c.pod.upsKw / 1000)}（2N）；POD 峰值 {mwText(cap.podIt)}，单路带不动，剩一路时要功率封顶</td></tr>
-        <tr><td>POD 制冷</td><td>{c.pod.chillers} 台冷机 3 用 1 备，3 台共 {mwText(cap.podCoolKw / 1000)}</td></tr>
+        {g2 ? <>
+          <tr><td>超节点供电</td><td>每个超节点一套：A / B 两侧各一台 SST + 直流电源，单侧 {upsMw}（2N，假设）；超节点峰值 {mwText(cap.snPeakKw / 1000)}，{cap.upsSingleOk ? '单侧带得动' : '单侧带不动，剩一侧时要功率封顶'}</td></tr>
+          <tr><td>POD 制冷</td><td>{P.towers} 台干冷器 3 用 1 备，设计点（32°C）下 3 台共 {mwText(towerMw)}；高温天 {P.chillers} 台补冷冷机投入，有蓄冷罐（都是假设）</td></tr>
+        </> : <>
+          <tr><td>超节点供电</td><td>每个超节点一个供电单元：A / B 两侧各一台变压器 + {P.upsPerSide} 台 600kVA UPS，单侧 {upsMw}（2N；kVA 按 kW 算是假设）；超节点峰值 {mwText(cap.snPeakKw / 1000)}，{cap.upsSingleOk ? '单侧带得动，剩一侧时不用功率封顶' : '单侧带不动，剩一侧时要功率封顶'}</td></tr>
+          <tr><td>POD 制冷</td><td>{P.towers} 台冷却塔 3 用 1 备，3 台共 {mwText(cap.podTowerKw / 1000)}；水力模块 {P.pumpSets} 组泵 2 用 1 备，2 组共 {mwText(cap.podPumpKw / 1000)}；两者取小 {mwText(cap.podCoolKw / 1000)}，POD 峰值 {mwText(cap.podIt)}。没有冷机和蓄冷罐。几用几备、单台和单组的容量是假设</td></tr>
+        </>}
       </tbody></table>
       <h4>参照和假设</h4>
-      <p className="hint">四层堆叠（供冷 / IT / 供电 / 备电，锂电和冷却塔在屋面）、按 POD 预制、园区配 220kV 变电站，参照的是华为 2026 年 9 月在芜湖发布的 3D 数据中心的公开报道。</p>
+      <p className="hint">四层堆叠（供冷 / IT / 供电 / 备电，电池间和冷却塔在屋面）、按 POD 预制、园区配 220kV 变电站，参照的是华为 2026 年 9 月在芜湖发布的 3D 数据中心的公开报道。</p>
+      {g2 ? <p className="hint"><b>下一代的楼内结构</b>公开图纸里没有：固态变压器、800V 直流、侧柜、干冷器、补冷冷机和蓄冷罐的台数和容量，是在当前一代的分区上换设备推演出来的，全部算假设。</p>
+        : <p className="hint"><b>楼内供电和冷却的结构</b>按华为公开的《3D数据中心概要设计图库》强电、暖通动力两册：一个供电单元 2 台变压器、每侧 5 台 600kVA UPS 各带电池柜，低压侧有母联；冷却塔 + 水力模块（板换 + 泵），没有冷机和蓄冷罐。图纸上没有 POD 和超节点，这里按一个供电单元带一个超节点处理；冷却塔和水力模块在图纸上按象限共用，这里摊到每个 POD。几用几备、电池备电时间、泵组容量图纸上没有，是假设。</p>}
       <p className="hint"><b>和官方口径不一样的</b>：官方单栋 168 MW、承载十万卡；这里一栋楼 {num(L.building.cards)} 卡、峰值 {mwText(L.building.itMw)}，同样的规模拆成了更多栋。楼的尺寸、组团划分、降压站和柴发的配置官方没有公开，是本项目的假设；柴发单机和降压站主变的容量是按台数倒推的，不是选型（倒推出的柴发单机偏大，说明台数还要加）。</p>
       <p className="hint"><b>仿真范围</b>：只有 1 号组团（2 栋楼、16 个 POD、{num(L.group.cards)} 卡）逐柜仿真，3D 里其余 7 个组团和 220kV 变电站只有外观。功率是按机柜峰值 {c.cabPeakKw} kW 算的设计值，没有实测。</p>
     </aside>
@@ -105,7 +109,7 @@ export function ArchTab() {
             <text x={px(d.x)} y={pz(d.z) + 4} textAnchor="middle" className="ar-t">{d.id} 号楼</text>
           </g>; })}
         {GEN_SITES.map((g) => <g key={g.id}><rect x={px(g.x - c.genBldW / 2)} y={pz(g.z - c.genBldD / 2)} width={c.genBldW * s1} height={c.genBldD * s1} fill="#f3e6bf" stroke="#a8842a" strokeWidth={0.8} /><text x={px(g.x)} y={pz(g.z) + 4} textAnchor="middle" className="ar-s">G{g.id}</text></g>)}
-        <text x={px(700)} y={pz(-560)} className="ar-s">方块 = 机房楼（12 栋，3 排 × 4 栋，实心方形，屋面有锂电）</text>
+        <text x={px(700)} y={pz(-560)} className="ar-s">方块 = 机房楼（12 栋，3 排 × 4 栋，实心方形，屋面有电池间和冷却塔）</text>
         <text x={px(700)} y={pz(-510)} className="ar-s">黄块 = 柴发楼（北端 4 栋、南端 4 栋，长方形）</text>
         <text x={px(700)} y={pz(-460)} className="ar-s">小方块 = 110kV 降压站，各带东边两栋楼；虚线 = 110kV 进线（示意）</text>
         <text x={px(700)} y={pz(-410)} className="ar-s">蓝色 = 逐柜仿真的范围（1 号楼整栋 + 2 号楼南排，16 个 POD）。北 ↑</text>
@@ -131,7 +135,7 @@ export function ArchTab() {
         <text x={gx(-170) + 8} y={gz(176) - 8} className="ar-s">蓝色的 POD 逐柜仿真（1 号楼三排 + 2 号楼南排）</text>
         <g transform={`translate(${gx(275)} ${Y2 + 40})`}>
           <text className="ar-t" y={0}>一个组团的电是这样来的</text>
-          {['220kV 站 → 110kV 线路 → 组团降压站', `降压站 ${c.stepDown.tx} 台主变（2 用 1 备）→ 10kV 中压母线`, `市电失压：${c.gens.sets} 组柴发起机并机（${c.gens.sets - 1} 用 1 备），ATS 切到柴发`, '起机这段时间（仿真里约 30 秒）靠各 POD 屋面的锂电', '中压母线 → A（黄）、B（紫）两条干线 → 每个 POD 的两台变压器', '冷机、冷却塔、一次泵也从中压取电，不经过 UPS'].map((t, i) => <text key={i} y={24 + i * 20} className="ar-p">{i + 1}. {t}</text>)}
+          {['220kV 站 → 110kV 线路 → 组团降压站', `降压站 ${c.stepDown.tx} 台主变（2 用 1 备）→ 10kV 中压母线`, `市电失压：${c.gens.sets} 组柴发起机并机（${c.gens.sets - 1} 用 1 备），ATS 切到柴发`, '起机这段时间（仿真里约 30 秒）靠各超节点的 UPS 电池柜', '中压母线 → A（黄）、B（紫）两条干线 → 每个超节点的两台变压器', '冷却塔、水泵、CDU 由冷源 UPS 供电，中压失电时不停（电池约 10 分钟，假设）'].map((t, i) => <text key={i} y={24 + i * 20} className="ar-p">{i + 1}. {t}</text>)}
           <Ln p={[[0, 160], [26, 160]]} c={C.mv} w={3} /><text x={32} y={164} className="ar-s">10kV</text><Ln p={[[80, 160], [106, 160]]} c={C.A} w={3} /><text x={112} y={164} className="ar-s">A 路</text><Ln p={[[150, 160], [176, 160]]} c={C.B} w={3} /><text x={182} y={164} className="ar-s">B 路</text><Ln p={[[220, 160], [246, 160]]} c={C.mv} w={2} dash /><text x={252} y={164} className="ar-s">柴发</text>
         </g>
 
@@ -140,59 +144,72 @@ export function ArchTab() {
         {FL.map(([f, what, fill], r) => <g key={f}><text x={X0 + 60} y={Y3 + 44 + r * 52} textAnchor="end" className="ar-t">{f}</text><text x={X0 + 60} y={Y3 + 57 + r * 52} textAnchor="end" className="ar-s">{what}</text>
           {Array.from({ length: 4 }, (_, i) => <rect key={i} x={fx(i)} y={Y3 + 22 + r * 52} width={podW} height={48} fill={fill} stroke={i === 0 ? '#2b7fd9' : C.line} strokeWidth={i === 0 ? 1.8 : 0.8} />)}</g>)}
         {Array.from({ length: 4 }, (_, i) => <g key={i}><text x={fx(i) + podW / 2} y={Y3 + 14} textAnchor="middle" className="ar-t">POD-{i + 1}</text>
-          <text x={fx(i) + podW / 2} y={Y3 + 51} textAnchor="middle" className="ar-s">4 冷却塔 · 2 组锂电</text><text x={fx(i) + podW / 2} y={Y3 + 103} textAnchor="middle" className="ar-s">2 变压器 · 2 套 UPS</text>
-          <text x={fx(i) + podW / 2} y={Y3 + 155} textAnchor="middle" className="ar-s">4 超节点 · 4,096 卡</text><text x={fx(i) + podW / 2} y={Y3 + 207} textAnchor="middle" className="ar-s">4 冷机 · 蓄冷罐</text></g>)}
-        <text x={fx(0)} y={Y3 + 248} className="ar-s">蓝框的这一根柱子在下一层放大。</text>
+          <text x={fx(i) + podW / 2} y={Y3 + 51} textAnchor="middle" className="ar-s">{g2 ? `${P.towers} 干冷器 · 储能电池` : `${P.towers} 冷却塔 · 电池间`}</text><text x={fx(i) + podW / 2} y={Y3 + 103} textAnchor="middle" className="ar-s">{g2 ? 'SST × 8 · 800V 直流 × 8' : '8 变压器 · 8 组 UPS'}</text>
+          <text x={fx(i) + podW / 2} y={Y3 + 155} textAnchor="middle" className="ar-s">4 超节点 · 4,096 卡</text><text x={fx(i) + podW / 2} y={Y3 + 207} textAnchor="middle" className="ar-s">{g2 ? `补冷冷机 × ${P.chillers} · 蓄冷罐` : `水力模块 · ${P.pumpSets} 组泵`}</text></g>)}
+        <text x={fx(0)} y={Y3 + 248} className="ar-s">蓝框的这一根柱子在下一层放大。3F 的供电是每个超节点一套（一个 POD 4 套）。</text>
         {(() => { const x0 = fx(4) + 90, y0 = Y3 + 30, k = 1.45, bx = (x: number) => x0 + (x + 67) * k, bz = (z: number) => y0 + (66 - z) * k;
           return <g>
             <text x={x0} y={Y3 + 14} className="ar-t">一栋楼的平面（约 134 × 132 米，实心方形）</text>
             <rect x={bx(-67)} y={bz(66)} width={134 * k} height={132 * k} fill="#eef0f2" stroke="#5b6570" />
             {([[54, '南排'], [0, '中排'], [-54, '北排']] as const).map(([z, n], r) => <g key={n}>{Array.from({ length: 4 }, (_, i) => <g key={i}><rect x={bx(-60 + i * 30)} y={bz(-z + 12)} width={30 * k} height={24 * k} fill="#dfe5ea" stroke="#5b6570" strokeWidth={0.8} /><text x={bx(-45 + i * 30)} y={bz(-z) + 4} textAnchor="middle" className="ar-s">POD-{r * 4 + i + 1}</text></g>)}<text x={bx(67) + 8} y={bz(-z) + 4} className="ar-s">{n}</text></g>)}
             {[27, -27].map((z) => <text key={z} x={bx(0)} y={bz(z) + 4} textAnchor="middle" className="ar-s">楼内通道 · 电缆和管线夹层</text>)}
-            <text x={x0} y={bz(-66) + 16} className="ar-s">每排屋面：{g2 ? '干冷器（空冷岛）+ 储能电池' : '冷却塔 + 锂电'}</text>
+            <text x={x0} y={bz(-66) + 16} className="ar-s">每排屋面：{g2 ? '干冷器（空冷岛）+ 储能电池' : '冷却塔 + 电池间'}</text>
           </g>; })()}
 
-        {/* ④ POD */}
-        <Side y={Y4} n={4} name="POD（剖面放大）" lines={[`每栋楼 ${c.podsPerBuilding} 个；10MW 级独立单元`, `${num(L.pod.cards)} 张卡 · 峰值 IT ${mwText(L.pod.itMw)}`, `供电 2N：A、B 两路各一台变压器 + 一套 UPS`, `　　　（${mwText(c.pod.upsKw / 1000)}）+ 屋面锂电，两条母线槽到 2F`, `制冷 N+1：${c.pod.chillers} 台冷机 / 冷却塔 3 用 1 备，`, `　　　蓄冷罐；${c.pod.cdus} 台 CDU 把一次侧和二次侧隔开`, `另有 4 个存储柜 + 2 个管理柜`]} go="在 3D 里看 POD-1" onGo={go ? () => go('pod') : undefined} />
+        {/* ④ POD。当前一代按华为公开图纸：每个超节点一个供电单元；冷却塔 → 水力模块（板换 + 泵）→ CDU，没有冷机和蓄冷罐 */}
+        <Side y={Y4} n={4} name="POD（剖面放大）" lines={[`每栋楼 ${c.podsPerBuilding} 个；10MW 级独立单元`, `${num(L.pod.cards)} 张卡 · 峰值 IT ${mwText(L.pod.itMw)}`,
+          ...(g2 ? ['供电 2N：每个超节点一套，A、B 各一台', '　　　SST + 直流电源（单侧 ' + upsMw + '）', '　　　+ 2F 侧柜 CBU / BBU', `制冷：屋面 ${P.towers} 台干冷器（空冷岛）`, '　　　3 用 1 备；高温天补冷冷机投入，', `　　　有蓄冷罐；${P.cdus} 台 TMU 隔开一、二次侧`]
+            : ['供电 2N：每个超节点一个供电单元，', `　　　A、B 各一台变压器 + ${P.upsPerSide} 台 600kVA`, `　　　UPS（单侧 ${upsMw}）+ 屋面电池柜`, `制冷：${P.towers} 台冷却塔 3 用 1 备 → 水力模块`, `　　　（板换 + ${P.pumpSets} 组泵 2 用 1 备）→ ${P.cdus} 台`, '　　　CDU。没有冷机、蓄冷罐；备用数是假设']),
+          `另有 4 个存储柜 + 2 个管理柜`]} go="在 3D 里看 POD-1" onGo={go ? () => go('pod') : undefined} />
         {(() => { const x0 = X0 + 110, w = 1040, fh = 112, y0 = Y4 + 24, fy = (r: number) => y0 + r * fh, R = x0 + w;
-          const ct = (i: number) => x0 + 300 + i * 120, ch = (i: number) => x0 + [110, 200, 330, 420][i], snx = (k: number) => x0 + 50 + k * 232 + (k > 1 ? 90 : 0), cwx = x0 + 104;
+          const snx = (k: number) => x0 + 50 + k * 232 + (k > 1 ? 90 : 0), ux = (k: number) => snx(k) - 8, cwx = x0 + 570;   // ux = 供电单元左边；cwx = 冷却水立管（走 2、3 号超节点之间的空处）
+          const ct = (i: number) => x0 + 330 + i * 110;
+          // 1F 的冷源设备：当前一代是水力模块的 3 组泵（各带板换），下一代是 4 台补冷冷机
+          const src = g2 ? [110, 200, 320, 410].map((o, i) => ({ x: x0 + o, w: 80, t: `补冷 CH-${i + 1}`, s: '高温天投入' })) : [320, 406, 492].slice(0, P.pumpSets).map((o, i) => ({ x: x0 + o, w: 76, t: `泵组 HM-${i + 1}`, s: '板换 + 泵' }));
           return <g>
             {FL.map(([f, what, fill], r) => <g key={f}><rect x={x0} y={fy(r)} width={w} height={fh - 6} fill={fill} stroke={C.line} /><text x={x0 - 10} y={fy(r) + 48} textAnchor="end" className="ar-t">{f}</text><text x={x0 - 10} y={fy(r) + 62} textAnchor="end" className="ar-s">{what}</text></g>)}
-            {/* 冷却水（绿）：冷机冷凝器 ↔ 屋面冷却塔 */}
-            <Ln p={[[cwx, fy(3) + 30], [cwx, fy(0) + 78], [ct(3) + 40, fy(0) + 78]]} c={C.cw} w={3} /><Ln p={[[cwx, fy(3) + 30], [ch(3) + 40, fy(3) + 30]]} c={C.cw} w={3} />
-            {[0, 1, 2, 3].map((i) => <g key={i}><Ln p={[[ct(i) + 40, fy(0) + 78], [ct(i) + 40, fy(0) + 62]]} c={C.cw} /><Ln p={[[ch(i) + 40, fy(3) + 30], [ch(i) + 40, fy(3) + 42]]} c={C.cw} />
-              <Box x={ct(i)} y={fy(0) + 22} w={80} h={40} t={`冷却塔 CT-${i + 1}`} /><Box x={ch(i)} y={fy(3) + 42} w={80} h={34} t={`冷机 CH-${i + 1}`} s="+ 一次泵" /></g>)}
-            {/* 一次侧冷冻水：分 / 集水器 → 立管到 2F 的 CDU */}
-            <Ln p={[[x0 + 130, fy(3) + 86], [R - 150, fy(3) + 86]]} c={C.chs} w={5} /><Ln p={[[x0 + 130, fy(3) + 96], [R - 150, fy(3) + 96]]} c={C.chr} w={5} />
+            {/* 冷却水（绿）：屋面冷却塔 ↔ 1F 水力模块的板换 */}
+            <Ln p={[[ct(0) + 40, fy(0) + 46], [ct(3) + 40, fy(0) + 46]]} c={C.cw} w={3} /><Ln p={[[cwx, fy(0) + 46], [cwx, fy(3) + 30], [src[0].x + src[0].w / 2, fy(3) + 30]]} c={C.cw} w={3} />
+            {[0, 1, 2, 3].map((i) => <g key={i}><Ln p={[[ct(i) + 40, fy(0) + 46], [ct(i) + 40, fy(0) + 36]]} c={C.cw} /><Box x={ct(i)} y={fy(0) + 6} w={80} h={30} t={`冷却塔 CT-${i + 1}`} /></g>)}
+            {src.map((b, i) => <g key={i}><Ln p={[[b.x + b.w / 2, fy(3) + 30], [b.x + b.w / 2, fy(3) + 42]]} c={C.cw} /><Box x={b.x} y={fy(3) + 42} w={b.w} h={34} t={b.t} s={b.s} /><Ln p={[[b.x + b.w / 2, fy(3) + 76], [b.x + b.w / 2, fy(3) + 86]]} c={C.chs} /></g>)}
+            {/* 一次侧：分 / 集水器 → 立管到 2F 的 CDU */}
+            <Ln p={[[x0 + 50, fy(3) + 86], [R - 150, fy(3) + 86]]} c={C.chs} w={5} /><Ln p={[[x0 + 50, fy(3) + 96], [R - 150, fy(3) + 96]]} c={C.chr} w={5} />
             <text x={R - 144} y={fy(3) + 90} className="ar-s">分水器（供）</text><text x={R - 144} y={fy(3) + 101} className="ar-s">集水器（回）</text>
-            {[0, 1, 2, 3].map((i) => <Ln key={i} p={[[ch(i) + 40, fy(3) + 76], [ch(i) + 40, fy(3) + 86]]} c={C.chs} />)}
-            <Box x={x0 + 660} y={fy(3) + 36} w={70} h={40} t="蓄冷罐" /><Ln p={[[x0 + 695, fy(3) + 76], [x0 + 695, fy(3) + 86]]} c={C.chs} />
+            {g2 && <g><Box x={x0 + 660} y={fy(3) + 36} w={70} h={40} t="蓄冷罐" /><Ln p={[[x0 + 695, fy(3) + 76], [x0 + 695, fy(3) + 86]]} c={C.chs} /></g>}
+            {!g2 && <text x={x0 + 660} y={fy(3) + 62} className="ar-s">没有冷机和蓄冷罐</text>}
             {[0, 1, 2, 3].map((k) => <g key={k}>
               <Ln p={[[snx(k) + 12, fy(3) + 86], [snx(k) + 12, fy(2) + 84]]} c={C.chs} w={2.4} /><Ln p={[[snx(k) + 26, fy(2) + 84], [snx(k) + 26, fy(3) + 96]]} c={C.chr} w={2.4} />
               <Box x={snx(k)} y={fy(2) + 44} w={46} h={40} t="CDU" fill="#fff" stroke={C.chs} bold />
               <Ln p={[[snx(k) + 46, fy(2) + 56], [snx(k) + 62, fy(2) + 56]]} c={C.chs} /><Ln p={[[snx(k) + 62, fy(2) + 72], [snx(k) + 46, fy(2) + 72]]} c={C.chr} />
               <Box x={snx(k) + 62} y={fy(2) + 40} w={130} h={48} t={`超节点 ${k + 1}`} s="16 计算柜 + 4 互联柜" fill="#fff" stroke={C.ink} bold />
-              <Ln p={[[snx(k) + 110, fy(2) + 18], [snx(k) + 110, fy(2) + 40]]} c={C.A} /><Ln p={[[snx(k) + 150, fy(2) + 28], [snx(k) + 150, fy(2) + 40]]} c={C.B} />
+              {/* 这个超节点自己的 A / B 配电母线 */}
+              <Ln p={[[ux(k) + 30, fy(2) + 18], [snx(k) + 192, fy(2) + 18]]} c={C.A} w={4} /><Ln p={[[ux(k) + 30, fy(2) + 28], [snx(k) + 192, fy(2) + 28]]} c={C.B} w={4} />
+              <Ln p={[[snx(k) + 100, fy(2) + 18], [snx(k) + 100, fy(2) + 40]]} c={C.A} /><Ln p={[[snx(k) + 120, fy(2) + 28], [snx(k) + 120, fy(2) + 40]]} c={C.B} />
             </g>)}
             <Box x={x0 + 486} y={fy(2) + 44} w={68} h={40} t="存储 4" s="管理 2" />
-            {/* 供电：中压干线上 3F → 变压器 → UPS（锂电）→ 配电柜 → 2F 母线槽 */}
-            <Ln p={[[x0 + 30, fy(2) + 18], [R - 30, fy(2) + 18]]} c={C.A} w={4} /><Ln p={[[x0 + 30, fy(2) + 28], [R - 30, fy(2) + 28]]} c={C.B} w={4} />
-            <text x={x0 + w / 2} y={fy(2) + 14} textAnchor="middle" className="ar-s">A / B 母线槽 → 每个超节点的插接箱 → 每排小母线 → 每柜两路</text>
-            {([['A', 1, C.A], ['B', -1, C.B]] as const).map(([S, d, col]) => { const e = d > 0 ? x0 : R, at = (o: number) => e + d * o, bx = (o: number, bw: number) => (d > 0 ? at(o) : at(o) - bw);
+            {/* 供电：10kV A / B 干线上 3F → 每个超节点一个供电单元（变压器 → UPS ← 屋面电池柜）→ 这个超节点的配电母线 */}
+            {([['A', 1, C.A, 4, 48], ['B', -1, C.B, 10, 152]] as const).map(([S, d, col, ty, cxo]) => { const tx = d > 0 ? x0 - 84 : R + 24, far = d > 0 ? ux(3) + cxo : ux(0) + cxo;
               return <g key={S}>
-                <Ln p={[[at(d > 0 ? -84 : -24), fy(3) + 100], [at(d > 0 ? -84 : -24), fy(1) + 50], [at(10), fy(1) + 50]]} c={col} w={3} /><text x={at(d > 0 ? -84 : -24)} y={fy(3) + 116} textAnchor="middle" className="ar-s">10kV {S} 干线</text>
-                <Box x={bx(10, 80)} y={fy(1) + 30} w={80} h={42} t={`变压器 TX-${S}`} s="10 / 0.4kV" stroke={col} bold />
-                <Ln p={[[at(90), fy(1) + 50], [at(150), fy(1) + 50]]} c={col} w={3} />
-                <Box x={bx(150, 110)} y={fy(1) + 30} w={110} h={42} t={`UPS-${S}`} s={mwText(c.pod.upsKw / 1000)} stroke={col} bold />
-                <Ln p={[[at(205), fy(1) + 30], [at(205), fy(0) + 62]]} c={C.bat} w={2.4} />
-                <Box x={bx(160, 90)} y={fy(0) + 22} w={90} h={40} t={`锂电 ${S}`} s="集装箱" stroke={C.bat} bold />
-                <Ln p={[[at(260), fy(1) + 50], [at(300), fy(1) + 50]]} c={col} w={3} />
-                <Box x={bx(300, 86)} y={fy(1) + 30} w={86} h={42} t={`配电柜 LV-${S}`} stroke={col} />
-                <Ln p={[[at(343), fy(1) + 72], [at(343), fy(2) + (S === 'A' ? 18 : 28)]]} c={col} w={3} />
+                <Ln p={[[tx, fy(3) + 100], [tx, fy(1) + ty], [far, fy(1) + ty]]} c={col} w={3} /><text x={tx} y={fy(3) + 116} textAnchor="middle" className="ar-s">10kV {S} 干线</text>
+                {[0, 1, 2, 3].map((k) => { const bx = ux(k) + cxo - 48, cx = ux(k) + cxo, bl = d > 0 ? ux(k) - 4 : ux(k) + 204;
+                  return <g key={k}>
+                    <Ln p={[[cx, fy(1) + ty], [cx, fy(1) + 16]]} c={col} w={2.4} />
+                    <Box x={bx} y={fy(1) + 16} w={96} h={30} t={`变压器 TX-${S}`} s="10 / 0.4kV" stroke={col} bold />
+                    <Ln p={[[cx, fy(1) + 46], [cx, fy(1) + 58]]} c={col} w={2.4} />
+                    <Box x={bx} y={fy(1) + 58} w={96} h={30} t={`UPS-${S}`} s={g2 ? upsMw : `${P.upsPerSide} × 600kVA`} stroke={col} bold />
+                    <Ln p={[[cx, fy(1) + 88], [cx, fy(2) + (S === 'A' ? 18 : 28)]]} c={col} w={2.4} />
+                    {!g2 && <g><Ln p={[[bl, fy(0) + 92], [bl, fy(1) + 73], [d > 0 ? ux(k) : ux(k) + 200, fy(1) + 73]]} c={C.bat} w={2} />
+                      <Box x={d > 0 ? ux(k) - 8 : ux(k) + 110} y={fy(0) + 60} w={98} h={32} t={`电池柜 ${S}`} s={`${P.upsPerSide} 个`} stroke={C.bat} bold /></g>}
+                  </g>; })}
               </g>; })}
+            {/* 低压母联：图纸上 A、B 变压器低压侧之间有一台，标"电气联锁"；仿真里没有建模 */}
+            {!g2 && [0, 1, 2, 3].map((k) => <g key={k}><Ln p={[[ux(k) + 48, fy(1) + 52], [ux(k) + 86, fy(1) + 52]]} c={C.line} w={1.4} dash /><Ln p={[[ux(k) + 114, fy(1) + 52], [ux(k) + 152, fy(1) + 52]]} c={C.line} w={1.4} dash /><text x={ux(k) + 100} y={fy(1) + 55} textAnchor="middle" className="ar-x">母联</text></g>)}
+            {!g2 && <text x={ux(1) + 212} y={fy(1) + 55} className="ar-x">母联：电气联锁，</text>}
+            {!g2 && <text x={ux(1) + 212} y={fy(1) + 67} className="ar-x">仿真里没有建模</text>}
+            {g2 && <Box x={x0 + 20} y={fy(0) + 60} w={110} h={32} t="储能电池" s="属园区构网型储能" stroke={C.bat} bold />}
           </g>; })()}
-        <g className="ar-go" onClick={() => setState({ tab: 'cool' })}><rect x={22} y={Y4 + 222} width={150} height={22} rx={6} fill="#fff" stroke="#9aa3ad" /><text x={31} y={Y4 + 237} className="ar-p" fill="#1a5ba6">冷却系统图：每一根管</text></g>
-        <g className="ar-go" onClick={() => setState({ tab: 'power' })}><rect x={22} y={Y4 + 250} width={150} height={22} rx={6} fill="#fff" stroke="#9aa3ad" /><text x={31} y={Y4 + 265} className="ar-p" fill="#1a5ba6">供电单线图：每一条线</text></g>
+        <g className="ar-go" onClick={() => setState({ tab: 'cool' })}><rect x={22} y={Y4 + 256} width={150} height={22} rx={6} fill="#fff" stroke="#9aa3ad" /><text x={31} y={Y4 + 271} className="ar-p" fill="#1a5ba6">冷却系统图：每一根管</text></g>
+        <g className="ar-go" onClick={() => setState({ tab: 'power' })}><rect x={22} y={Y4 + 284} width={150} height={22} rx={6} fill="#fff" stroke="#9aa3ad" /><text x={31} y={Y4 + 299} className="ar-p" fill="#1a5ba6">供电单线图：每一条线</text></g>
 
         {/* ⑤⑥ 超节点和机柜 */}
         <Side y={Y5} n={5} name="超节点 → 机柜 → 卡" lines={[`每个 POD ${c.snPerPod} 个超节点，各 ${num(L.sn.cards)} 张卡、峰值 ${mwText(L.sn.itMw)}`, `计算柜：${c.nodesPerCab} 节点 × ${c.npusPerNode} 张 NPU，峰值 ${c.cabPeakKw} kW`, '供电：柜顶 A / B 母排 → 柜底两个电源框', '制冷：柜顶分水管 → 竖向分集水器 → 冷板', '柜间互联见"组网详图"页']} go="在 3D 里看超节点 1-1" onGo={go ? () => go('sn') : undefined} />

@@ -1,18 +1,21 @@
 // UPS 故障这条故事线：步骤顺序、聚类结论、前后数字一致、时间用真实值
+// 按图纸的容量（每侧 5 台 600kVA），单侧带得动一个超节点，单独一路 UPS 故障业务无感；
+// 功率封顶这条链路要在“另一侧有两台模块在检修”时才会走到，所以用组合场景 ups_maint。
 import { describe, expect, it } from 'vitest';
-import { Sim } from '../../src/sim/sim.js';
+import { Sim, PRESETS } from '../../src/sim/sim.js';
 import { buildSteps } from '../../src/sim/story.ts';
 import { MECH } from '../../src/data/library.ts';
 
 const run = (mode: string, sec = 1500) => { const s: any = new (Sim as any)(42); s.advance(60); s.inject(s.pickTarget(mode, { pod: '1' }), mode); s.advance(sec); return s; };
+const runPreset = (id: string, sec = 1500) => { const s: any = new (Sim as any)(42); s.advance(60); s.injectPreset((PRESETS as any[]).find((p) => p.id === id)); s.advance(sec); return s; };
 const pctIn = (text: string, re: RegExp) => { const m = re.exec(text); if (!m) throw new Error(`没有找到 ${re}：${text}`); return +m[1]; };
 
 describe('UPS 故障故事线', () => {
-  const sim = run('UPS-hard'), steps = buildSteps(sim), at = (i: number) => steps[i].t - sim.ep.start;
+  const sim = runPreset('ups_maint'), steps = buildSteps(sim), at = (i: number) => steps[i].t - sim.ep.start;
   const [, , cap, slow, judge, mig, ckpt, result] = steps;
 
   it('八步：故障 → 接管 → 功率封顶 → 训练变慢 → 聚类判定 → 倒换 → CKPT 回滚 → 恢复', () => {
-    expect(steps.map((s) => s.title.replace(/^POD-1 UPS-A：/, ''))).toEqual(['UPS 并机系统故障', '另一路 UPS 接管', '功率封顶，NPU 降频', '训练变慢', '聚类判定：整体同步降频', '任务倒换到热备超节点', 'CKPT 回滚', '业务恢复']);
+    expect(steps.map((s) => s.title.replace(/^超节点 1-1 UPS-A：/, ''))).toEqual(['UPS 并机系统故障', '另一路 UPS 接管', '功率封顶，NPU 降频', '训练变慢', '聚类判定：整体同步降频', '任务倒换到热备超节点', 'CKPT 回滚', '业务恢复']);
   });
 
   it('时间：约 4 秒下发限频，持续 30 秒后判定并倒换', () => {
@@ -35,8 +38,8 @@ describe('UPS 故障故事线', () => {
     expect(s.t[s.k - 1]).toBeCloseTo(judge.t, 3); expect(s.t[0]).toBeCloseTo(judge.t - 38, 3);
     // 聚类的输入就是最新一次采样
     for (const i of [0, 511, 1023]) expect(c.now[i]).toBe(s.f[i * s.k + s.k - 1]);
-    // 每张卡：开头在 98.5% 以上，结尾在 68%～72%
-    for (let i = 0; i < s.n; i++) { expect(s.f[i * s.k]).toBeGreaterThan(0.985); expect(s.f[i * s.k + s.k - 1]).toBeGreaterThan(0.68); expect(s.f[i * s.k + s.k - 1]).toBeLessThan(0.72); }
+    // 每张卡：开头在 98.5% 以上，结尾在 64%～70%
+    for (let i = 0; i < s.n; i++) { expect(s.f[i * s.k]).toBeGreaterThan(0.985); expect(s.f[i * s.k + s.k - 1]).toBeGreaterThan(0.64); expect(s.f[i * s.k + s.k - 1]).toBeLessThan(0.70); }
     expect(c.drop.from).toBeGreaterThan(0.99); expect(c.drop.to).toBeCloseTo(c.groups[0].center, 6); expect(c.drop.within).toBeLessThan(2);
     expect(judge.desc).toMatch(/在 \d 秒之内从 100% 一起降下来/);
     expect(c.zero).toBe(sim.ep.start);
@@ -59,18 +62,18 @@ describe('UPS 故障故事线', () => {
     const total = result.t - judge.t; expect(total).toBeGreaterThan(300); expect(total).toBeLessThan(300 + 600 + 10);
   });
 
-  it('迁走一个任务后 POD-1 的功率封顶解除，写在倒换那一步的结果里', () => {
-    expect(mig.res).toContain('NPU 恢复满频'); expect(sim.pods['1'].capFreq).toBeGreaterThan(0.98);
+  it('迁走任务后超节点 1-1 的功率封顶解除，写在倒换那一步的结果里', () => {
+    expect(mig.res).toContain('NPU 恢复满频'); expect(sim.sns['1-1'].capFreq).toBeGreaterThan(0.98);
   });
 
   it('记录了画曲线用的阶段：降速 → 加载检查点 → 重算 → 正常', () => {
     const ph: number[] = sim.hist.data[`ph_${ckpt.comp}`], seq = ph.filter((v, i) => i === 0 || v !== ph[i - 1]);
     expect(seq.slice(-5)).toEqual([0, 1, 3, 4, 0]);
-    // 每个 step 的耗时：降速时约 1.4 秒，加载检查点期间没有 step（空值），重算时回到 1 秒
+    // 每个 step 的耗时：降速时约 1.5 秒，加载检查点期间没有 step（空值），重算时回到 1 秒
     const st: number[] = sim.hist.data[`stime_${ckpt.comp}`];
     expect(st.filter((_, i) => ph[i] === 3).every((v) => Number.isNaN(v))).toBe(true);
     const slowed = st.filter((_, i) => ph[i] === 1);   // 前面一小段还在往上涨，看稳定下来的后一半
-    for (const v of slowed.slice(slowed.length >> 1)) { expect(v).toBeGreaterThan(1.35); expect(v).toBeLessThan(1.5); }
+    for (const v of slowed.slice(slowed.length >> 1)) { expect(v).toBeGreaterThan(1.4); expect(v).toBeLessThan(1.58); }
     for (const v of st.filter((_, i) => ph[i] === 4)) { expect(v).toBeGreaterThan(0.98); expect(v).toBeLessThan(1.02); }
   });
 
@@ -85,5 +88,15 @@ describe('对照：一个节点亚健康', () => {
     const sim = run('NODE-slow', 20), sn = sim.sns['1-1'], c = sim.clusterOf(sn);
     expect(c.verdict).toBe('outliers'); expect(c.groups).toHaveLength(2); expect(c.groups[0].n).toBe(8); expect(c.groups[1].n).toBe(1016);
     expect(c.series.n).toBe(1024);
+  });
+});
+
+describe('对照：按图纸的容量，单独一路 UPS 故障业务无感', () => {
+  const sim = run('UPS-hard', 600), steps = buildSteps(sim);
+  it('三步：故障 → 另一路接管 → 业务无感；不触发功率封顶', () => {
+    expect(steps.map((s) => s.title.replace(/^超节点 1-1 UPS-A：/, ''))).toEqual(['UPS 并机系统故障', '另一路 UPS 接管', '业务无感']);
+    expect(steps[1].desc).toMatch(/负载率 \d+% → 7\d%/);
+    expect(sim.sns['1-1'].feeds).toBe(1); expect(sim.sns['1-1'].capFreq).toBe(1); expect(sim.sns['1-2'].feeds).toBe(2);
+    expect(sim.events.some((e: any) => e.mech === 'I-PCAP')).toBe(false);
   });
 });

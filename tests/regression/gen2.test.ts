@@ -14,10 +14,10 @@ const has = (sim: any, re: RegExp) => sim.events.some((e: any) => re.test(e.msg)
 describe('下一代设施的事件仿真', () => {
   it('默认是当前一代；切到下一代后部件换了名字，多了园区储能', () => {
     const a: any = new Sim(1), b: any = new Sim(1, { gen: 'gen2' });
-    expect(a.gen).toBe('gen1'); expect(a.comps.bess).toBeUndefined(); expect(a.comps.ups_1_A.name).toContain('UPS');
-    expect(b.comps.bess.name).toContain('储能'); expect(b.comps.ups_1_A.name).toContain('直流电源'); expect(b.comps.cdu_1_1.name).toContain('TMU'); expect(b.comps.ct_1_1.name).toContain('干冷器');
+    expect(a.gen).toBe('gen1'); expect(a.comps.bess).toBeUndefined(); expect(a.comps.ups_1_1_A.name).toContain('UPS');
+    expect(b.comps.bess.name).toContain('储能'); expect(b.comps.ups_1_1_A.name).toContain('直流电源'); expect(b.comps.cdu_1_1.name).toContain('TMU'); expect(b.comps.ct_1_1.name).toContain('干冷器');
     expect(b.pods['1'].chillers.every((c: any) => c.mode === 'standby')).toBe(true);   // 补冷冷机平时不开
-    b.setGen('gen1'); expect(b.comps.bess).toBeUndefined(); expect(b.comps.ups_1_A.name).toContain('UPS');
+    b.setGen('gen1'); expect(b.comps.bess).toBeUndefined(); expect(b.comps.ups_1_1_A.name).toContain('UPS');
   });
   it('市电中断：约 1 秒后储能带上负载，再由柴发接管，没有 POD 掉电', () => {
     const s = run('g2_utility');

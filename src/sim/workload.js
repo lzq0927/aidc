@@ -32,7 +32,7 @@ const ckptWords = (ck, r) => `检查点每 ${fmtReal(ck.real.every)}保存一次
 // 回滚丢掉的 step 数折成真实时间（一个保存间隔内按线性折算）
 const lostText = (lost, ck) => (lost > 0 ? `丢失 ${lost} step（约 ${fmtReal(Math.max(10, Math.round(((lost / STEP_RATE / ck.every) * ck.real.every) / 10) * 10))}的训练进度）` : '不丢进度');
 // 整个超节点为什么不可用
-const lossWhy = (pod, sn) => (pod.feeds === 0 ? `超节点 ${sn.id} 整个掉电` : sn.icUp === 0 ? `超节点 ${sn.id} 内部互联全部中断` : `超节点 ${sn.id} 的机柜全部下电`);
+const lossWhy = (_pod, sn) => (sn.feeds === 0 ? `超节点 ${sn.id} 整个掉电` : sn.icUp === 0 ? `超节点 ${sn.id} 内部互联全部中断` : `超节点 ${sn.id} 的机柜全部下电`);
 // 一个 POD 此刻的供电情况（倒换时说明目标所在的供电域是好的）
 const feedWords = (pod) => (pod.feeds < 2 ? '目前一路 UPS 供电' : pod.upss.some((u) => u.mode === 'battery') ? 'A、B 两路 UPS 都正常，此刻同样在锂电放电，等柴发并上后转回在线' : pod.upss.some((u) => u.mode === 'bypass') ? '目前有一路 UPS 在旁路供电' : 'A、B 两路 UPS 都正常');
 const pct = (v) => `${Math.round(v * 100)}%`;
@@ -438,7 +438,7 @@ export const workloadMethods = {
       } else {
         j.degr = cap < thr ? j.degr + dt : 0;
         if (j.degr > tDemo(MECH['D-DEGR'].real)) {
-          const capped = pod.capFreq < 0.98 && pod.feeds > 0;
+          const capped = cur.capFreq < 0.98 && cur.feeds > 0;
           if (j.prio >= 2 && this.on('I-PRIO')) {
             this.edge(`tol_${j.id}`, true, () => { this.hit('I-PRIO'); this.log('action', j.id, `调度策略：${j.name}（P${j.prio} 批处理）容忍降级，原地降频运行，不占用热备超节点`, { mech: 'I-PRIO', hide: true }); });
           } else if (!this.on('R-MIGRATE')) {
@@ -467,7 +467,7 @@ export const workloadMethods = {
                 // 检查点是按固定间隔周期保存的（ReMAP：每 10 分钟一次）。倒换不会临时加存，只能回到最近一次保存的进度，那之后的 step 要重算
                 this.moveJob(j, tgt); j.state = 'migrating'; j.timer = j.total = ck.restore; this.hit('R-MIGRATE', true);
                 const rb = this.ckptRollback(j, ck); link.from = j.from;
-                if (capped) pod.migKey = `R-MIGRATE|${j.id}`;
+                if (capped) cur.migKey = `R-MIGRATE|${j.id}`;
                 this.log('action', j.id, `任务倒换：停掉超节点 ${j.from} 上的 ${j.name}，在 POD-${this.sns[tgt].pod} 的热备超节点 ${tgt} 重新拉起${capped ? `。故障的 UPS 要等现场更换，限频短时间内解除不了，原地等不划算；POD-${this.sns[tgt].pod} 是另一个供电域，不受这次限频影响` : ''}`, { mech: 'R-MIGRATE', flow: 'done', ...link });
                 this.log('action', j.id, `CKPT 回滚：在超节点 ${tgt} 回到最近一次检查点。${ckptWords(ck, rb)}`, { mech: 'R-CKPT', flow: 'run', ...link });
               } else {
@@ -523,7 +523,7 @@ export const workloadMethods = {
         const link = { from: j.from, to: tgt }, rb = train ? this.ckptRollback(j, ck) : null;
         // 训练：任务直接在热备超节点上重新拉起（这一步是瞬时的），随后的 CKPT 回滚才花时间；推理：重建副本需要时间，切完流量才算完成
         this.log('action', j.id, train
-          ? `任务倒换：${this.pods[this.sns[j.from].pod].feeds === 0 ? `超节点 ${j.from} 已经掉电，停掉上面中断的 ${j.name}（P${j.prio}）` : `超节点 ${j.from} 不可用，停掉上面中断的 ${j.name}（P${j.prio}）`}，在 POD-${this.sns[tgt].pod} 的热备超节点 ${tgt} 重新拉起${this.pods[this.sns[j.from].pod].feeds === 0 && this.sns[tgt].pod !== this.sns[j.from].pod ? `。POD-${this.sns[tgt].pod} 是另一个供电域，${feedWords(this.pods[this.sns[tgt].pod])}` : ''}`
+          ? `任务倒换：${this.sns[j.from].feeds === 0 ? `超节点 ${j.from} 已经掉电，停掉上面中断的 ${j.name}（P${j.prio}）` : `超节点 ${j.from} 不可用，停掉上面中断的 ${j.name}（P${j.prio}）`}，在 POD-${this.sns[tgt].pod} 的热备超节点 ${tgt} 重新拉起${this.sns[j.from].feeds === 0 ? `。超节点 ${tgt} 有自己的变压器和 UPS，${feedWords(this.sns[tgt])}` : ''}`
           : `任务倒换：超节点 ${j.from} 不可用，${j.name}（P${j.prio}）在热备超节点 ${tgt} 重建副本并切换流量`, { mech: 'R-MIGRATE', flow: train ? 'done' : 'run', ...link });
         if (train) this.log('action', j.id, `CKPT 回滚：在超节点 ${tgt} 回到最近一次检查点。${ckptWords(ck, rb)}`, { mech: 'R-CKPT', flow: 'run', ...link });
       } else if (cap > 0.3) {
@@ -602,17 +602,17 @@ export const workloadMethods = {
     if (j.state === 'running' && j.thr < 0.9) {
       j.degT += dt;
       // 功率封顶还在往下压频率时先不报，等它稳住（最多等 6 秒），这样报出来的数和后面看到的一致
-      const settling = pod.capFreq < 0.98 && pod.feeds > 0 && !pod.capOK && j.degT < 6;
+      const settling = cur.capFreq < 0.98 && cur.feeds > 0 && !cur.capOK && j.degT < 6;
       if (j.degT > 1 && !settling && !j.degLogged) {
         j.degLogged = true;
         // 业务监控发现业务变慢（每个 POD 只把第一条记为"监控发现"，避免同一原因刷出一排）
         const seen = (this.ep.sla ||= new Set()), first = !seen.has(pod.id); seen.add(pod.id);
         if (first) this.hit('D-SLA', true);
-        const capped = pod.capFreq < 0.98 && pod.feeds > 0, k = j.speed > 0.05 ? (STEP_SEC / j.speed).toFixed(1) : '';
+        const capped = cur.capFreq < 0.98 && cur.feeds > 0, k = j.speed > 0.05 ? (STEP_SEC / j.speed).toFixed(1) : '';
         // 训练：NPU 降频 → 每个 step 的耗时变长 → 训练进度曲线的斜率变平
         this.log('impact', j.id, train && slowF < 1 ? `训练变慢：${j.name} 每个 step 的耗时变长：有 rank 掉队，同步训练全任务都在等它`
-          : train ? `训练变慢：${capped ? `NPU 被限频到 ${pct(pod.capFreq)}，` : ''}${j.name} 是同步训练，所有 rank 一起变慢：每个 step 的耗时从 ${STEP_SEC.toFixed(1)} 秒变成 ${k} 秒`
-            : `服务变慢：${j.name} 处理能力降到 ${pct(j.thr)}，时延上升${capped ? `。NPU 被限频到 ${pct(pod.capFreq)}` : ''}`, first ? { mech: 'D-SLA', title: train ? '训练变慢' : '服务变慢', cls: 'impact', sn: j.sn } : null);
+          : train ? `训练变慢：${capped ? `NPU 被限频到 ${pct(cur.capFreq)}，` : ''}${j.name} 是同步训练，所有 rank 一起变慢：每个 step 的耗时从 ${STEP_SEC.toFixed(1)} 秒变成 ${k} 秒`
+            : `服务变慢：${j.name} 处理能力降到 ${pct(j.thr)}，时延上升${capped ? `。NPU 被限频到 ${pct(cur.capFreq)}` : ''}`, first ? { mech: 'D-SLA', title: train ? '训练变慢' : '服务变慢', cls: 'impact', sn: j.sn } : null);
       }
     } else if (j.state === 'running' && j.thr >= 0.92) {
       if (j.degLogged) this.log('recover', j.id, train ? `${j.name} 训练速度恢复正常` : `${j.name} 服务恢复正常`);

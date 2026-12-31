@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ICS_PER_SN, UPS_CAP } from '../../sim/sim.js';
+import { ICS_PER_SN, UPS_CAP, UPS_PER_SIDE } from '../../sim/sim.js';
 import { CORES_PER_NPU } from '../../sim/workload.js';
 import { CAB_SCALE } from './common.js';
 import { gBox, gCyl, gCylZ, _m, _p, _qI, _s, _c, _c2, clamp01, smooth, pctS, C_FEED_A, C_FEED_B, C_RED, C_RETURN, C_SRC } from './common.js';
@@ -12,8 +12,9 @@ import { gBox, gCyl, gCylZ, _m, _p, _qI, _s, _c, _c2, clamp01, smooth, pctS, C_F
 export const INSIDE = { rack: 1, ic: 1, cdu: 1, ups: 1, sto: 1 };
 const NODE_Y = (n) => 0.46 + n * 0.235 + (n >= 4 ? 0.15 : 0);
 const SLED_OUT = 0.72;
-const UPS_MODE = { online: '在线（双变换）', battery: '锂电放电', bypass: '静态旁路（逆变器已关闭，无锂电后备）', unstable: '输出电压波动', fault: '故障隔离', dead: '输出中断' };
-const BAYS = [-2.5, 0, 2.5];
+const UPS_MODE = { online: '在线（双变换）', battery: '电池放电', bypass: '静态旁路（逆变器已关闭，无电池后备）', unstable: '输出电压波动', fault: '故障隔离', dead: '输出中断' };
+const BAYS = [-3, -1.5, 0, 1.5, 3];   // 一侧 5 台 600kVA UPS 并联（华为公开图纸），每台一个柜位
+const UPS_ROWS = 6;                  // 每台柜里画 6 层功率模块（层数是示意）
 
 // 折线上的流动粒子（设备内部的冷却液 / 电能流向）
 function makeFlow(tw, n, size) {
@@ -97,7 +98,7 @@ export const interiorMethods = {
       this.cyl(g, mat, 0.03, 0.14, x0 * 0.9, 2.56, -0.2, { seg: 8 });
       this.box(g, m.steel, 0.07, 0.08, 0.07, x0 * 0.9, 2.6, -0.2);
     }
-    const feeds = () => { const u = pod().upss; return `A 路${u[0].feedOK ? '正常' : '失电'} · B 路${u[1].feedOK ? '正常' : '失电'}`; };
+    const feeds = () => { const u = sn().upss; return `A 路${u[0].feedOK ? '正常' : '失电'} · B 路${u[1].feedOK ? '正常' : '失电'}`; };
     this.part(g, -0.18, 0.22, 0.3, 0.34, 0.3, 0.72, { name: '电源框 A', info: feeds });
     this.part(g, 0.18, 0.22, 0.3, 0.34, 0.3, 0.72, { name: '电源框 B', info: feeds });
     for (const [x, name] of [[-0.3, '液冷分水器（供水）'], [0.3, '液冷分水器（回水）']])
@@ -434,40 +435,40 @@ export const interiorMethods = {
     this.cduFlow = makeFlow(this, 64, 0.11); g.add(this.cduFlow);
   },
 
-  // ---------- UPS：输入开关 / 静态旁路 + 3 个电力模块柜 + 输出开关 ----------
+  // ---------- UPS：输入开关 / 静态旁路 + 5 台 600kVA UPS 柜并联 + 输出开关 ----------
+  // 一侧 5 台并联、每台配一个屋面电池柜取自华为公开图纸（强电第 16 页）；柜内的模块层数和布置是示意
   buildUps() {
     const g = (this.upsG = new THREE.Group()); g.visible = false;
     const m = this.m, sim = this.sim;
     const box = (...a) => this.box(g, ...a), cyl = (...a) => this.cyl(g, ...a);
     const cur = () => this.cab.v.comp;
     box(m.dark, 10, 0.1, 1.8, 0, 0, 0); box(m.light, 10, 0.06, 1.8, 0, 2.64, 0); box(m.light, 9.96, 2.54, 0.03, 0, 0.1, -0.88);
-    for (const x of [-5, -3.75, -1.25, 1.25, 3.75, 5]) box(m.light, 0.04, 2.54, 1.74, x, 0.1, 0);
+    for (const x of [-5, -3.75, -2.25, -0.75, 0.75, 2.25, 3.75, 5]) box(m.light, 0.04, 2.54, 1.74, x, 0.1, 0);
     box(m.cabGlass, 9.9, 2.5, 0.012, 0, 0.1, 0.89);
-    // 电力模块（每柜 2 列 × 5 层）
+    box(m.door, 8.8, 0.02, 0.56, 0, 2.785, 0); box(m.white, 0.06, 0.05, 0.62, 1.433, 2.785, 0);   // 柜顶负载条的底槽和 100% 刻度（外壳隐去后补上）
+    // 每台 UPS 柜：一列功率模块
     const slots = [];
-    for (const cx of BAYS) {
-      for (const sx of [-1, 1]) {
-        for (let r = 0; r < 5; r++) { slots.push([cx + sx * 0.57, 0.22 + r * 0.42, 0.18]); box(m.dark, 0.9, 0.035, 0.02, cx + sx * 0.57, 0.5 + r * 0.42, 0.74); }
-        cyl(m.dark, 0.3, 0.05, cx + sx * 0.57, 2.7, 0, { seg: 16 });
-      }
-      this.part(g, cx, 1.25, 0.1, 2.4, 2.3, 1.5, {
-        name: `电力模块柜 ${BAYS.indexOf(cx) + 1}（2.4 MW）`, info: () => { const u = cur(); return `${UPS_MODE[u.mode]} · 分担负载 ${(u.load / 3000).toFixed(2)} MW`; },
+    BAYS.forEach((cx, bi) => {
+      for (let r = 0; r < UPS_ROWS; r++) { slots.push([cx, 0.22 + r * 0.38, 0.18]); box(m.dark, 1.3, 0.03, 0.02, cx, 0.56 + r * 0.38, 0.74); }
+      cyl(m.dark, 0.3, 0.05, cx, 2.7, 0, { seg: 16 });
+      this.part(g, cx, 1.25, 0.1, 1.44, 2.3, 1.5, {
+        name: `UPS ${bi + 1}（600kVA）`, info: () => { const u = cur(); return `${UPS_PER_SIDE} 台并联中的一台 · ${UPS_MODE[u.mode]} · 分担负载 ${(u.load / UPS_PER_SIDE / 1000).toFixed(2)} MW（${pctS(u.load / UPS_CAP)}）`; },
       });
-    }
-    this.upsMod = new THREE.InstancedMesh(new THREE.BoxGeometry(1.02, 0.36, 1.12), new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.35, roughness: 0.55 }), slots.length);
+    });
+    this.upsMod = new THREE.InstancedMesh(new THREE.BoxGeometry(1.3, 0.32, 1.12), new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.35, roughness: 0.55 }), slots.length);
     this.upsLed = new THREE.InstancedMesh(new THREE.BoxGeometry(0.3, 0.045, 0.02), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), slots.length);
     slots.forEach((q, i) => {
-      _m.makeTranslation(q[0], q[1] + 0.18, q[2]); this.upsMod.setMatrixAt(i, _m); this.upsMod.setColorAt(i, _c.setHex(0xb9c1c9));
-      _m.makeTranslation(q[0] - 0.28, q[1] + 0.18, q[2] + 0.57); this.upsLed.setMatrixAt(i, _m); this.upsLed.setColorAt(i, _c.setHex(0x35b56a));
+      _m.makeTranslation(q[0], q[1] + 0.16, q[2]); this.upsMod.setMatrixAt(i, _m); this.upsMod.setColorAt(i, _c.setHex(0xb9c1c9));
+      _m.makeTranslation(q[0] - 0.4, q[1] + 0.16, q[2] + 0.57); this.upsLed.setMatrixAt(i, _m); this.upsLed.setColorAt(i, _c.setHex(0x35b56a));
     });
     this.upsMod.frustumCulled = this.upsLed.frustumCulled = false; g.add(this.upsMod, this.upsLed);
-    // 每个电力模块的面板：进风格栅、两只拉手、铭牌；柜间立柱和底部线槽
+    // 每个功率模块的面板：进风格栅、两只拉手、铭牌；底部线槽
     for (const q of slots) {
-      for (let k = 0; k < 5; k++) box(m.dark, 0.5, 0.018, 0.012, q[0] + 0.2, q[1] + 0.07 + k * 0.05, q[2] + 0.562);
-      for (const dx of [-0.46, 0.46]) box(m.alu, 0.025, 0.2, 0.04, q[0] + dx, q[1] + 0.08, q[2] + 0.57);
-      box(m.alu, 0.2, 0.05, 0.008, q[0] - 0.28, q[1] + 0.07, q[2] + 0.562);
+      for (let k = 0; k < 4; k++) box(m.dark, 0.6, 0.018, 0.012, q[0] + 0.25, q[1] + 0.06 + k * 0.05, q[2] + 0.562);
+      for (const dx of [-0.6, 0.6]) box(m.alu, 0.025, 0.2, 0.04, q[0] + dx, q[1] + 0.06, q[2] + 0.57);
+      box(m.alu, 0.2, 0.05, 0.008, q[0] - 0.4, q[1] + 0.05, q[2] + 0.562);
     }
-    for (const cx of BAYS) { box(m.steel, 0.05, 2.5, 0.05, cx, 0.1, 0.8); box(m.plastic, 2.3, 0.1, 0.12, cx, 0.1, -0.78); for (const sx of [-1, 1]) for (let k = 0; k < 3; k++) cyl(m.plastic, 0.035, 0.5, cx + sx * (0.3 + k * 0.09), 2.2, -0.8, { seg: 8 }); }
+    for (const cx of BAYS) { box(m.plastic, 1.36, 0.1, 0.12, cx, 0.1, -0.78); for (let k = 0; k < 3; k++) cyl(m.plastic, 0.035, 0.5, cx - 0.09 + k * 0.09, 2.2, -0.8, { seg: 8 }); }
     // 输入柜：框架断路器、静态旁路的可控硅散热器；输出柜：框架断路器、出线铜排
     for (const x of [-4.375, 4.375]) {
       box(m.plastic, 0.5, 0.5, 0.3, x, 1.48, 0.46); box(m.light, 0.3, 0.2, 0.02, x, 1.72, 0.615); box(m.alu, 0.9, 0.04, 0.04, x, 1.4, 0.3); box(m.alu, 0.9, 0.04, 0.04, x, 2.06, 0.3);
@@ -481,13 +482,13 @@ export const interiorMethods = {
       box(m.dark, 0.72, 0.56, 0.42, x, 1.45, 0.4);
       const h = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.3, 0.06), new THREE.MeshBasicMaterial({ color: 0x35b56a, toneMapped: false })); h.position.set(x, 1.73, 0.63); g.add(h); return h;
     });
-    this.part(g, -4.375, 1.25, 0.1, 1.2, 2.3, 1.5, { name: '输入开关 / 静态旁路', info: () => (sim.pods[cur().pod].txs[cur().side].live ? '市电输入正常' : '输入中断') });
+    this.part(g, -4.375, 1.25, 0.1, 1.2, 2.3, 1.5, { name: '输入开关 / 静态旁路', info: () => (sim.sns[cur().sn].txs[cur().side].live ? '市电输入正常' : '输入中断') });
     this.part(g, 4.375, 1.25, 0.1, 1.2, 2.3, 1.5, { name: '输出开关', info: () => { const md = cur().mode; return md === 'fault' ? '保护跳闸：故障 UPS 已隔离' : md === 'dead' ? '无输出' : md === 'unstable' ? '输出电压波动，保护即将动作' : `合闸 · ${cur().volt.toFixed(0)} V`; } });
-    // 铜排：交流输入 / 直流（接屋面锂电）/ 交流输出
+    // 铜排：交流输入 / 直流（接屋面电池间的电池柜）/ 交流输出
     box(m.copper, 7.6, 0.07, 0.03, -0.6, 2.4, -0.7); box(m.copper, 7.6, 0.07, 0.03, 0.6, 2.0, -0.5); box(m.cabBat, 5.7, 0.07, 0.03, 0, 2.2, -0.6); box(m.cabBat, 0.08, 0.55, 0.03, 0, 2.2, -0.6);
-    for (const cx of BAYS) for (const [dx, y, z] of [[-0.57, 2.4, -0.7], [0.57, 2.0, -0.5]]) box(m.copper, 0.05, 0.4, 0.03, cx + dx, y - 0.4, z);
+    for (const cx of BAYS) for (const [dx, y, z] of [[-0.4, 2.4, -0.7], [0.4, 2.0, -0.5]]) box(m.copper, 0.05, 0.4, 0.03, cx + dx, y - 0.4, z);
     box(m.copper, 0.05, 0.7, 0.03, -4.375, 1.73, -0.7); box(m.copper, 0.05, 0.3, 0.03, 4.375, 1.73, -0.5);
-    this.part(g, 0, 2.2, -0.6, 5.7, 0.14, 0.1, { name: '直流母线（接屋面锂电）', info: () => `锂电 SOC ${pctS(cur().soc)}${cur().mode === 'battery' ? ' · 放电中' : ''}` });
+    this.part(g, 0, 2.2, -0.6, 5.7, 0.14, 0.1, { name: '直流母线（接屋面电池间）', info: () => `每台 UPS 一个电池柜 · 电池 SOC ${pctS(cur().soc)}${cur().mode === 'battery' ? ' · 放电中' : ''}` });
     this.upsPaths = {
       IN: [[-4.375, 1.75, -0.7], [-4.375, 2.43, -0.7], [3.2, 2.43, -0.7]],
       DC1: [[0, 2.9, -0.6], [0, 2.23, -0.6], [2.8, 2.23, -0.6]], DC2: [[0, 2.9, -0.6], [0, 2.23, -0.6], [-2.8, 2.23, -0.6]],
@@ -513,7 +514,12 @@ export const interiorMethods = {
         g = this.stoG; g.scale.set(...v.sc);
       } else if (v.kind === 'cdu') {
         g = this.cduG; g.scale.x = v.side; hide.push(...this.sim.sns[v.comp.sn].pumps.map((p) => this.vis[p.id]));
-      } else g = this.upsG;
+      } else {
+        g = this.upsG;
+        // 一个超节点的 A、B 两排 UPS 前后挨着（A 在前）：看 B 的内部时把前面的 A 下沉，让出视线
+        const front = this.vis[this.sim.sns[v.comp.sn].upss[0].id];
+        if (front && front !== v) others = [front];
+      }
       // 进到机柜里面时，把 2F 柜顶上方的冷却支管和配电小母线收起来，否则正好挡在镜头和机柜之间
       if (v.kind === 'rack' || v.kind === 'ic' || v.kind === 'sto') {
         const R = v.root;
@@ -561,7 +567,7 @@ export const interiorMethods = {
     const c = cb.v.comp, sim = this.sim, pod = sim.pods[c.pod];
     let t = '', st = 'warn';
     if (c.type === 'rack' || c.type === 'ic') {
-      const sn = sim.sns[c.sn], lost = pod.upss.filter((u) => !u.feedOK).map((u) => u.side);
+      const sn = sim.sns[c.sn], lost = sn.upss.filter((u) => !u.feedOK).map((u) => u.side);
       const ufs = c.type === 'rack' ? c.uf.filter((x) => !x.cleared && (x.mode.type === 'hard' || x.detected)) : [];
       if (c.fault) { t = c.type === 'rack' ? '整柜掉电' : '互联柜离线'; st = 'fault'; }
       else if (ufs.length) { const x = ufs[0]; t = `${this.sim.unitName(x.path).split(' / ').slice(1).join(' / ')}：${x.mode.name}`; st = x.mode.type === 'hard' ? 'fault' : 'warn'; }
@@ -672,7 +678,7 @@ export const interiorMethods = {
       this.icPort.instanceColor.needsUpdate = true;
     }
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    pod.upss.forEach((u, i) => this.cabPsu[i].material.color.setHex(u.feedOK ? (i ? C_FEED_B : C_FEED_A) : comp.powered ? C_RED : 0x30353c));
+    sn.upss.forEach((u, i) => this.cabPsu[i].material.color.setHex(u.feedOK ? (i ? C_FEED_B : C_FEED_A) : comp.powered ? C_RED : 0x30353c));
     // 冷却液：供水自下而上、回水自上而下，速度 = CDU 二次侧流量
     const fl = this.cabFlow, flow = sn.cdu.flow, on = flow > 0.08;
     fl.userData.off = ((fl.userData.off || 0) + dt * 0.9 * flow) % 1;
@@ -684,7 +690,7 @@ export const interiorMethods = {
     const c = this.cab.v.comp, pod = this.sim.pods[c.pod], T = this.time, busy = this.sim.jobs.some((j) => this.sim.sns[j.sn].pod === c.pod && (j.saving > 0 || (j.inc && j.inc.cur.mech === 'R-CKPT')));
     for (let i = 0; i < 288; i++) {
       if (c.fault) _c.setHex(0xe5383b).multiplyScalar(0.5 + 0.5 * Math.sin(T * 9) ** 2);
-      else if (pod.feeds === 0) _c.setHex(0x30353c);
+      else if (pod.feedsMax === 0) _c.setHex(0x30353c);   // 存储柜跟 POD 走：4 个超节点的供电单元全失电才掉电（和 sim 一致）
       else if (pod.stoState === 'degraded') _c.setHex(Math.sin(T * 9 + i * 1.7) > 0.2 ? 0xf5a020 : 0x35b56a);
       else _c.setHex(busy && Math.sin(T * 13 + i * 2.3) > 0.3 ? 0x16b2f2 : Math.sin(T * 3 + i * 0.9) > 0.92 ? 0x16b2f2 : 0x35b56a);
       this.stoLed.setColorAt(i, _c);
@@ -710,8 +716,8 @@ export const interiorMethods = {
 
   updateUps(dt) {
     const u = this.cab.v.comp, sim = this.sim, T = this.time, md = u.mode, fl = this.upsFlow, P = this.upsPaths;
-    const feed = u.side === 'A' ? C_FEED_A : C_FEED_B, inOK = sim.pods[u.pod].txs[u.side].live;
-    for (let i = 0; i < 30; i++) {
+    const feed = u.side === 'A' ? C_FEED_A : C_FEED_B, inOK = sim.sns[u.sn].txs[u.side].live;
+    for (let i = 0; i < BAYS.length * UPS_ROWS; i++) {
       if (md === 'online') _c.setHex(0x35b56a);
       else if (md === 'battery') _c.setHex(0xf5a020);
       else if (md === 'bypass') _c.setHex(0xe5383b).multiplyScalar(0.45);   // 逆变器关闭：功率模块不工作，电从旁路走

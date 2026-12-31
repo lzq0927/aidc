@@ -62,7 +62,7 @@ export const FAULT_MODES: FaultMode[] = [
   M('STORAGE-hard', 'storage', '检查点存储', 'sto', 'hard', '存储柜故障', 133.3, { symptom: '存储节点整柜离线', effect: '纠删码容忍 1 柜：保存和加载变慢；2 柜以上故障时检查点无法保存，也无法回滚' }),
   // ---------- 供电 ----------
   M('POWER-hard', 'power', '机柜（柜级供电 / 整柜）', 'rack', 'hard', '整柜掉电', 166.7, { persist: 'persistent', replay: false, process: false, elastic: false, symptom: '柜内电源框保护后掉电', effect: '整柜 64 个 rank 失联，任务暂停' }),
-  M('UPS-hard', 'power', 'UPS', 'ups', 'hard', 'UPS 并机系统故障', null, { symptom: '输出电压波动，随后保护跳闸隔离', effect: '本 POD 失去一路供电（2N → N）' }),
+  M('UPS-hard', 'power', 'UPS', 'ups', 'hard', 'UPS 并机系统故障', null, { symptom: '输出电压波动，随后保护跳闸隔离', effect: '这个超节点失去一路供电（2N → N）' }),
   M('UPSINV-hard', 'power', 'UPS', 'ups', 'hard', 'UPS 逆变器故障', null, { symptom: '逆变器保护关闭，UPS 在 10 毫秒内切到静态旁路，由输入电源直接供电；输入没有电时旁路也没有电，输出中断', effect: '输入有电时这一路不断电，只是失去锂电后备；锂电放电期间发生，这一路直接掉电' }),
   M('TX-hard', 'power', '变压器', 'tx', 'hard', '变压器故障跳闸', null, { symptom: '变压器保护跳闸', effect: '下游 UPS 输入中断' }),
   M('UTIL-hard', 'power', '市电 / 变电站', 'utility', 'hard', '市电中断', null, { symptom: '110kV 进线失压', effect: '全园区中压母线失电' }),
@@ -70,7 +70,7 @@ export const FAULT_MODES: FaultMode[] = [
   // ---------- 冷却 ----------
   M('CDU-hard', 'cooling', 'CDU', 'cdu', 'hard', 'CDU 整机故障', null, { symptom: '双泵失效，二次侧断流', effect: '所服务超节点的冷板失去冷却' }),
   M('PUMP-hard', 'cooling', 'CDU 循环泵', 'pump', 'hard', '循环泵故障停转', null, { symptom: '单泵停转', effect: '二次侧流量减半' }),
-  M('CHILLER-hard', 'cooling', '冷水机组', 'chiller', 'hard', '压缩机故障停机', null, { symptom: '冷机停机', effect: '本 POD 制冷量下降' }),
+  M('CHILLER-hard', 'cooling', '水力模块泵组（下一代：补冷冷机）', 'chiller', 'hard', '故障停机', null, { symptom: '这一组泵（或这台补冷冷机）停机', effect: '本 POD 制冷量下降' }),
   M('TOWER-hard', 'cooling', '冷却塔', 'tower', 'hard', '风机故障停机', null, { symptom: '冷却塔停机', effect: '本 POD 散热量下降' }),
   // ---------- 管理与软件 ----------
   M('MGMT-hard', 'mgmt', '管理面（管理柜）', 'mgmt', 'hard', '管理柜故障', 133.3, { symptom: '管理节点 / 管理交换离线', effect: '主备倒换；两柜都故障时调度和恢复编排不可用' }),
@@ -105,9 +105,9 @@ export const MECHANISMS: Mechanism[] = [
   R('P-OVL', 'protect', 'power', 'UPS 短时过载能力', '超过额定容量后还能短时运行：125% 以内 10 分钟，150% 以内 1 分钟，超时保护跳闸。这段时间留给功率封顶把负载降下来', { real: 60 }),
   R('P-GEN', 'protect', 'power', '柴发 N+1 自启动 + ATS', '市电失压后柴发自动启动并机（4 组，需 3 组），约 30 秒后 ATS 切到柴发。这 30 秒里全园区靠 UPS 锂电供电', { toggle: true }),
   R('P-PSU', 'protect', 'power', '机柜电源框 A/B 双输入', '柜内电源框同时接 A/B 两路，平时各带一半；一路失电时另一路无缝带起全部负载，那一路 UPS 的负载随之翻倍'),
-  R('C-STANDBY', 'protect', 'cooling', '冷机 / 冷却塔 N+1 自动投入', '每 POD 4 台冷机 3 用 1 备，运行机组故障时备机自动启动', { toggle: true }),
+  R('C-STANDBY', 'protect', 'cooling', '水泵 / 冷却塔备机自动投入', '每 POD 水力模块 3 组泵 2 用 1 备、4 台冷却塔 3 用 1 备，运行机组故障时备机自动启动（几用几备是假设）', { toggle: true }),
   R('C-PUMP', 'protect', 'cooling', 'CDU 双泵升速接管', '两台泵并联各 50%，一台停转时另一台升到 100%', { toggle: true }),
-  R('C-TES', 'protect', 'cooling', '蓄冷罐', '冷站短时失电期间放冷维持供水温度'),
+  R('C-TES', 'protect', 'cooling', '冷源接 UPS（下一代：蓄冷罐）', '当前一代的冷却塔、水泵、TMU 由冷源 UPS 供电，市电切换时不停；下一代靠蓄冷罐放冷维持供水温度'),
   R('N-OPT', 'protect', 'network', '光模块 2+2 保护倒换', '每柜 128 只 800G 出柜光模块，4 只一组（2+2）同时工作、互为备份；单只失效时流量切到同组其余光模块，业务不中断', { toggle: true, real: 0.05, src: 'ReMAP H-PROTECT' }),
   R('N-IC', 'protect', 'network', '互联柜多活', '每超节点 4 个互联柜、16 台互联设备组成 8 个平面同时转发；一个互联柜离线少 2 个平面，流量重分担到其余平面'),
   R('S-EC', 'protect', 'storage', '存储纠删码（容忍 1 柜）', '每 POD 4 个存储柜，任意 1 柜离线数据仍可读写'),

@@ -35,7 +35,7 @@ const CASES: [string, (sim: any) => void][] = [
  */
 export function faultRegression(repair: boolean) {
   describe(repair ? '故障回归 · 启用现场更换' : '故障回归 · 不启用现场更换', () => {
-    it('用例数 = 35 条故障模式 + 4 组组合', () => expect(CASES).toHaveLength(39));
+    it('用例数 = 35 条故障模式 + 5 组组合', () => expect(CASES).toHaveLength(40));
     it.each(CASES)('%s', (_name, inject) => {
       const { sim, summary } = runCase(inject, repair);
       // 讲解：第一步是故障，最后一步是结果；单条故障不超过 8 步（变压器故障多一段"UPS 转锂电"，9 步；启用现场更换再多一步）

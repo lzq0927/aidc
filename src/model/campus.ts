@@ -33,8 +33,8 @@ export const CAMPUS = {
   /** 每个组团的柴发：并机组数（5 用 1 备）、每组台数。6 个组团要 36 组；8 栋柴发楼每栋 5 组共 40 组，多出的 4 组是备用。
    *  事件仿真只覆盖 16 个 POD，对应其中 4 组（3 用 1 备）。 */
   gens: { sets: 6, perSet: 12 },
-  /** 每个 POD：冷机 / 冷却塔台数（3 用 1 备）、单台制冷量 kW、UPS 单路容量 kW（2N）。 */
-  pod: { chillers: 4, chillerKw: 3300, upsKw: 7200, cdus: 4 },
+  /** towers = 冷却塔；pumpSets = 水力模块里的泵组（没有冷机）；upsKw = 一个超节点单侧 UPS 的容量（5 台 600kVA）。按华为公开图纸，见 docs/design/14。chillers 是下一代补冷冷机的台数。 */
+  pod: { chillers: 4, towers: 4, pumpSets: 3, chillerKw: 3300, upsKw: 3000, upsPerSide: 5, cdus: 4 },
   /** 逐柜仿真的范围：1 号楼整栋（12 个 POD）+ 2 号楼南排（4 个 POD），共 16 个 POD。其余组团在 3D 里是同构的外观，不参与事件仿真。 */
   simulatedGroups: 1, simulatedPods: 16,
 } as const;
@@ -60,16 +60,20 @@ export function levels(c: typeof CAMPUS = CAMPUS): Level[] {
   return [
     { id: 'campus', name: '园区', per: 1, count: 1, cards: pods * cardsPod, itMw: pods * podMw, what: `${blds} 栋机房楼（3 排 × 4 栋）+ ${c.genBuildings} 栋柴发楼 + ${c.hv.stations} 座 220kV 变电站 + 运维中心` },
     { id: 'group', name: '组团', per: c.groups, count: c.groups, cards: c.buildingsPerGroup * c.podsPerBuilding * cardsPod, itMw: c.buildingsPerGroup * c.podsPerBuilding * podMw, what: `一座 110kV 降压站 + 中压配电，带 ${c.buildingsPerGroup} 栋机房楼；${c.gens.sets} 组柴发在园区南北两端的柴发楼里` },
-    { id: 'building', name: '机房楼', per: c.buildingsPerGroup, count: blds, cards: c.podsPerBuilding * cardsPod, itMw: c.podsPerBuilding * podMw, what: `实心方形楼，${c.podsPerBuilding} 个 POD 分南、中、北三排；四层：1F 冷源 / 2F IT / 3F 供电 / 屋面锂电和冷却塔` },
-    { id: 'pod', name: 'POD', per: c.podsPerBuilding, count: pods, cards: cardsPod, itMw: podMw, what: `10MW 级独立单元：${c.snPerPod} 个超节点 + 自己的 A / B 两路供电和一套冷源` },
+    { id: 'building', name: '机房楼', per: c.buildingsPerGroup, count: blds, cards: c.podsPerBuilding * cardsPod, itMw: c.podsPerBuilding * podMw, what: `实心方形楼，${c.podsPerBuilding} 个 POD 分南、中、北三排；四层：1F 水力模块 / 2F IT / 3F 供电 / 屋面电池间和冷却塔` },
+    { id: 'pod', name: 'POD', per: c.podsPerBuilding, count: pods, cards: cardsPod, itMw: podMw, what: `10MW 级独立单元：${c.snPerPod} 个超节点，每个超节点一个 A / B 供电单元；一套冷却塔和水力模块` },
     { id: 'sn', name: '超节点', per: c.snPerPod, count: pods * c.snPerPod, cards: cardsSn, itMw: snMw, what: `${c.cabsPerSn} 计算柜 + ${c.icabsPerSn} 互联柜，一台 CDU` },
     { id: 'cab', name: '计算柜', per: c.cabsPerSn, count: pods * c.snPerPod * c.cabsPerSn, cards: cardsCab, itMw: c.cabPeakKw / 1000, what: `${c.nodesPerCab} 个节点 × ${c.npusPerNode} 张 NPU，冷板液冷，A / B 双路` },
   ];
 }
 
-/** 园区级的供电和制冷容量核算（峰值口径）。 */
+/** 水力模块一组泵 + 板换能带的热量，kW。假设值（图纸上没有），和事件仿真里的 HM_CAP 一致：2 组带得动一个 POD。 */
+export const PUMP_SET_KW = 5000;
+
+/** 园区级的供电和制冷容量核算（峰值口径）。POD 以下按当前一代（华为公开图纸的结构）。 */
 export function capacity(c: typeof CAMPUS = CAMPUS) {
   const L = levels(c), it = L[0].itMw, total = it * c.pue, groupTotal = L[1].itMw * c.pue, podIt = L[3].itMw;
+  const snPeakKw = L[4].itMw * 1000, podTowerKw = (c.pod.towers - 1) * c.pod.chillerKw, podPumpKw = (c.pod.pumpSets - 1) * PUMP_SET_KW;
   const hvMva = c.hv.stations * c.hv.txPerStation * c.hv.txMva, hvN1 = c.hv.stations * (c.hv.txPerStation - 1) * c.hv.txMva;
   return {
     itMw: it, totalMw: total, hvMva, hvN1Mva: hvN1,
@@ -79,8 +83,10 @@ export function capacity(c: typeof CAMPUS = CAMPUS) {
     /** 降压站主变和柴发单机要多大才带得动一个组团（倒推值，不是选型）。 */
     stepDownMvaEach: groupTotal / 0.95 / (c.stepDown.tx - 1),
     genMwEach: groupTotal / ((c.gens.sets - 1) * c.gens.perSet),
-    podIt, podCoolKw: (c.pod.chillers - 1) * c.pod.chillerKw,
-    /** POD 峰值时单路 UPS 带不带得动全部负载（带不动就要功率封顶）。 */
-    upsSingleOk: c.pod.upsKw >= podIt * 1000,
+    podIt, snPeakKw,
+    /** POD 的散热能力：冷却塔 3 用 1 备、水力模块泵组 2 用 1 备，两者取小（几用几备和泵组容量是假设；没有冷机）。 */
+    podTowerKw, podPumpKw, podCoolKw: Math.min(podTowerKw, podPumpKw),
+    /** 一个超节点峰值时，它的供电单元只剩一侧 UPS 带不带得动（带不动就要功率封顶）。 */
+    upsSingleOk: c.pod.upsKw >= snPeakKw,
   };
 }

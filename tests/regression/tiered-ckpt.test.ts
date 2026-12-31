@@ -42,7 +42,7 @@ describe('检查点分层保存', () => {
   it('集群劣化倒换（内存没丢）：没落盘完的那一份照常算数', () => {
     const s = make(true), j = s.jobs[0];
     for (let n = 0; !j.pend && n < 2000; n++) s.advance(1);
-    const pend = j.pend.step; s.advance(2); s.inject('ups_1_A'); s.advance(3600);
+    const pend = j.pend.step; s.advance(2); s.inject('ups_1_1_A'); s.advance(3600);
     expect(s.events.map((e: any) => e.msg).join('\n')).not.toMatch(/作废/); expect(j.ckptStep).toBeGreaterThanOrEqual(pend);
   });
 });

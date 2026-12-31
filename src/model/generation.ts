@@ -1,5 +1,6 @@
-// 两代基础设施架构：现在仿真里的这一代（集中式 UPS + 冷机 / 冷却塔 + CDU），和调研出来的下一代（800V 直流 + 侧柜 + CBU / BBU，TMU + 空冷岛）。
-// 这里只有结构和取值，2D 的"两代架构"页从这里画图和算数。事件仿真和 3D 目前只实现了 gen1。
+// 两代基础设施架构：现在仿真里的这一代（每个超节点一个供电单元的 UPS + 冷却塔 / 水力模块 + CDU），和调研出来的下一代（800V 直流 + 侧柜 + CBU / BBU，TMU + 空冷岛）。
+// 当前一代的结构按华为公开的《3D数据中心概要设计图库》强电、暖通动力两册（读图记录见 docs/design/14）；图纸上没有的数（效率、备电时间、几用几备）是假设。
+// 这里只有结构和取值，2D 的"两代架构"页从这里画图和算数。
 // 每个取值都带可信度：reported = 公开报道里的说法（多为厂商或媒体口径，没有独立实测）；assumed = 本项目的假设或典型值。
 
 export type Conf = 'reported' | 'assumed';
@@ -16,25 +17,25 @@ export interface Generation {
 }
 
 export const GEN1: Generation = {
-  id: 'gen1', name: '当前一代', summary: '交流配电 + 集中式 UPS（2N）+ 屋面锂电；冷机 + 冷却塔 + CDU。事件仿真和 3D 实现的是这一代。',
+  id: 'gen1', name: '当前一代', summary: '交流配电，每个超节点一个供电单元（A、B 两侧各一台变压器 + 5 台 600kVA UPS，电池柜在屋面电池间）；冷却塔 + 水力模块（板换 + 泵）+ CDU，没有冷机和蓄冷罐。结构按华为公开图纸。',
   power: [
-    { id: 'tx', name: '变压器', where: '3F', out: '10kV → 0.4kV 交流', eff: 0.99, conf: 'assumed', note: '干式变压器的典型值' },
-    { id: 'ups', name: 'UPS（双变换）', where: '3F', out: '0.4kV 交流', eff: 0.965, conf: 'assumed', note: '在线双变换的典型值；这一级是下一代要拿掉的' },
-    { id: 'bus', name: '母线槽 + 小母线', where: '2F', out: '0.4kV 交流', eff: 0.995, conf: 'assumed', note: '低压大电流，铜用得多' },
+    { id: 'tx', name: '变压器', where: '3F', out: '10kV → 0.4kV 交流', eff: 0.99, conf: 'assumed', note: '图纸：每个供电单元 2 台 3150kVA。效率是干式变压器的典型值' },
+    { id: 'ups', name: 'UPS（双变换）', where: '3F', out: '0.4kV 交流', eff: 0.965, conf: 'assumed', note: '图纸：每侧 5 台 600kVA 并联。效率是在线双变换的典型值；这一级是下一代要拿掉的' },
+    { id: 'bus', name: '配电母线 + 小母线', where: '3F → 2F', out: '0.4kV 交流', eff: 0.995, conf: 'assumed', note: '图纸标 5000A 配电母线；低压大电流，铜用得多' },
     { id: 'psu', name: '柜内电源框', where: '机柜', out: '交流 → 50V 直流', eff: 0.97, conf: 'assumed', note: '整流 + 降压' },
   ],
   backup: [
-    { id: 'bat', name: '屋面锂电（经 UPS）', where: '屋面', from: 0, to: 300, conf: 'assumed', note: '市电失压后不间断顶上，撑到柴发并机带载' },
+    { id: 'bat', name: '屋面电池柜（经 UPS）', where: '屋面电池间', from: 0, to: 300, conf: 'assumed', note: '市电失压后不间断顶上，撑到柴发并机带载。图纸：每台 UPS 一个电池柜；备电时间图纸上没有，这里取 5 分钟（假设；事件仿真取的是 10 分钟）' },
     { id: 'gen', name: '柴发', where: '能源中轴', from: 30, to: Infinity, conf: 'assumed', note: '仿真里约 30 秒起机并机' },
   ],
   cooling: [
-    { id: 'ct', name: '冷却塔', where: '屋面', note: '开式或闭式，蒸发散热，耗水', conf: 'assumed' },
-    { id: 'ch', name: '冷水机组 + 一次泵', where: '1F', note: '4 台 3 用 1 备，全年开机', conf: 'assumed' },
-    { id: 'tank', name: '蓄冷罐', where: '1F', note: '冷机切换和市电中断期间顶上', conf: 'assumed' },
-    { id: 'cdu', name: 'CDU', where: '2F', note: '每个超节点一台，板换隔开一次侧和二次侧，双泵', conf: 'assumed' },
+    { id: 'ct', name: '冷却塔', where: '屋面', note: '蒸发散热，耗水。图纸上一栋楼的冷却塔按象限共用；这里摊到每个 POD 4 台、3 用 1 备（假设）', conf: 'assumed' },
+    { id: 'hm', name: '水力模块（板换 + 泵）', where: '1F', note: '没有冷机：冷却水经板换直接冷却一次侧，冷冻泵、冷却泵都在模块里。每个 POD 按 3 组泵 2 用 1 备（假设）', conf: 'assumed' },
+    { id: 'cups', name: '冷源 UPS', where: '位置没有核对', note: '冷却塔、水泵、CDU 接在它的输出上，中压失电时冷源不停。没有蓄冷罐；电池撑多久图纸上没有（事件仿真取 10 分钟，假设）', conf: 'assumed' },
+    { id: 'cdu', name: 'CDU', where: '2F', note: '板换隔开一次侧和二次侧，双泵。图纸上叫 TMU；这里每个超节点合成一台（假设）', conf: 'assumed' },
   ],
   rackKw: 140, supplyC: 18, coolingOverhead: 0.12, conf: { rackKw: 'assumed', supplyC: 'assumed', coolingOverhead: 'assumed' },
-  floors: { roof: '锂电集装箱 · 冷却塔', f3: '变压器 · UPS · 配电柜', f2: '超节点 · CDU', f1: '冷机 · 一次泵 · 蓄冷罐' },
+  floors: { roof: '电池间 · 冷却塔', f3: '每个超节点一套：变压器 × 2 · UPS（5 × 600kVA）× 2 · 配电母线', f2: '超节点 · CDU', f1: '水力模块（板换 · 冷冻泵 · 冷却泵），没有冷机和蓄冷罐' },
 };
 
 export const GEN2: Generation = {
@@ -103,7 +104,7 @@ export function backupRelay(g: Generation, o: { startFails?: number; bess?: bool
 }
 /** 空冷岛的取值（假设）：干冷器出水比室外高多少度、一次侧供回水温差、补冷冷机能带多大比例的负载。 */
 export const DRY = { approachK: 8, loopDK: 10, trimShare: 0.4 };
-/** 室外 ambient ℃ 时：要补冷多少、要降多少负载（占 IT 负载的比例）。当前一代冷机全年开机，这里不随气温降额（冷却塔受湿球温度的影响没有算）。 */
+/** 室外 ambient ℃ 时：要补冷多少、要降多少负载（占 IT 负载的比例）。当前一代没有冷机、靠冷却塔散热，这里不随气温降额（冷却塔受湿球温度的影响没有算）。 */
 export function heatDay(g: Generation, ambient: number, o: { trimOK?: boolean } = {}) {
   if (g.id === 'gen1') return { need: 0, trim: 0, derate: 0 };
   const need = Math.max(0, Math.min(1, (ambient + DRY.approachK - g.supplyC) / DRY.loopDK)), trim = o.trimOK === false ? 0 : Math.min(need, DRY.trimShare);

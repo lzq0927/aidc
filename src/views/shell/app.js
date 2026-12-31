@@ -1,5 +1,5 @@
 import './style.css';
-import { Sim, PRESETS, PRESETS_GEN2, PODS, BUILDINGS, SN_PER_POD, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, UPS_CAP, STATUS_TEXT } from '../../sim/sim.js';
+import { Sim, PRESETS, PRESETS_GEN2, PODS, BUILDINGS, SN_PER_POD, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, UPS_CAP, UPS_PER_SIDE, STATUS_TEXT } from '../../sim/sim.js';
 import { LAYERS, FTYPE, FAULT_MODES, MODE, MODE_OF_TYPE, MCLASS, MECHANISMS, MECH, fmtReal } from '../../data/library.ts';
 import { CAMPUS, capacity, levels } from '../../model/campus.ts';
 import { mountWorkbench } from '../workbench/Workbench.tsx';
@@ -63,10 +63,15 @@ function scaleInfo() {
     return [b.name, `${b.pods.length} 个 POD · ${n} 个超节点 · ${racks(n)} · ${cards(n)} · IT 负载 ${mw(p)} MW`];
   }
   const pod = sim.pods[v.pod];
-  if (v.level === 'pod') return [`POD-${v.pod}`, `10MW 级独立单元 · ${SN_PER_POD} 个超节点 · ${racks(SN_PER_POD)} · ${cards(SN_PER_POD)} · 4 存储柜 · ${mw(pod.power)} MW · 供电 ${['失电', 'N（单路）', '2N'][pod.feeds]} · 冷却 ${pod.coolRed}`];
+  if (v.level === 'pod') {
+    // 供电按超节点分（一个超节点一个供电单元，A、B 两侧）：列出几个超节点双路 / 单路 / 失电；冷源按 POD 共用
+    const n2 = pod.sns.filter((s) => s.feeds === 2).length, n1 = pod.sns.filter((s) => s.feeds === 1).length, n0 = pod.sns.length - n2 - n1;
+    const feed = n2 === pod.sns.length ? `${n2} 个供电单元都是 A、B 双路` : [n2 && `${n2} 个双路`, n1 && `${n1} 个单路`, n0 && `${n0} 个失电`].filter(Boolean).join('、');
+    return [`POD-${v.pod}`, `${SN_PER_POD} 个超节点 · ${racks(SN_PER_POD)} · ${cards(SN_PER_POD)} · 4 存储柜 · ${mw(pod.power)} MW · 供电按超节点分：${feed} · 冷却 ${pod.coolRed}`];
+  }
   if (v.level === 'sn') {
     const sn = sim.sns[v.sn], j = sim.jobs.find((x) => x.sn === v.sn);
-    return [`超节点 ${v.sn}`, `${racks(1)} · ${cards(1)} · ${mw(sn.power)} MW · ${j ? `承载 ${j.name}（${j.kind === 'train' ? `同步训练，${(NODES_PER_SN - sn.iso.size) * 8} rank` : `在线推理，${NODES_PER_SN - sn.iso.size} 组副本`}）` : '热备'}`];
+    return [`超节点 ${v.sn}`, `${racks(1)} · ${cards(1)} · ${mw(sn.power)} MW · 供电 ${['失电', '单路', 'A、B 双路'][sn.feeds]} · ${j ? `承载 ${j.name}（${j.kind === 'train' ? `同步训练，${(NODES_PER_SN - sn.iso.size) * 8} rank` : `在线推理，${NODES_PER_SN - sn.iso.size} 组副本`}）` : '热备'}`];
   }
   const c = sim.comps[v.rack];
   if (c.type === 'rack') {
@@ -76,7 +81,7 @@ function scaleInfo() {
   }
   if (c.type === 'ic') return [c.name, `4 台灵衢互联设备（L2）· 每台 128 个 800G 光口 · 承载 2 个平面 · ${c.power.toFixed(0)} kW · 连接本超节点 ${RACKS_PER_SN} 个计算柜`];
   if (c.type === 'cdu') return [c.name, `冷量分配单元 · 板式换热器 + 双泵（N+1）· 二次侧流量 ${pct(c.flow)}`];
-  if (c.type === 'ups') return [c.name, `3 × 2.4 MW 电力模块并机 · 负载 ${mw(c.load)} MW（${pct(c.load / UPS_CAP)}）· 屋面锂电备电`];
+  if (c.type === 'ups') return [c.name, `${UPS_PER_SIDE} 台 600kVA 并联（图纸）· 只带超节点 ${c.sn} · 负载 ${mw(c.load)} MW（${pct(c.load / UPS_CAP)}）· 每台配一个屋面电池柜，备电时间是假设`];
   if (c.type === 'sto') return [c.name, `12 个存储节点 × 24 块 NVMe 盘 · 存放检查点和数据集 · 本 POD 4 柜纠删码（容忍 1 柜）`];
   return [c.name, ''];
 }
@@ -348,7 +353,7 @@ twin.onAssets = (a) => {
   if (a.state === 'empty' && !a.problems.length) { box.textContent = '资产清单是空的，现在全部是代码生成的外形和贴图。'; return; }
   for (const u of a.used) { const d = el('div', '', ''); d.appendChild(el('b', '', u.what)); d.appendChild(document.createTextNode('：' + u.source)); box.appendChild(d); }
   for (const p of a.problems) box.appendChild(el('div', 'bad', '未换上 · ' + p));
-  box.appendChild(el('div', '', '设备（机柜、冷机、UPS…）和楼体仍是代码生成的外形，除非上面列出了对应的模型。'));
+  box.appendChild(el('div', '', '设备（机柜、水力模块、UPS…）和楼体仍是代码生成的外形，除非上面列出了对应的模型。'));
 };
 if (twin.assets.state !== 'loading') twin.onAssets(twin.assets);
 const setPaused = (p) => { paused = p; $('#btn-pause').textContent = p ? '继续' : '暂停'; };
@@ -369,7 +374,14 @@ const mk = (parent, cfg) => { const c = new Chart(typeof parent === 'string' ? $
 mk('#charts-global', { title: 'IT 负载', unit: 'MW', min: 0, max: 160, digits: 1, series: [{ key: 'it', label: '总功率' }] });
 
 const group = (title) => $('#charts-pod').appendChild(el('h5', '', title));
-const AB = (prefix) => (p) => ['A', 'B'].map((s) => ({ key: `${prefix}_ups_${p}_${s}`, label: `UPS-${s}` }));
+// UPS 曲线：供电按超节点分，一个 POD 有 4 个供电单元 × A、B 两侧 = 8 条线。传 POD 编号画 8 条（同一个超节点同色，B 侧虚线），传超节点编号（如 '1-2'）只画这个超节点的 A、B 两条
+const SN_COLORS = ['#2b7fd9', '#d98613', '#8a5cd6', '#2f9e5b'];
+const AB = (prefix) => (key) => {
+  const [p, k] = String(key).split('-');
+  if (k) return ['A', 'B'].map((s) => ({ key: `${prefix}_ups_${p}_${k}_${s}`, label: `UPS-${s}` }));
+  return Array.from({ length: SN_PER_POD }, (_, i) => ['A', 'B'].map((s) => ({ key: `${prefix}_ups_${p}_${i + 1}_${s}`, label: `${i + 1}${s}`, color: SN_COLORS[i % SN_COLORS.length], dash: s === 'B' }))).flat();
+};
+const upsScope = (key) => (String(key).includes('-') ? `超节点 ${key}` : `POD-${key}`);
 const SN = (prefix) => (p) => Array.from({ length: SN_PER_POD }, (_, i) => ({ key: `${prefix}_${p}-${i + 1}`, label: `${p}-${i + 1}` }));
 const podCharts = [];
 const addPod = (cfg, series) => podCharts.push({ chart: mk('#charts-pod', { ...cfg, series: series(curPod) }), series });
@@ -377,9 +389,9 @@ group('计算（按超节点）');
 addPod({ title: 'NPU 频率', unit: '% 额定', min: 0, max: 100 }, SN('freq'));
 addPod({ title: 'NPU 最高结温', unit: '°C', min: 30, max: 90, ref: { v: 85, label: '降频阈值 85°C' } }, SN('temp'));
 group('供电');
-addPod({ title: 'UPS 输出电压', unit: 'V', min: 0, max: 400 }, AB('v'));
+addPod({ title: 'UPS 输出电压（4 个超节点 × A/B）', unit: 'V', min: 0, max: 400 }, AB('v'));
 addPod({ title: 'UPS 负载率', unit: '%', min: 0, max: 100, ref: { v: 100, label: '额定容量' } }, AB('load'));
-addPod({ title: '锂电 SOC', unit: '%', min: 0, max: 100 }, AB('soc'));
+addPod({ title: GEN === 'gen2' ? 'BBU 电量' : '电池 SOC', unit: '%', min: 0, max: 100 }, AB('soc'));
 group('冷却');
 addPod({ title: '一次侧供水温度', unit: '°C', min: 20, max: 40, digits: 1 }, (p) => [{ key: 'tfws_' + p, label: '供水' }]);
 addPod({ title: 'CDU 二次侧流量', unit: '%', min: 0, max: 100 }, SN('flow'));
@@ -439,15 +451,15 @@ function chartIdOf(s) {
   if (job) return prog(job);
   if (s.cls === 'fault') {
     if (!c) return null;
-    if (['ups', 'tx', 'utility', 'gen', 'mv'].includes(c.type)) return 'volt:' + pp;
+    if (['ups', 'tx', 'utility', 'gen', 'mv'].includes(c.type)) return 'volt:' + (c.sn || pp);   // 变压器 / UPS 故障只看它所在超节点的 A、B 两条
     if (c.type === 'chiller' || c.type === 'tower') return 'tfws:' + pp;
     if (c.type === 'cdu' || c.type === 'pump') return 'flow:' + c.sn;
     if (c.type === 'rack') return prog(sim.jobs.find((x) => x.sn === c.sn || x.from === c.sn));
     return null;
   }
   switch (s.mech) {
-    case 'P-PSU': case 'P-OVL': return 'load:' + pp;
-    case 'P-2N': return 'soc:' + pp;
+    case 'P-PSU': case 'P-OVL': return 'load:' + ((c && c.sn) || s.sn || pp);
+    case 'P-2N': return 'soc:' + ((c && c.sn) || s.sn || pp);
     case 'P-GEN': return 'volt:' + p;
     case 'I-PCAP': return 'freq:' + c.sn;
     case 'C-STANDBY': case 'C-TES': return 'tfws:' + pp;
@@ -459,9 +471,9 @@ function chartIdOf(s) {
 function chartDef(id) {
   const [kind, key] = id.split(':'), job = sim.jobs.find((j) => j.id === key);
   switch (kind) {
-    case 'volt': return { title: `UPS 输出电压 · POD-${key}`, unit: 'V', min: 0, max: 400, series: AB('v')(key) };
-    case 'load': return { title: `UPS 负载率 · POD-${key}`, unit: '% 额定', min: 0, max: 100, ref: { v: 100, label: '额定容量' }, series: AB('load')(key) };
-    case 'soc': return { title: `锂电 SOC · POD-${key}`, unit: '%', min: 0, max: 100, series: AB('soc')(key) };
+    case 'volt': return { title: `UPS 输出电压 · ${upsScope(key)}`, unit: 'V', min: 0, max: 400, series: AB('v')(key) };
+    case 'load': return { title: `UPS 负载率 · ${upsScope(key)}`, unit: '% 额定', min: 0, max: 100, ref: { v: 100, label: '额定容量' }, series: AB('load')(key) };
+    case 'soc': return { title: `${GEN === 'gen2' ? 'BBU 电量' : '电池 SOC'} · ${upsScope(key)}`, unit: '%', min: 0, max: 100, series: AB('soc')(key) };
     case 'freq': return { title: `NPU 频率 · 超节点 ${key}`, unit: '% 额定', min: 0, max: 100, series: [{ key: 'freq_' + key, label: 'NPU 频率' }] };
     case 'tfws': return { title: `一次侧供水温度 · POD-${key}`, unit: '°C', min: 20, max: 40, digits: 1, series: [{ key: 'tfws_' + key, label: '供水' }] };
     case 'flow': return { title: `CDU 二次侧流量 · 超节点 ${key}`, unit: '%', min: 0, max: 100, series: [{ key: 'flow_' + key, label: '流量' }] };
@@ -509,7 +521,7 @@ function focusStep(s, force = false) {
   else if (c && c.type === 'rack') {
     if (view.level === 'rack' && view.rack === base) return;   // 已经在这个机柜内部
     key = `sn|${c.sn}`; go = () => twin.focusSn(c.sn);
-  } else if (c) { key = c.sn ? `sn|${c.sn}` : c.pod ? `fac|${c.pod}|${['ups', 'tx'].includes(c.type) ? 'power' : c.type}` : `campus|${c.type}`; go = () => twin.focus(comp); }
+  } else if (c) { key = c.layer === 'power' && c.sn ? `pwr|${c.sn}` : c.sn ? `sn|${c.sn}` : c.pod ? `fac|${c.pod}|${c.type}` : `campus|${c.type}`; go = () => twin.focus(comp); }   // 变压器 / UPS 挂在超节点下，但设备在 3F：同一个供电单元的连续几步不重复移动镜头
   if (!go || (!force && (!follow || key === focusKey))) return;
   focusKey = key; go();
 }

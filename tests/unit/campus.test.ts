@@ -1,7 +1,7 @@
 // 园区规模：各层级的数量和卡数自洽；达到 50 万卡、GW 级；220kV 主变在 N-1 下够用；和事件仿真里的取值一致。
 import { describe, expect, it } from 'vitest';
-import { CAMPUS, HV_SITES, capacity, groupOrigin, levels, DC_SITES, GEN_SITES } from '../../src/model/campus.ts';
-import { BUILDINGS, PODS, SN_PER_POD, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, N_GEN, N_CH, UPS_CAP } from '../../src/sim/sim.js';
+import { CAMPUS, HV_SITES, PUMP_SET_KW, capacity, groupOrigin, levels, DC_SITES, GEN_SITES } from '../../src/model/campus.ts';
+import { BUILDINGS, PODS, SN_PER_POD, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, N_GEN, N_CH, N_HM, UPS_CAP, UPS_PER_SIDE } from '../../src/sim/sim.js';
 
 describe('园区规模', () => {
   const L = levels(), by = Object.fromEntries(L.map((l) => [l.id, l]));
@@ -18,12 +18,15 @@ describe('园区规模', () => {
   it('逐柜仿真的那个组团和事件仿真里的取值一致', () => {
     expect(BUILDINGS.length).toBe(CAMPUS.buildingsPerGroup * CAMPUS.simulatedGroups); expect(PODS.length).toBe(CAMPUS.simulatedPods); expect(BUILDINGS[0].pods.length).toBe(CAMPUS.podsPerBuilding);
     expect(SN_PER_POD).toBe(CAMPUS.snPerPod); expect(RACKS_PER_SN).toBe(CAMPUS.cabsPerSn); expect(ICS_PER_SN).toBe(CAMPUS.icabsPerSn);
-    expect(NPU_PER_RACK).toBe(CAMPUS.nodesPerCab * CAMPUS.npusPerNode); expect(N_GEN).toBe(4);   // 仿真的 16 个 POD 对应 4 组柴发，园区每个组团（24 个 POD）是 6 组 expect(N_CH).toBe(CAMPUS.pod.chillers); expect(UPS_CAP).toBe(CAMPUS.pod.upsKw);
+    expect(NPU_PER_RACK).toBe(CAMPUS.nodesPerCab * CAMPUS.npusPerNode); expect(N_GEN).toBe(4);   // 仿真的 16 个 POD 对应 4 组柴发，园区每个组团（24 个 POD）是 6 组
+    expect(N_CH).toBe(CAMPUS.pod.towers); expect(N_CH).toBe(CAMPUS.pod.chillers); expect(N_HM).toBe(CAMPUS.pod.pumpSets);
+    expect(UPS_CAP).toBe(CAMPUS.pod.upsKw); expect(UPS_PER_SIDE).toBe(CAMPUS.pod.upsPerSide);
   });
-  it('容量核算：三座 220kV 站每站坏一台主变仍够用；POD 峰值超过单路 UPS（所以单路供电时要功率封顶）；冷机 3 台带得动', () => {
+  it('容量核算：三座 220kV 站每站坏一台主变仍够用；超节点峰值不超过单侧 UPS（剩一侧时不用功率封顶）；3 台冷却塔、2 组泵带得动一个 POD', () => {
     const c = capacity();
     expect(c.hvMva).toBe(2400); expect(c.hvOk).toBe(true);
-    expect(c.upsSingleOk).toBe(false);
+    expect(c.snPeakKw).toBe(2320); expect(CAMPUS.pod.upsKw).toBe(3000); expect(c.upsSingleOk).toBe(true);
+    expect(c.podTowerKw).toBe(3 * 3300); expect(c.podPumpKw).toBe(2 * PUMP_SET_KW); expect(c.podCoolKw).toBe(Math.min(9900, 10000));
     expect(c.podCoolKw).toBeGreaterThan(c.podIt * 1000);
   });
   it('总图：12 栋方形机房楼排 3 排 × 4 栋，南北两端各 4 栋长方形柴发楼，一共 20 栋；互不重叠，变电站在外面', () => {

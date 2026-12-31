@@ -155,7 +155,7 @@ export const siteMethods = {
     const L = Object.fromEntries(levels().map((l) => [l.id, l])), num = (n) => n.toLocaleString('en-US');
     const H = 22.2, LEN = B_HALF * 2, Z = HALF_D + 0.25;
     this.groupTags = [];
-    // 一排 POD 的外观：体块 + 立面分格 + 屋面的冷却塔（下一代是干冷器）和锂电集装箱。s = 1 正面朝南，-1 朝北
+    // 一排 POD 的外观：体块 + 立面分格 + 屋面的冷却塔和电池间（下一代是干冷器和锂电集装箱）。s = 1 正面朝南，-1 朝北
     const g2 = this.sim.gen === 'gen2';
     const rowLook = (bx, bz, s) => {
       const f = (dz) => bz + s * dz;
@@ -170,9 +170,15 @@ export const siteMethods = {
         box(sm.louver, 23, 3.6, 0.08, x - 1.2, y0 + 1.3, f(zf)); box(sm.dark, 2.4, 3.2, 0.1, x + 12.4, y0, f(zf));
         box(sm.glass, 25, 0.9, 0.08, x, y0 + 10.2, f(zf)); box(sm.louver, 15, 2.4, 0.08, x + 2, y0 + 15.8, f(zf)); box(sm.louver, 20, 2.2, 0.08, x, y0 + 16, f(-zf));
         const yr = FLOOR_Y[3];
-        if (g2) for (let i = 0; i < CAMPUS.pod.chillers; i++) { const tx = x + (i - 1.5) * 7; box(m.light, 5, 2.2, 5, tx, yr, f(4.5)); box(m.dark, 5.2, 0.3, 5.2, tx, yr, f(4.5)); for (const a of [-1.2, 1.2]) for (const b of [-1.2, 1.2]) cyl(m.steel, 1.0, 0.42, tx + a, yr + 2.2, f(4.5) + b, { seg: 10 }); }   // 下一代：干冷器（空冷岛）
-        else for (let i = 0; i < CAMPUS.pod.chillers; i++) { const tx = x + (i - 1.5) * 7; box(m.light, 5, 3.2, 5, tx, yr, f(4.5)); box(m.dark, 5.2, 0.35, 5.2, tx, yr, f(4.5)); cyl(m.steel, 1.8, 0.95, tx, yr + 3.2, f(4.5), { seg: 14 }); cyl(m.dark, 1.65, 0.06, tx, yr + 4.15, f(4.5), { seg: 14 }); }
-        for (const e of [-1, 1]) box(m.white, 12, 2.6, 2.4, x + e * 8, yr, f(-8));   // 屋面锂电集装箱
+        // 屋面冷却塔（下一代是干冷器），台数取 CAMPUS.pod.towers（当前一代没有冷机，不再按冷机台数画）
+        for (let i = 0; i < CAMPUS.pod.towers; i++) {
+          const tx = x + (i - (CAMPUS.pod.towers - 1) / 2) * 7;
+          if (g2) { box(m.light, 5, 2.2, 5, tx, yr, f(4.5)); box(m.dark, 5.2, 0.3, 5.2, tx, yr, f(4.5)); for (const a of [-1.2, 1.2]) for (const b of [-1.2, 1.2]) cyl(m.steel, 1.0, 0.42, tx + a, yr + 2.2, f(4.5) + b, { seg: 10 }); }
+          else { box(m.light, 5, 3.2, 5, tx, yr, f(4.5)); box(m.dark, 5.2, 0.35, 5.2, tx, yr, f(4.5)); cyl(m.steel, 1.8, 0.95, tx, yr + 3.2, f(4.5), { seg: 14 }); cyl(m.dark, 1.65, 0.06, tx, yr + 4.15, f(4.5), { seg: 14 }); }
+        }
+        // 下一代：屋面锂电集装箱（园区储能的电池）。当前一代：屋面电池间，两间小屋中间留管廊
+        if (g2) for (const e of [-1, 1]) box(m.white, 12, 2.6, 2.4, x + e * 8, yr, f(-8));
+        else for (const e of [-1, 1]) { box(m.white, 11.8, 3.0, 5.8, x + e * 7.6, yr, f(-8.3)); box(m.dark, 12.1, 0.12, 6.1, x + e * 7.6, yr + 3.0, f(-8.3)); }
         box(m.pipeCW, 21, 0.32, 0.32, x, yr + 0.5, f(0.95));
       }
     };
@@ -197,7 +203,7 @@ export const siteMethods = {
         const bx = gx + dx;
         rowLook(bx, gz + 54, 1); rowLook(bx, gz, 1); rowLook(bx, gz - 54, -1); corridors(bx, gz);
         const id = g * 2 + CAMPUS.dcX.indexOf(dx) + 1;
-        this.hint(S, `${id} 号楼`, `实心方形机房楼：南、中、北三排各 ${NPB} 个 POD，共 ${CAMPUS.podsPerBuilding} 个 POD · ${num(L.building.cards)} 张 NPU 卡 · 峰值 IT ${Math.round(L.building.itMw)} MW，屋面是冷却塔和锂电。和 1 号楼同构，只画了外观，不逐柜仿真`, bx, 0, gz, 134, 26, 132);
+        this.hint(S, `${id} 号楼`, `实心方形机房楼：南、中、北三排各 ${NPB} 个 POD，共 ${CAMPUS.podsPerBuilding} 个 POD · ${num(L.building.cards)} 张 NPU 卡 · 峰值 IT ${Math.round(L.building.itMw)} MW，屋面是${g2 ? '干冷器和储能电池' : '冷却塔和电池间'}。和 1 号楼同构，只画了外观，不逐柜仿真`, bx, 0, gz, 134, 26, 132);
         this.groupTags.push(this.tag(this.croot.g, 'bld-tag grp-tag', `<b>${id} 号楼</b><span>${num(L.building.cards)} 卡 · ${Math.round(L.building.itMw)} MW</span>`, bx, 44, gz));
       }
       // 组团西端：110kV 降压站、GIS 室、中压配电房
@@ -303,16 +309,16 @@ export const siteMethods = {
 
     (this.sim.gen === 'gen2'
       ? [['1F', '补冷冷机 · 蓄冷罐'], ['2F', '侧柜 CBU/BBU · TMU'], ['3F', '固态变压器 · 800V 直流'], ['屋面', '空冷岛 · 储能电池']]
-      : [['1F', '冷源'], ['2F', 'IT 机房'], ['3F', '供电'], ['屋面', '锂电 · 冷却塔']]).forEach(([t, s], f) => {
+      : [['1F', '水力模块'], ['2F', 'IT 机房 · CDU'], ['3F', '变压器 · UPS'], ['屋面', '冷却塔 · 电池间']]).forEach(([t, s], f) => {
       const tg = this.tag(R.g, 'layer-tag', `<b>${t}</b>${s}`, -B_HALF - 9, 0, HALF_D);
       tg.o.center.set(1, 0.5); tg.f = f; R.floorTags.push(tg);
     });
     this.bldTags[b.id] = this.tag(R.g, 'bld-tag', '<b></b><span></span>', 0, 40, 0, () => { this.onUser(); this.building(b.id); });
   },
 
-  // ---------- POD：四层堆叠的独立单元（10MW 级，4 个超节点）----------
+  // ---------- POD：四层堆叠的单元（4 个超节点）。供电按超节点分（一个超节点一个供电单元），冷源按 POD 共用 ----------
   buildPod(p, R) {
-    const sim = this.sim, c = sim.comps, m = this.m, pod = sim.pods[p], px = podLX(p);
+    const sim = this.sim, c = sim.comps, m = this.m, pod = sim.pods[p], px = podLX(p), g2 = sim.gen === 'gen2';
     const st = (f) => this.node(R, f, 'struct');
     const L = (pts) => pts.map(([x, y, z, f]) => [x + px, y, z, f]);
     const W = PITCH - 0.6, D = HALF_D * 2;
@@ -335,103 +341,145 @@ export const siteMethods = {
       }
     }
 
-    // ===== 供电：3F 变压器 + UPS(2N)，屋面锂电，A/B 母线槽下到 2F =====
-    const n2 = this.node(R, 2, 'power'), n1p = this.node(R, 1, 'power');
+    // ===== 供电：一个超节点一个供电单元（华为公开图纸，强电第 16 页）=====
+    // 3F 电力室按超节点分成四格，每格：靠外墙两台变压器 TX-A / TX-B（前后排），里侧前后两排 UPS（一排 = 一侧 5 台 600kVA 并联，仿真里是一个部件；A 在前、B 在后），
+    // 各自的母线穿楼板下到 2F 正下方那个超节点。屋面电池间里每侧一组电池柜。下一代同样按超节点分，外形换成固态变压器 / 直流电源，备电在 2F 侧柜
+    const n2 = this.node(R, 2, 'power'), n1p = this.node(R, 1, 'power'), n3p = this.node(R, 3, 'power');
+    const mvLive = () => ({ on: c.mv.live, speed: 1 });
     for (const [side, sx] of [['A', -1], ['B', 1]]) {
-      const tx = c[`tx_${p}_${side}`], u = c[`ups_${p}_${side}`], isA = side === 'A';
-      const col = isA ? C_FEED_A : C_FEED_B, mat = isA ? m.cabA : m.cabB;
-      this.equip(tx.id, R, 2, 'power', 'tx', px + sx * 10.5, -7.5);
-      this.equip(u.id, R, 2, 'power', 'ups', px + sx * 7, 2.5, 0, { face: 1 });
-      // UPS 负载条的底槽和 100% 刻度（负载条本身见 scene.js updateGauges）
-      const gx = px + sx * 7;
-      this.box(n2, m.door, 8.8, 0.02, 0.56, gx, 2.785, 2.5); this.box(n2, m.door, 8.8, 0.21, 0.02, gx, 2.265, 3.425);
-      this.box(n2, m.white, 0.06, 0.05, 0.62, gx + 1.433, 2.785, 2.5); this.box(n2, m.white, 0.06, 0.27, 0.035, gx + 1.433, 2.235, 3.43);
-      R.gauges.push({ u, x: gx, z: 2.5 });
-      // 当前一代：屋面锂电集装箱。下一代：备电下沉到 2F 机柜旁的侧柜（CBU + BBU），屋面不再有电池
-      // 下一代屋面仍有锂电集装箱：它是园区储能的电池（只画外观），机柜级的备电在侧柜里
-      if (this.sim.gen === 'gen2') { this.box(this.node(R, 3, 'power'), m.white, 12, 2.6, 2.4, px + sx * 8, 0, -8); this.equip(`bat_${p}_${side}`, R, 1, 'power', 'bbu', px + sx * 2.6, 0.9, 0, { face: 1 }); }
-      else this.equip(`bat_${p}_${side}`, R, 3, 'power', 'bat', px + sx * 8, -8);
-      // 园区中压干线（楼背面）→ 立管上 3F → 变压器
-      const X = sx * 13.6, ty = isA ? 0.15 : 0.32, tz = isA ? -13.2 : -13.9;
-      this.line(R, 'power', L([[X, ty, tz, 0], [X, ty, -11.3, 0], [X, 0.6, -11.3, 2], [X, 0.6, -7.5, 2], [sx * 12.3, 0.6, -7.5, 2]]),
-        { r: 0.13, mat, color: col, state: () => ({ on: c.mv.live, speed: 1 }) });
-      // 变压器 → UPS
-      this.line(R, 'power', L([[sx * 10.5, 0.5, -6.1, 2], [sx * 10.5, 0.5, 1.6, 2]]),
-        { mat, color: col, spacing: 0.7, state: () => ({ on: tx.live && (u.mode === 'online' || u.mode === 'bypass'), speed: 0.5 + u.load / UPS_CAP, dens: u.load / UPS_CAP }) });
-      // 屋面锂电 → UPS
-      this.line(R, 'power', L([[sx * 2, 0.5, -8, 3], [sx * 1.4, 0.5, -8, 3], [sx * 1.4, 0.6, -8, 2], [sx * 1.4, 0.6, 2.5, 2], [sx * 2, 0.6, 2.5, 2]]),
-        { mat: m.cabBat, color: 0xf5a020, state: () => ({ on: u.mode === 'battery', speed: 1.2 }) });
-      // UPS → 2F 母线槽（UPS 故障电压波动时闪烁红色）
-      const out = () => (u.mode === 'unstable'
-        ? { on: Math.sin(this.time * 38) > -0.2, speed: 0.4 + Math.random() * 2, color: C_RED }
-        : { on: u.feedOK, speed: 0.45 + u.load / UPS_CAP, dens: u.load / UPS_CAP });
-      const by = isA ? 3.75 : 4.05, bz = isA ? -2.6 : 2.6;
-      this.line(R, 'power', L([[sx * 12, 1.4, 2.5, 2], [sx * 13.4, 1.4, 2.5, 2], [sx * 13.4, by, 2.5, 1], [sx * 13.4, by, bz, 1], [-sx * 11, by, bz, 1]]),
-        { r: 0.115, mat, color: col, spacing: 1.05, state: out });
-      // 母线槽 → 各超节点的插接箱 → 每排机柜上方的配电小母线 → 每柜柜顶母排（粒子疏密 = 这一路的电流）
-      // A 路走每排靠通道一侧、B 路再往外 0.22 米，和柜后的冷却支管分开，哪一路给哪台柜供电一眼能看出来
-      for (const k in SN_POS) {
-        const [cx, cz] = SN_POS[k], x = cx + sx * 2.9, yb = CAB_H + 0.3 + (isA ? 0 : 0.17);
-        this.box(n1p, m.light, 0.5, 0.36, 0.5, px + x, by - 0.18, bz);   // 插接箱
+      // 园区中压干线（楼背面）→ 立管上 3F → 沿后墙的桥架，各台变压器从桥架上分支
+      const isA = side === 'A', col = isA ? C_FEED_A : C_FEED_B, mat = isA ? m.cabA : m.cabB;
+      const X = sx * 13.6, ty = isA ? 0.15 : 0.32, tz = isA ? -13.2 : -13.9, yT = isA ? 3.9 : 4.2, zT = isA ? -11.3 : -11.0;
+      this.line(R, 'power', L([[X, ty, tz, 0], [X, ty, zT, 0], [X, yT, zT, 2], [-sx * 11.2, yT, zT, 2]]), { r: 0.13, mat, color: col, state: mvLive });
+    }
+    if (!g2) {
+      // 屋面电池间：轻钢小屋，中间留一条管廊给冷却水立管。只画后墙、山墙和屋架，从前上方能看到里面的电池柜
+      for (const q of [-1, 1]) {
+        const bx = px + q * 7.6;
+        this.box(n3p, m.concrete, 11.8, 0.1, 5.8, bx, 0, -8.3);
+        this.box(n3p, m.white, 11.8, 2.9, 0.14, bx, 0.1, -11.1);
+        for (const e of [-1, 1]) this.box(n3p, m.white, 0.14, 2.9, 5.8, bx + e * 5.83, 0.1, -8.3);
+        for (let k = 0; k <= 4; k++) this.box(n3p, m.steel, 0.1, 0.1, 5.8, bx - 5.8 + k * 2.9, 3.0, -8.3);
+        for (const z of [-11.1, -5.5]) this.box(n3p, m.steel, 11.8, 0.1, 0.1, bx, 3.0, z);
+        for (const e of [-1, 0, 1]) this.box(n3p, m.steel, 0.1, 2.9, 0.1, bx + e * 5.83, 0.1, -5.5);
+      }
+      this.hint(n3p, '屋面电池间', `POD-${p} · 每台 UPS 配一个电池柜（图纸），这里一个超节点 A、B 两侧各一组 5 个。备电时间图纸上没有，仿真按满载约 10 分钟（假设）`, px, 3.0, -8.3, 27, 0.4, 5.8, p);
+    } else for (const e of [-1, 1]) this.box(n3p, m.white, 12, 2.6, 2.4, px + e * 8, 0, -8);   // 下一代：屋面的锂电集装箱是园区储能的电池（只画外观），机柜级的备电在 2F 侧柜里
+    for (const sn of pod.sns) {
+      const [cx, cz] = SN_POS[sn.k], q = Math.sign(cx), qx = q * 5.8, txx = q * 12.65;
+      for (const [side, s] of [['A', -1], ['B', 1]]) {
+        const tx = sn.txs[side], u = sn.upss[s < 0 ? 0 : 1], bat = c[`bat_${p}_${sn.k}_${side}`], isA = s < 0;
+        const col = isA ? C_FEED_A : C_FEED_B, mat = isA ? m.cabA : m.cabB;
+        const zTx = cz - s * 1.8, zU = cz + (isA ? 2.0 : -1.2), xl = qx + q * 4.4;   // xl：UPS 靠变压器那一端
+        this.equip(tx.id, R, 2, 'power', 'tx', px + txx, zTx);
+        // UPS 负载条（见 scene.js updateGauges）画在柜顶和正面；底槽和 100% 刻度在 KIND.ups 的外形里
+        R.gauges.push({ u, x: px + qx, z: zU, v: this.equip(u.id, R, 2, 'power', 'ups', px + qx, zU, 0, { face: 1 }) });
+        // 后墙中压桥架 → 这台变压器
+        const yT = isA ? 3.9 : 4.2, zT = isA ? -11.3 : -11.0;
+        this.line(R, 'power', L([[txx + q * 0.6, yT, zT, 2], [txx + q * 0.6, yT, zTx - 0.42, 2], [txx + q * 0.6, 2.9, zTx - 0.42, 2]]), { r: 0.07, mat, color: col, spacing: 1.6, state: mvLive });
+        // 变压器低压侧 → 架空母线 → 这一侧的 UPS
+        this.line(R, 'power', L([[txx - q * 0.6, 2.9, zTx + 0.42, 2], [txx - q * 0.6, 3.4, zTx + 0.42, 2], [xl, 3.4, zTx + 0.42, 2], [xl, 3.4, zU - 0.3, 2], [xl, 2.78, zU - 0.3, 2]]),
+          { r: 0.08, mat, color: col, spacing: 0.7, state: () => ({ on: tx.live && (u.mode === 'online' || u.mode === 'bypass'), speed: 0.5 + u.load / UPS_CAP, dens: u.load / UPS_CAP }) });
+        // UPS → 5000A 母线穿楼板下到 2F 这个超节点（UPS 故障电压波动时闪烁红色）
+        const out = () => (u.mode === 'unstable'
+          ? { on: Math.sin(this.time * 38) > -0.2, speed: 0.4 + Math.random() * 2, color: C_RED }
+          : { on: u.feedOK, speed: 0.45 + u.load / UPS_CAP, dens: u.load / UPS_CAP });
+        const x = cx + s * 2.9, by = isA ? 3.75 : 4.05, yb = CAB_H + 0.3 + (isA ? 0 : 0.17);
+        this.line(R, 'power', L([[x, 1.6, zU - 1.02, 2], [x, by, zU - 1.02, 1], [x, by, cz, 1]]), { r: 0.115, mat, color: col, spacing: 1.05, state: out });
+        // 2F：母线 → 插接箱 → 两排机柜上方的配电小母线 → 每柜柜顶母排（粒子疏密 = 这一路的电流）
+        // A 路走每排靠通道一侧、B 路再往外 0.22 米，和柜后的冷却支管分开，哪一路给哪台柜供电一眼能看出来
+        this.box(n1p, m.light, 0.5, 0.36, 0.5, px + x, by - 0.18, cz);   // 插接箱
         for (const [rz, face] of [[cz + ROW_Z, -1], [cz - ROW_Z, 1]]) {
           const zb = rz + face * (isA ? 0.3 : 0.52);
-          this.line(R, 'power', L([[x, by, bz, 1], [x, by, zb, 1], [x, yb, zb, 1], [cx - sx * 3.34, yb, zb, 1]]),
+          this.line(R, 'power', L([[x, by, cz, 1], [x, by, zb, 1], [x, yb, zb, 1], [cx - s * 3.34, yb, zb, 1]]),
             { r: 0.045, mat, color: col, spacing: 0.8, speed: 4, state: out });
           for (let i = 0; i < 10; i++) {   // 每柜一根下引线，落在柜顶 A / B 两条母排上
             const bx = px + cx + (i - 4.5) * RACK_PITCH + (isA ? -0.056 : 0.056) * face;
             this.seg(n1p, mat, bx, yb, zb, bx, CAB_H + 0.01, zb, 0.022);
           }
         }
+        if (g2) {
+          // 下一代：备电下沉到 2F 每排机柜列头的侧柜（CBU + BBU），一个超节点两台（A / B）。侧柜就是这一侧的 BBU 部件
+          const row = isA ? [cz + ROW_Z, -1] : [cz - ROW_Z, 1];
+          this.equip(bat.id, R, 1, 'power', 'bat', px + cx + q * (5 * RACK_PITCH + 0.5), row[0], 0, { face: row[1] });
+        } else {
+          // 当前一代：屋面电池间里这一侧的一组电池柜 → 电缆穿屋面板下到 3F → 架空到这一侧的 UPS
+          const bx = q * (cz > 0 ? 10.2 : 4.6), bz = isA ? -9.9 : -7.4, ux = qx - q * (isA ? 4.2 : 3.6);
+          this.equip(bat.id, R, 3, 'power', 'bat', px + bx, bz);
+          this.line(R, 'power', L([[bx, 0.4, bz - 0.6, 3], [bx, 3.65, bz - 0.6, 2], [ux, 3.65, bz - 0.6, 2], [ux, 3.65, zU - 0.3, 2], [ux, 2.78, zU - 0.3, 2]]),
+            { r: 0.06, mat: m.cabBat, color: 0xf5a020, state: () => ({ on: u.mode === 'battery', speed: 1.2 }) });
+        }
       }
-      // 低压配电柜
-      this.box(n2, m.light, 5, 2.4, 1.2, px + sx * 5.3, 0, -7.5);
-      for (const dx of [-1.5, -0.5, 0.5, 1.5]) this.box(n2, m.dark, 0.04, 2.1, 0.03, px + sx * 5.3 + dx, 0.15, -6.89);
-      this.box(n2, m.dark, 4.6, 0.06, 0.8, px + sx * 5.3, 2.4, -7.5);
-      this.hint(n2, `低压配电柜 ${side}`, `POD-${p} · ${side} 路 0.4kV 配电`, px + sx * 5.3, 0, -7.5, 5, 2.5, 1.3, p);
+      // 低压母联：两台变压器的低压母线之间（图纸标“电气联锁”）。仿真里没有单独建模
+      this.box(n2, m.light, 1.6, 2.3, 0.66, px + txx, 0, cz); this.box(n2, m.dark, 1.64, 0.08, 0.7, px + txx, 0, cz); this.box(n2, m.copper, 0.08, 0.08, 1.6, px + txx - q * 0.6, 2.5, cz);
+      for (const dx of [-0.4, 0.4]) this.box(n2, m.dark, 0.03, 2.0, 0.02, px + txx + dx, 0.15, cz + 0.335);
+      this.hint(n2, `超节点 ${sn.id} 低压母联`, 'TX-A、TX-B 低压母线之间的联络开关，图纸标“电气联锁”。仿真里没有单独建模', px + txx, 0, cz, 1.7, 2.4, 0.8, p);
     }
 
-    // ===== 冷却：1F 冷源（冷机 + 一次泵 + 分集水器）、屋面冷却塔、2F CDU 与末端 =====
+    // ===== 冷却：1F 冷源、屋面冷却塔、2F CDU 与末端 =====
+    // 当前一代（按华为公开图纸）：没有冷机和蓄冷罐。1F 水力模块间里 3 组泵（板换 + 冷冻泵 + 冷却泵的预制撬块），屋面 4 台冷却塔，两边都接集管，不是一对一。
+    // 下一代：4 台补冷冷机各配一台干冷器，另有蓄冷罐。
     // 从冷源到冷板的每一段都画出来、都接得上：
-    // 冷凝器 ↔ 冷却塔｜蒸发器 → 一次泵 → 分水器 → 立管 → CDU 一次侧 → 板换 → 二次泵 → 排上方主管 → 每柜支管 → 柜顶分水管 → 柜内分集水器 → 节点软管 → NPU 冷板
+    // 冷却塔 ↔ 冷却水集管 ↔ 板换（或冷凝器）｜板换（或蒸发器）→ 泵 → 分水器 → 立管 → CDU 一次侧 → 板换 → 二次泵 → 排上方主管 → 每柜支管 → 柜顶分水管 → 柜内分集水器 → 节点软管 → NPU 冷板
     const nc0 = this.node(R, 0, 'cooling'), nc1 = this.node(R, 1, 'cooling');
     const ZS = 1.25, ZR = 2.15, HY = 1.45;   // 分水器（供）/ 集水器（回）的 z 和轴心标高
     const cwm = { r: 0.16, matS: m.pipeCW, matR: m.pipeCW, colS: C_CW, colR: C_CW };
-    // 分水器 / 集水器：横贯 POD 的两根集管，冷机、一次泵、各超节点立管、蓄冷罐都接在它上面
+    // 分水器 / 集水器：横贯 POD 的两根集管，冷源、各超节点立管（下一代还有蓄冷罐）都接在它上面
     for (const [z, mat] of [[ZS, m.pipeS], [ZR, m.pipeR]]) {
       this.seg(nc0, mat, px - 12.9, HY, z, px + 12.9, HY, z, 0.3);
       for (const s of [-1, 1]) this.cyl(nc0, m.light, 0.31, 0.12, px + s * 13.0, HY, z, { rz: Math.PI / 2, seg: 14 });
     }
-    this.hint(nc0, '分水器 / 集水器', `POD-${p} · 一次侧冷冻水集管：上游接 4 台冷机和一次泵，下游接 4 个超节点的立管`, px, 0.95, (ZS + ZR) / 2, 26.4, 1.0, 1.9, p);
+    this.hint(nc0, '分水器 / 集水器', g2 ? `POD-${p} · 一次侧冷冻水集管：上游接 4 台补冷冷机和一次泵，下游接 4 个超节点的立管`
+      : `POD-${p} · 一次侧集管：上游接水力模块的 3 组泵，下游接 4 个超节点 CDU 的立管`, px, 0.95, (ZS + ZR) / 2, 26.4, 1.0, 1.9, p);
 
+    const nSrc = pod.chillers.length, srcX = (i) => (i - (nSrc - 1) / 2) * (g2 ? 7 : 8), twX = (i) => (i - (pod.towers.length - 1) / 2) * 7;
     pod.chillers.forEach((ch, i) => {
-      const ct = pod.towers[i], x = (i - 1.5) * 7, pmx = x - 1.9;
-      this.equip(ch.id, R, 0, 'cooling', 'chiller', px + x, -4.5);
-      this.equip(ct.id, R, 3, 'cooling', 'tower', px + x, 4.5);
+      const x = srcX(i), pmx = x - 1.9;
+      this.equip(ch.id, R, 0, 'cooling', g2 ? 'chiller' : 'hm', px + x, -4.5);
       const chOn = () => ({ on: ch.mode === 'running', speed: 1 });
-      // 冷却水（绿）：冷凝器筒体后端 ↔ 1F 冷却水集管（供回两根）
+      // 冷却水（绿）：冷凝器 / 板换后端 ↔ 1F 冷却水集管（供回两根）
       this.pipePair(R, L([[x - 0.62, 1.8, -7.7, 0], [x - 0.62, 1.8, -9.3, 0], [0, 1.8, -9.3, 0]]), { ...cwm, off: [0, 0, -0.6], supply: chOn });
-      // 屋面集管 ↔ 冷却塔进出水口
-      this.pipePair(R, L([[0, 0.5, 0.95, 3], [x, 0.5, 0.95, 3], [x, 0.5, 2.1, 3]]), { ...cwm, off: [0, 0, -0.55], supply: () => ({ on: ct.mode === 'running', speed: 1 }) });
-      // 冷冻水（蓝）：蒸发器出水 → 一次泵吸入口 → 泵出口 → 分水器
-      this.cyl(nc0, m.steel, 0.3, 0.78, px + pmx, 0, 0.1, { seg: 14 }); this.cyl(nc0, m.pumpBody, 0.22, 0.46, px + pmx, 0.78, 0.1, { seg: 14 });
-      this.line(R, 'cooling', L([[x - 0.62, 1.2, -1.3, 0], [x - 0.62, 1.2, -0.72, 0], [pmx, 1.2, -0.72, 0], [pmx, 0.62, -0.72, 0], [pmx, 0.62, 0.1, 0]]),
-        { r: 0.17, mat: m.pipeS, color: C_SUPPLY, state: chOn, speed: 6 });
-      this.line(R, 'cooling', L([[pmx, 1.1, 0.1, 0], [pmx, HY, 0.1, 0], [pmx, HY, ZS, 0]]), { r: 0.17, mat: m.pipeS, color: C_SUPPLY, state: chOn, speed: 6 });
-      // 冷冻水（橙）：集水器 → 蒸发器回水
-      this.line(R, 'cooling', L([[x + 0.62, HY, ZR, 0], [x + 0.62, 0.62, ZR, 0], [x + 0.62, 0.62, -0.72, 0], [x + 0.62, 1.2, -0.72, 0], [x + 0.62, 1.2, -1.3, 0]]),
+      if (g2) {
+        // 冷冻水（蓝）：蒸发器出水 → 一次泵吸入口 → 泵出口 → 分水器
+        this.cyl(nc0, m.steel, 0.3, 0.78, px + pmx, 0, 0.1, { seg: 14 }); this.cyl(nc0, m.pumpBody, 0.22, 0.46, px + pmx, 0.78, 0.1, { seg: 14 });
+        this.line(R, 'cooling', L([[x - 0.62, 1.2, -1.3, 0], [x - 0.62, 1.2, -0.72, 0], [pmx, 1.2, -0.72, 0], [pmx, 0.62, -0.72, 0], [pmx, 0.62, 0.1, 0]]),
+          { r: 0.17, mat: m.pipeS, color: C_SUPPLY, state: chOn, speed: 6 });
+        this.line(R, 'cooling', L([[pmx, 1.1, 0.1, 0], [pmx, HY, 0.1, 0], [pmx, HY, ZS, 0]]), { r: 0.17, mat: m.pipeS, color: C_SUPPLY, state: chOn, speed: 6 });
+        this.hint(nc0, `一次泵 ${i + 1}`, `POD-${p} · 冷冻水一次侧循环泵，与 ${i + 1} 号冷机串联`, px + pmx, 0, 0.1, 0.9, 1.3, 0.9, p);
+      } else {
+        // 供水（蓝）：撬块前端出口（泵在撬块里）→ 分水器
+        this.line(R, 'cooling', L([[x - 0.62, 1.2, -1.5, 0], [x - 0.62, 1.2, -0.5, 0], [x - 0.62, HY, -0.5, 0], [x - 0.62, HY, ZS, 0]]), { r: 0.17, mat: m.pipeS, color: C_SUPPLY, state: chOn, speed: 6 });
+      }
+      // 回水（橙）：集水器 → 蒸发器 / 板换
+      this.line(R, 'cooling', L([[x + 0.62, HY, ZR, 0], [x + 0.62, 0.62, ZR, 0], [x + 0.62, 0.62, -0.72, 0], [x + 0.62, 1.2, -0.72, 0], [x + 0.62, 1.2, g2 ? -1.3 : -1.5, 0]]),
         { r: 0.17, mat: m.pipeR, color: C_RETURN, state: chOn, speed: 6 });
-      for (const [zz, dx] of [[ZS, pmx], [ZR, x + 0.62]]) this.box(nc0, m.steel, 0.17, 0.2, 0.17, px + dx, HY - 0.42, zz);   // 接管上的关断阀
-      this.hint(nc0, `一次泵 ${i + 1}`, `POD-${p} · 冷冻水一次侧循环泵，与 ${i + 1} 号冷机串联`, px + pmx, 0, 0.1, 0.9, 1.3, 0.9, p);
+      for (const [zz, dx] of [[ZS, g2 ? pmx : x - 0.62], [ZR, x + 0.62]]) this.box(nc0, m.steel, 0.17, 0.2, 0.17, px + dx, HY - 0.42, zz);   // 接管上的关断阀
+    });
+    // 屋面：冷却塔（下一代是干冷器）接在屋面冷却水集管上
+    pod.towers.forEach((ct, i) => {
+      const x = twX(i);
+      this.equip(ct.id, R, 3, 'cooling', 'tower', px + x, 4.5);
+      this.pipePair(R, L([[0, 0.5, 0.95, 3], [x, 0.5, 0.95, 3], [x, 0.5, 2.1, 3]]), { ...cwm, off: [0, 0, -0.55], supply: () => ({ on: ct.mode === 'running', speed: 1 }) });
     });
     // 冷却水立管 1F ↔ 屋面（一上一下两根）
     this.pipePair(R, L([[0, 1.8, -9.3, 0], [0, 1.8, -10.7, 0], [0, 0.5, -10.7, 3], [0, 0.5, 0.95, 3]]),
       { ...cwm, r: 0.16, off: [-0.62, 0, 0], supply: () => ({ on: pod.nCH > 0 && pod.nCT > 0, speed: 1 }) });
-    // 蓄冷罐：接在一次侧集管上，冷站失电时放冷维持供水
-    this.cyl(nc0, m.white, 1.8, 5.4, px + 11.5, 0, 7.6, { seg: 20 }); this.cyl(nc0, m.light, 1.85, 0.5, px + 11.5, 5.4, 7.6, { rt: 0.3, seg: 20 });
-    this.hint(nc0, '蓄冷罐', `POD-${p} · 冷站失电时放冷维持供水`, px + 11.5, 0, 7.6, 3.8, 6, 3.8, p);
-    const tank = () => ({ on: pod.nCH === 0 && pod.tfws < 45, speed: 1 });
-    this.line(R, 'cooling', L([[10.7, 2.4, 5.9, 0], [10.7, HY, 5.9, 0], [10.7, HY, ZS, 0]]), { r: 0.12, mat: m.pipeS, color: C_SUPPLY, state: tank });
-    this.line(R, 'cooling', L([[10.1, HY, ZR, 0], [10.1, HY, 5.9, 0], [10.1, 2.4, 5.9, 0]]), { r: 0.12, mat: m.pipeR, color: C_RETURN, state: tank });
+    if (g2) {
+      // 蓄冷罐：接在一次侧集管上，冷站失电时放冷维持供水
+      this.cyl(nc0, m.white, 1.8, 5.4, px + 11.5, 0, 7.6, { seg: 20 }); this.cyl(nc0, m.light, 1.85, 0.5, px + 11.5, 5.4, 7.6, { rt: 0.3, seg: 20 });
+      this.hint(nc0, '蓄冷罐', `POD-${p} · 冷站失电时放冷维持供水`, px + 11.5, 0, 7.6, 3.8, 6, 3.8, p);
+      const tank = () => ({ on: pod.nCH === 0 && pod.tfws < 45, speed: 1 });
+      this.line(R, 'cooling', L([[10.7, 2.4, 5.9, 0], [10.7, HY, 5.9, 0], [10.7, HY, ZS, 0]]), { r: 0.12, mat: m.pipeS, color: C_SUPPLY, state: tank });
+      this.line(R, 'cooling', L([[10.1, HY, ZR, 0], [10.1, HY, 5.9, 0], [10.1, 2.4, 5.9, 0]]), { r: 0.12, mat: m.pipeR, color: C_RETURN, state: tank });
+    } else {
+      // 水力模块间的范围和冷源配电：地面一圈标线 + 一台冷源配电柜（冷却塔、水泵、CDU 接在冷源 UPS 的输出上；仿真里没有把冷源 UPS 建成部件）
+      for (const sz of [-8.0, -1.0]) this.box(nc0, m.line, 25.6, 0.02, 0.12, px, 0.06, sz);
+      for (const e of [-1, 1]) this.box(nc0, m.line, 0.12, 0.02, 7.0, px + e * 12.8, 0.06, -4.5);
+      this.hint(nc0, '水力模块间', `POD-${p} · 预制撬块：板式换热器 + 冷冻水泵 + 冷却水泵，一共 3 组（图纸）。按 2 用 1 备（假设，图纸上没有写几用几备）。没有冷机，也没有蓄冷罐`, px, 0, -4.5, 25.6, 0.3, 7.0, p);
+      this.box(nc0, m.light, 2.4, 2.2, 0.8, px + 11.4, 0, 8.6); this.box(nc0, m.dark, 2.44, 0.08, 0.84, px + 11.4, 0, 8.6);
+      for (const dx of [-0.6, 0, 0.6]) this.box(nc0, m.dark, 0.03, 1.9, 0.02, px + 11.4 + dx, 0.15, 9.01);
+      this.hint(nc0, '冷源配电柜', `POD-${p} · 冷却塔、水泵和 CDU 接在冷源 UPS 的输出上（图纸），中压失电后还能转一段时间（多久是假设）。仿真里冷源 UPS 没有单独建成部件`, px + 11.4, 0, 8.6, 2.5, 2.3, 0.9, p);
+    }
 
     for (const sn of pod.sns) {
       const [cx, cz] = SN_POS[sn.k], sx = Math.sign(cx), cdux = sx * 12.3, cdu = sn.cdu, zc = cz - 0.95;
@@ -476,8 +524,7 @@ export const siteMethods = {
       let ri = 0, ii = 0;
       for (const [row, rz, face] of [[0, cz + ROW_Z, -1], [1, cz - ROW_Z, 1]]) for (let i = 0; i < 10; i++) {
         const x = px + cx + (i - 4.5) * RACK_PITCH, ex = { sn: sn.id, row, col: i, face };
-        // 下一代：每排机柜的列头放一台侧柜（直流配电 + CBU + BBU），一个超节点两台（A / B）
-        if (this.sim.gen === 'gen2' && i === 0) { const sxs = Math.sign(cx) || 1, ex2 = px + cx + sxs * (5 * RACK_PITCH + 0.5); this.box(nk, m.cabA, 0.8, CAB_H, 1.34, ex2, 0, rz); this.box(nk, m.copper, 0.82, 0.12, 1.36, ex2, CAB_H - 0.3, rz); for (let q = 0; q < 6; q++) this.box(nk, m.dark, 0.66, 0.2, 0.02, ex2, 0.25 + q * 0.3, rz - face * 0.68); this.hint(nk, `超节点 ${sn.k} 侧柜（sidecar）`, '800V 直流进线、整流和配电，内置 CBU（超级电容，约 15 秒）和 BBU（锂电，约 3 分钟）。每排机柜列头一台，一个超节点两台（A / B）', ex2, 0, rz, 0.9, CAB_H, 1.4, p); }
+        // 下一代每排机柜列头的侧柜（直流配电 + CBU + BBU）是 bat 部件，在上面供电那一段里放
         if (i === 4 || i === 5) this.equip(sn.ics[ii++].id, R, 1, 'compute', 'ic', x, rz, 0, ex);
         else this.equip(sn.racks[ri++].id, R, 1, 'compute', 'rack', x, rz, 0, ex);
       }
@@ -489,7 +536,7 @@ export const siteMethods = {
       this.snTags[sn.id] = this.tag(nb, 'sn-tag', '<b></b><span></span>', px + cx, CAB_H + 1.1 + (sn.k > 2 ? 2.6 : 0), cz, () => { this.onUser(); this.focusSn(sn.id); });
       this.snTags[sn.id].cz = cz;
     }
-    // 整个 POD 共同的状态（功率封顶 / 失电）只标一次，放在 IT 机房中央
+    // 整个 POD 共同的状态（4 个超节点都功率封顶 / 都失电）只标一次，放在 IT 机房中央；只有个别超节点出事时由超节点自己的标签说明
     (this.podNotes ||= {})[p] = this.tag(nb, 'sn-tag', '<b></b><span></span>', px, 4.6, 0);
 
     // ===== 存储与管理：POD 中央横向通道，4 个存储柜（纠删码）+ 2 个管理柜（主备）=====

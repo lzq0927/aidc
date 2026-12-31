@@ -1,6 +1,6 @@
 // 3D 数字孪生场景：露天园区 → 机房楼（逐柜仿真 2 栋，每栋南北两翼）→ POD（每翼 4 个）→ 超节点（每 POD 4 个）→ 机柜 / 设备内部
 // 本文件是场景核心（渲染、合批、交互、镜头、标注）；园区与建筑见 site.js，设备内部见 interior.js，公共常量见 common.js。
-// 楼层分工参考华为「3D 数据中心」：1F 冷源、2F IT、3F 供电、屋面 锂电 + 冷却塔。
+// 楼层分工参考华为「3D 数据中心」公开图纸：1F 水力模块、2F IT、3F 变压器 + UPS、屋面 冷却塔 + 电池间。
 // 外观模式看到真实楼体；进入某栋楼后外墙隐去、楼层竖向拉开；逐级点击下钻，镜头慢速环绕推进到机柜内部。
 // 同类设备用 InstancedMesh 实例化渲染（1280 个机柜只占几个 draw call），状态用逐实例颜色表达。
 import * as THREE from 'three';
@@ -411,7 +411,7 @@ export class Twin {
     return { el, o };
   }
 
-  // 悬停说明：不能点选的固定设施（蓄冷罐、储油罐、运维中心…）悬停时也能看到名称；y 为底面标高
+  // 悬停说明：不能点选的固定设施（电池间、储油罐、运维中心…）悬停时也能看到名称；y 为底面标高
   hint(parent, name, desc, x, y, z, w, h, d, pod = null) {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this.m.proxy);
     mesh.position.set(x, y + h / 2, z); mesh.userData.site = { name, desc, pod }; parent.add(mesh); this.siteHits.push(mesh);
@@ -731,11 +731,11 @@ export class Twin {
     let target, dist, dir;
     if (k === 'cdu') { target = this.wT(R, v.x, 1.25, v.z, 1); dist = 7.2; dir = new THREE.Vector3(0.5 * v.side, 0.32, 0.8); }
     else if (k === 'sto') { target = this.wT(R, v.x, 1.32, v.z, 1); dist = 5.6; dir = new THREE.Vector3(0.42, 0.3, 0.86); }
-    else if (k === 'ups') { target = this.wT(R, v.x, 1.4, v.z, 2); dist = Math.max(11, this.fit(12.5, 5)); dir = new THREE.Vector3(0.28 * Math.sign(v.x - podLX(v.pod)), 0.3, 0.92); }
+    else if (k === 'ups') { target = this.wT(R, v.x, 1.4, v.z, 2); dist = Math.max(11, this.fit(12.5, 5)); dir = new THREE.Vector3(0.28 * Math.sign(v.x - podLX(v.pod)), 0.42, 0.92); }   // 一个超节点的 A、B 两排 UPS 前后挨着，镜头抬高一点，不被前排挡住
     else { target = this.wT(R, v.x, 1.32, v.z, 1); dist = 6.3; dir = new THREE.Vector3(0.44 * v.face, 0.3, 0.85 * v.face); }
     this.cab.exit = dist * 2.6;
     this.go(target, dist, this.dirOf(R, dir.normalize()), 2.8);
-    this.setView({ level: 'rack', bld: R.id, pod: v.pod, sn: v.sn || v.comp.sn || null, rack: id, node: null });
+    this.setView({ level: 'rack', bld: R.id, pod: v.pod, sn: k === 'ups' ? null : v.sn || v.comp.sn || null, rack: id, node: null });   // UPS 在 3F 电力室，返回时回到 POD，不回 2F 的超节点
   }
 
   // 返回上一级（节点被抽出时先推回）
@@ -782,8 +782,9 @@ export class Twin {
       if (this.view.level !== 'campus') { this.setActive(null); this.setView({ level: 'campus', bld: null, pod: null, sn: null, rack: null }); }
       return;
     }
+    // 变压器、UPS、电池柜现在也挂在超节点下面（comp.sn），但设备在 3F / 屋面（下一代的侧柜在 2F 超节点旁），镜头去设备所在的位置
     const sn = v.sn || v.comp.sn;
-    if (sn) { this.focusSn(sn); return; }
+    if (sn && !(v.comp.layer === 'power' && v.f !== 1)) { this.focusSn(sn); return; }
     if (this.top) { this.focusPod(v.pod); return; }   // 俯视：POD 四层平面里能同时看到这台设备和它的上下游
     const R = v.root;
     this.closeCabinet(); this.setActive(R.id);
@@ -970,7 +971,7 @@ export class Twin {
         if (st !== v.last) { v.last = st; if (v.el) v.el.dataset.st = st; this.labelAcc = 1; }
         if (b.psu) {
           // 0 = 失电，1 = 正常分担，2 = 独自带全部负载
-          const us = this.sim.pods[v.pod].upss, a = us[0].feedOK, bb = us[1].feedOK, on = v.comp.powered && !v.comp.fault;
+          const us = this.sim.sns[v.comp.sn].upss, a = us[0].feedOK, bb = us[1].feedOK, on = v.comp.powered && !v.comp.fault;
           const pk = (on && a ? (bb ? 1 : 2) : 0) * 3 + (on && bb ? (a ? 1 : 2) : 0);
           if (pk !== v.pk) { v.pk = pk; b.psu[0].setColorAt(v.idx, _c.setHex(PSU_COL[0][(pk / 3) | 0])); b.psu[1].setColorAt(v.idx, _c.setHex(PSU_COL[1][pk % 3])); psuDirty = true; }
         }
@@ -1051,10 +1052,11 @@ export class Twin {
       let dirty = false;
       R.gauges.forEach((g, i) => {
         const k = g.u.feedOK ? g.u.load / UPS_CAP : 0, over = k > 1.0;
-        const key = over ? -1 : Math.round(k * 300) + (g.u.feedOK ? 0 : 1000);
+        const sunk = g.v.sy < 0.5 && !(this.cab && this.cab.v === g.v);   // 看后排 UPS 内部时前排 UPS 下沉让出视线：它的负载条跟着收起
+        const key = sunk ? -2 : over ? -1 : Math.round(k * 300) + (g.u.feedOK ? 0 : 1000);
         if (key === g.key && !over) return;
         g.key = key; dirty = true;
-        const len = 8.6 * Math.max(0.003, Math.min(1, k / 1.5)), x0 = g.x - 4.3 + len / 2;
+        const len = sunk ? 0 : 8.6 * Math.max(0.003, Math.min(1, k / 1.5)), x0 = g.x - 4.3 + len / 2;
         _m.compose(_p.set(x0, 2.82, g.z), _qI, _s.set(len, 0.03, 0.44)); mesh.setMatrixAt(i * 2, _m);
         _m.compose(_p.set(x0, 2.37, g.z + 0.94), _qI, _s.set(len, 0.15, 0.02)); mesh.setMatrixAt(i * 2 + 1, _m);
         if (over) _c.setHex(0xe5383b).multiplyScalar(0.7 + 0.3 * Math.sin(T * 10) ** 2); else _c.setHex(k > 0.8 ? 0xf5a020 : 0x35c46a);
@@ -1196,7 +1198,7 @@ export class Twin {
   metricOf(comp) {
     const c = this.sim.comps, st = comp.status;
     switch (comp.type) {
-      case 'ups': return comp.mode === 'fault' ? '故障隔离 0V' : comp.mode === 'dead' ? '输出中断' : `${comp.volt.toFixed(0)}V · 负载 ${Math.round((comp.load / UPS_CAP) * 100)}%${comp.mode === 'battery' ? ' · 锂电放电' : comp.mode === 'bypass' ? ' · 旁路供电' : comp.mode === 'unstable' ? ' · 电压波动' : ''}`;
+      case 'ups': return comp.mode === 'fault' ? '故障隔离 0V' : comp.mode === 'dead' ? '输出中断' : `${comp.volt.toFixed(0)}V · 负载 ${Math.round((comp.load / UPS_CAP) * 100)}%${comp.mode === 'battery' ? (this.sim.gen === 'gen2' ? ' · BBU 放电' : ' · 电池放电') : comp.mode === 'bypass' ? ' · 旁路供电' : comp.mode === 'unstable' ? ' · 电压波动' : ''}`;
       case 'bat': { const u = c[comp.ups]; return `SOC ${Math.round(u.soc * 100)}%${u.mode === 'battery' ? ' · 放电' : u.soc < 0.995 ? ' · 回充' : ''}`; }
       case 'gen': case 'chiller': case 'tower': return MODE_SHORT[comp.mode];
       case 'mv': return { utility: '市电供电', gen: '柴发供电', none: '失电' }[comp.source];
@@ -1215,10 +1217,13 @@ export class Twin {
   // POD 异常时的一句话原因
   podText(pod) {
     const sim = this.sim, t = [];
-    if (pod.feeds === 0) { const q = sim.jobs.filter((j) => j.state === 'down' && sim.sns[j.sn].pod === pod.id).length; return q ? `失电 · ${q} 个批处理排队` : '失电'; }
-    if (pod.feeds === 1) t.push('单路供电');
-    if (pod.upss.some((u) => u.mode === 'battery')) t.push('锂电放电');
-    if (pod.capFreq < 0.98) t.push(`功率封顶 ${pctS(pod.capFreq)}`);
+    // 供电按超节点分：pod.feeds 是 4 个超节点里最差的，feedsMax 是最好的。全都失电才说整个 POD 失电，否则写出是几个超节点
+    const g2 = sim.gen === 'gen2', nSn = pod.sns.length, dead = pod.sns.filter((s) => s.feeds === 0).length, single = pod.sns.filter((s) => s.feeds === 1).length, capped = pod.sns.filter((s) => s.capFreq < 0.98).length;
+    if (dead === nSn) { const q = sim.jobs.filter((j) => j.state === 'down' && sim.sns[j.sn].pod === pod.id).length; return q ? `失电 · ${q} 个批处理排队` : '失电'; }
+    if (dead) t.push(`${dead} 个超节点失电`);
+    if (single) t.push(single === nSn ? '单路供电' : `${single} 个超节点单路供电`);
+    if (pod.upss.some((u) => u.mode === 'battery')) t.push(g2 ? 'BBU 放电' : '电池放电');
+    if (capped) t.push(capped === nSn ? `功率封顶 ${pctS(pod.capFreq)}` : `${capped} 个超节点功率封顶 ${pctS(pod.capFreq)}`);
     if (pod.coolRed !== 'N+1') t.push(`冷却 ${pod.coolRed}`);
     if (pod.tfws > 25.8) t.push(`供水 ${pod.tfws.toFixed(1)}°C`);
     if (pod.sns.some((s) => s.temp > 85)) t.push('NPU 过温');
@@ -1229,7 +1234,7 @@ export class Twin {
   snText(sn, j) {
     const pod = this.sim.pods[sn.pod], n = sn.racks.length;
     let why = '', st = j ? 'ok' : 'standby';
-    if (pod.feeds === 0) { why = '失电'; st = j ? 'fault' : 'off'; }
+    if (sn.feeds === 0) { why = '失电'; st = j ? 'fault' : 'off'; }
     else if (sn.racks.every((r) => r.off || r.fault)) { why = '过温保护下电'; st = j ? 'fault' : 'off'; }
     else if (sn.icUp === 0) { why = '互联中断'; st = 'fault'; }
     else if (sn.temp > 85) { why = `过温 ${sn.temp.toFixed(0)}°C · 降频 ${pctS(sn.freq)}`; st = 'warn'; }
@@ -1240,9 +1245,10 @@ export class Twin {
     if (!j && !why && sn.out != null) return { text: '已迁出 · 空闲', st: 'off' };   // 任务倒换走以后腾空的超节点
     if (!why && sn.iso.size) why = `${128 - sn.iso.size}/128 节点`;
     if (!why && j && j.dirty && j.dirty.uf.detected) why = '进度被污染';
-    // 没有进入这个超节点时只标编号和异常原因（业务名靠悬停看）；整个 POD 共同的原因（功率封顶、失电）由 POD 的一条标注统一说明
+    // 没有进入这个超节点时只标编号和异常原因（业务名靠悬停看）；4 个超节点共同的原因（都功率封顶、都失电）由 POD 的一条标注统一说明。
+    // 供电按超节点分以后，只有一两个超节点失电 / 封顶是常态，这时由超节点自己的标签写原因
     if (!(this.view.level === 'sn' && this.view.sn === sn.id)) {
-      const podWide = pod.feeds === 0 || (pod.capFreq < 0.98 && sn.temp <= 85 && why.startsWith('降频'));
+      const podWide = pod.feedsMax === 0 || (pod.sns.every((s) => s.capFreq < 0.98) && sn.temp <= 85 && why.startsWith('降频'));
       return { text: podWide ? '' : why || (j ? '' : '热备'), st: st === 'ok' && sn.iso.size ? 'warn' : st };
     }
     const base = j ? j.name : why ? '空闲' : '热备';
@@ -1268,7 +1274,7 @@ export class Twin {
       // 标注尽量短：故障只写"故障"，接管只写接管后的关键数；完整读数在选中或悬停时才给
       v.metricEl.textContent = v.id === this.selected || !v.pod ? this.metricOf(comp)
         : st === 'fault' ? (v.kind === 'rack' || (comp.type === 'ups' && (comp.mode === 'bypass' || comp.mode === 'dead')) ? this.metricOf(comp) : comp.isolated ? '已隔离' : '故障')
-          : v.taking ? (comp.type !== 'ups' ? '接管' : comp.mode === 'battery' ? '锂电放电' : `接管 · 负载 ${Math.round((comp.load / UPS_CAP) * 100)}%`) : this.metricOf(comp);
+          : v.taking ? (comp.type !== 'ups' ? '接管' : comp.mode === 'battery' ? (sim.gen === 'gen2' ? 'BBU 放电' : '电池放电') : `接管 · 负载 ${Math.round((comp.load / UPS_CAP) * 100)}%`) : this.metricOf(comp);
       if (v.taking && st !== 'fault') v.el.dataset.st = 'active'; else v.el.dataset.st = st === 'fault' && comp.isolated ? 'off' : st;
     }
 
@@ -1288,9 +1294,10 @@ export class Twin {
         const pod = sim.pods[p], t = this.podTags[p];
         const show = lv === 'campus' ? !!txt[p] && !many : lv === 'building' ? mine : lv === 'pod' ? mine && p !== vw.pod && !!txt[p] : false;
         t.o.visible = show;
-        const nt = this.podNotes[p], ntxt = pod.feeds === 0 ? '整个 POD 失电' : pod.capFreq < 0.98 ? `功率封顶 · NPU 降频至 ${pctS(pod.capFreq)}` : '';
+        const allCap = pod.sns.every((s) => s.capFreq < 0.98);   // 供电按超节点分：4 个超节点都失电 / 都封顶才用 POD 这一条标注
+        const nt = this.podNotes[p], ntxt = pod.feedsMax === 0 ? 'POD 的 4 个超节点全部失电' : allCap ? `功率封顶 · NPU 降频至 ${pctS(pod.capFreq)}` : '';
         nt.o.visible = mine && open && (lv === 'pod' || lv === 'sn') && p === vw.pod && !!ntxt;
-        if (nt.o.visible) { nt.el.firstChild.textContent = ntxt; nt.el.dataset.st = pod.feeds === 0 ? 'fault' : 'warn'; }
+        if (nt.o.visible) { nt.el.firstChild.textContent = ntxt; nt.el.dataset.st = pod.feedsMax === 0 ? 'fault' : 'warn'; }
         if (show) { t.el.firstChild.textContent = pod.name; t.el.lastChild.textContent = txt[p] || ''; t.el.dataset.st = pod.health; }
         for (const sn of pod.sns) {
           const s = this.snTags[sn.id], j = sn.job && sim.jobs.find((x) => x.id === sn.job), tk = j && this.tokens[j.id];

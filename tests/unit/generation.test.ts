@@ -5,6 +5,13 @@ import { CAMPUS } from '../../src/model/campus.ts';
 
 describe('两代架构', () => {
   it('当前一代和园区模型一致', () => { expect(GEN1.rackKw).toBe(CAMPUS.cabPeakKw); expect(GEN1.power.some((s) => s.id === 'ups')).toBe(true); expect(GEN1.cooling.some((s) => s.id === 'cdu')).toBe(true); });
+  it('当前一代按图纸：有冷却塔、水力模块、冷源 UPS，没有冷机和蓄冷罐；图纸上没有的数都标成假设', () => {
+    const c = GEN1.cooling.map((s) => s.id);
+    expect(c).toEqual(['ct', 'hm', 'cups', 'cdu']); expect(c).not.toContain('ch'); expect(c).not.toContain('tank');
+    expect(GEN1.floors.f1).toMatch(/水力模块/); expect(GEN1.floors.f3).toMatch(/每个超节点一套/); expect(GEN1.summary).not.toMatch(/集中式/);
+    for (const s of [...GEN1.power, ...GEN1.backup, ...GEN1.cooling]) expect(s.conf).toBe('assumed');
+    expect(GEN1.backup[0].note).toMatch(/假设/); expect(GEN1.cooling.filter((s) => /用 1 备|分钟/.test(s.note)).every((s) => /假设/.test(s.note))).toBe(true);
+  });
   it('下一代没有 UPS 和 CDU，有侧柜、CBU、TMU、空冷岛', () => {
     const p = GEN2.power.map((s) => s.id), c = GEN2.cooling.map((s) => s.id), b = GEN2.backup.map((s) => s.id);
     expect(p).not.toContain('ups'); expect(c).not.toContain('cdu'); expect(c).not.toContain('ct');
