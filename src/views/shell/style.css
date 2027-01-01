@@ -522,3 +522,9 @@ body:has(#story:not(.hidden)) { --r: 420px; }
 .rl td.barcell { position: relative; } .rl td.barcell i { position: absolute; left: 0; top: 4px; bottom: 4px; background: rgba(26, 111, 224, 0.16); border-radius: 3px; }
 .rl .ar-svg { max-width: none; width: 100%; height: auto; }
 .rl .rl-pick button.on { background: var(--ink); color: #fff; border-color: var(--ink); } .rl .rl-risk td { vertical-align: top; } .rl .rl-risk td.rl-n { max-width: 260px; }
+/* 工作台二级页签：主页签下面一行 */
+.wb-subtabs { display: flex; align-items: center; gap: 4px; padding: 6px 14px; background: #f6f8fa; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.wb-subtabs button { border: 1px solid transparent; border-radius: 14px; padding: 3px 12px; color: var(--muted); background: none; }
+.wb-subtabs button.on { color: var(--ink); font-weight: 600; background: #fff; border-color: var(--line); }
+.wb-subtabs .wb-note { margin: 0 0 0 auto; font-size: 12px; }
+.wb-tabs button.next { margin-left: 18px; font-style: italic; }

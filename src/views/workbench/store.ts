@@ -9,7 +9,21 @@ import type { ImportReport } from '../../io/remap.ts';
 import { FAULT_MODES, MODE } from '../../data/library.ts';
 import { SPARE_DEFAULTS, type SpareUi } from '../../sim/flow/spare.ts';
 
-export const TABS = [['arch', '总体架构'], ['gen', '两代架构'], ['rela', '可靠性·整座 AIDC'], ['relc', '可靠性·计算侧'], ['net', '组网详图'], ['cab', '计算柜内部'], ['path', '通信路径'], ['fault', '故障域'], ['cool', '冷却系统图'], ['power', '供电单线图'], ['flow', '检查点流量'], ['comm', '训练通信'], ['spare', '备份容量'], ['serve', '推理容错'], ['train', '训练容错'], ['compare', '方案对比'], ['spec', '规格与来源']] as const;
+/** 子页：编号、名称。编号沿用旧页签的，旧地址 #/workbench/<编号> 仍然能打开。 */
+export const TABS = [['arch', '总体架构'], ['sum', '整座可靠性结论'], ['spec', '规格与来源'],
+  ['rela', '指标分解与分配'], ['fault', '故障域'], ['compare', '方案对比'],
+  ['relc', '计算侧可靠性'], ['net', '组网详图'], ['cab', '计算柜内部'], ['path', '通信路径'], ['comm', '训练通信'], ['flow', '检查点流量'], ['train', '训练容错'], ['serve', '推理容错'], ['spare', '备份容量'],
+  ['power', '供电单线图'], ['pfm', '供电故障与机制'], ['prel', '供电可靠性'],
+  ['cool', '冷却系统图'], ['cfm', '制冷故障与机制'], ['crel', '制冷可靠性'],
+  ['gen', '两代对比'], ['g2arch', '下一代架构图'], ['g2risk', '下一代风险'], ['g2rel', '下一代可靠性']] as const;
+/** 主页签：整体、分解、计算、供电、制冷；下一代放最后。前五个只讲当前一代。 */
+export const GROUPS = [
+  ['all', '整体', ['arch', 'sum', 'spec']], ['split', '分解', ['rela', 'fault', 'compare']],
+  ['compute', '计算', ['relc', 'net', 'cab', 'path', 'comm', 'flow', 'train', 'serve', 'spare']],
+  ['power', '供电', ['power', 'pfm', 'prel']], ['cooling', '制冷', ['cool', 'cfm', 'crel']],
+  ['next', '下一代', ['gen', 'g2arch', 'g2risk', 'g2rel']],
+] as const;
+export const groupOf = (tab: string) => GROUPS.find((g) => (g[2] as readonly string[]).includes(tab)) ?? GROUPS[0];
 export type Tab = (typeof TABS)[number][0];
 
 export interface Scheme { id: string; name: string; cabinets: number; l2PerIcab: 4 | 8; failed: FailedSet; flow: Params; comm: CommParams; spare?: SpareUi; createdAt: string }
@@ -29,7 +43,7 @@ export interface State {
 const KEY = 'aidc.workbench.schemes.v1';
 const loadSchemes = (): Scheme[] => { try { const v = JSON.parse(localStorage.getItem(KEY) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
 
-let state: State = { tab: 'net', cabinets: 16, l2PerIcab: 4, failed: {}, flow: flowDefaults(), comm: { ...COMM_DEFAULTS }, spare: { ...SPARE_DEFAULTS }, schemes: typeof localStorage === 'undefined' ? [] : loadSchemes(), remap: null, plant: { pod: '1', sel: null } };
+let state: State = { tab: 'arch', cabinets: 16, l2PerIcab: 4, failed: {}, flow: flowDefaults(), comm: { ...COMM_DEFAULTS }, spare: { ...SPARE_DEFAULTS }, schemes: typeof localStorage === 'undefined' ? [] : loadSchemes(), remap: null, plant: { pod: '1', sel: null } };
 const subs = new Set<() => void>();
 
 export const getState = () => state;

@@ -15,12 +15,14 @@ import { PlantTab } from './PlantTab.tsx';
 import { ArchTab } from './ArchTab.tsx';
 import { GenTab } from './GenTab.tsx';
 import { RelTab } from './RelTab.tsx';
-import { TABS, failedCount, getState, hooks, profileOf, saveScheme, setState, useStore, type PlantHooks, type Tab } from './store.ts';
+import { FaultMechTab } from './FaultMechTab.tsx';
+import { GROUPS, TABS, groupOf, failedCount, getState, hooks, profileOf, saveScheme, setState, useStore, type PlantHooks, type Tab } from './store.ts';
 
+const pathOf = (tab: string) => `#/workbench/${groupOf(tab)[0]}/${tab}`;
 const download = (name: string, text: string) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
 
 function Workbench({ onClose }: { onClose: () => void }) {
-  const tab = useStore((s) => s.tab), cabinets = useStore((s) => s.cabinets), l2PerIcab = useStore((s) => s.l2PerIcab), failed = useStore((s) => s.failed), schemes = useStore((s) => s.schemes), remap = useStore((s) => s.remap);
+  const tab = useStore((s) => s.tab), group = groupOf(tab), cabinets = useStore((s) => s.cabinets), l2PerIcab = useStore((s) => s.l2PerIcab), failed = useStore((s) => s.failed), schemes = useStore((s) => s.schemes), remap = useStore((s) => s.remap);
   const [name, setName] = useState(''), [msg, setMsg] = useState(''), file = useRef<HTMLInputElement>(null);
   const d = derive(profileOf(getState()));
   const say = (t: string) => { setMsg(t); setTimeout(() => setMsg((m) => (m === t ? '' : m)), 6000); };
@@ -54,9 +56,14 @@ function Workbench({ onClose }: { onClose: () => void }) {
       <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => importRemap(e.target.files?.[0])} />
       <button className="x" title="关闭（Esc）" onClick={onClose}>×</button>
     </header>
-    <nav className="wb-tabs">{TABS.map(([id, n]) => <button key={id} className={tab === id ? 'on' : ''} onClick={() => setState({ tab: id })}>{n}</button>)}{msg && <span className="wb-msg">{msg}</span>}</nav>
+    <nav className="wb-tabs">{GROUPS.map(([id, n, subs]) => <button key={id} className={(group[0] === id ? 'on' : '') + (id === 'next' ? ' next' : '')} onClick={() => setState({ tab: subs[0] })}>{n}</button>)}{msg && <span className="wb-msg">{msg}</span>}</nav>
+    <nav className="wb-subtabs">{group[2].map((id) => <button key={id} className={tab === id ? 'on' : ''} onClick={() => setState({ tab: id })}>{TABS.find((t) => t[0] === id)![1]}</button>)}{group[0] !== 'next' && <span className="wb-note">这一页只讲当前一代；下一代在最后一个页签</span>}</nav>
     <div className="wb-body" data-tab={tab}>
-      {tab === 'arch' ? <ArchTab /> : tab === 'gen' ? <GenTab /> : tab === 'rela' ? <RelTab scope="aidc" key="a" /> : tab === 'relc' ? <RelTab scope="compute" key="c" /> : tab === 'net' ? <TopologyTab /> : tab === 'flow' ? <FlowTab /> : tab === 'comm' ? <CommTab /> : tab === 'spare' ? <SpareTab /> : tab === 'serve' ? <ServeTab /> : tab === 'train' ? <TrainTab /> : tab === 'cool' ? <PlantTab sys="cooling" /> : tab === 'power' ? <PlantTab sys="power" /> : tab === 'compare' ? <CompareTab /> : <LegacyTab tab={tab} />}
+      {tab === 'arch' ? <ArchTab gen="gen1" key="a1" /> : tab === 'g2arch' ? <ArchTab gen="gen2" key="a2" /> : tab === 'gen' ? <GenTab />
+        : tab === 'sum' ? <RelTab scope="aidc" view="summary" key="s" /> : tab === 'rela' ? <RelTab scope="aidc" view="steps" key="a" /> : tab === 'relc' ? <RelTab scope="compute" key="c" />
+        : tab === 'prel' ? <RelTab scope="aidc" view="facility" groups={['fac-grid', 'fac-backup', 'fac-power']} key="p" /> : tab === 'crel' ? <RelTab scope="aidc" view="facility" groups={['fac-cooling']} key="cr" />
+        : tab === 'g2risk' ? <RelTab scope="aidc" view="gens" gen="gen2" key="gr" /> : tab === 'g2rel' ? <RelTab scope="aidc" view="steps" gen="gen2" key="g2" />
+        : tab === 'pfm' ? <FaultMechTab layer="power" key="pf" /> : tab === 'cfm' ? <FaultMechTab layer="cooling" key="cf" /> : tab === 'net' ? <TopologyTab /> : tab === 'flow' ? <FlowTab /> : tab === 'comm' ? <CommTab /> : tab === 'spare' ? <SpareTab /> : tab === 'serve' ? <ServeTab /> : tab === 'train' ? <TrainTab /> : tab === 'cool' ? <PlantTab sys="cooling" /> : tab === 'power' ? <PlantTab sys="power" /> : tab === 'compare' ? <CompareTab /> : <LegacyTab tab={tab} />}
     </div>
   </>;
 }
@@ -67,7 +74,7 @@ export function mountWorkbench(host: HTMLElement) {
   let open = false, onToggle: ((on: boolean) => void) | null = null;
   const ids = TABS.map((t) => t[0]) as readonly string[];
   const api = {
-    open(tab?: Tab) { if (tab) setState({ tab }); open = true; host.classList.remove('hidden'); root.render(<Sync onClose={api.close} />); if (!location.hash.startsWith('#/workbench')) history.replaceState(null, '', `#/workbench/${getState().tab}`); onToggle?.(true); },
+    open(tab?: Tab) { if (tab) setState({ tab }); open = true; host.classList.remove('hidden'); root.render(<Sync onClose={api.close} />); if (!location.hash.startsWith('#/workbench')) history.replaceState(null, '', pathOf(getState().tab)); onToggle?.(true); },
     close() { open = false; host.classList.add('hidden'); root.render(null); if (location.hash.startsWith('#/workbench')) history.replaceState(null, '', location.pathname + location.search); onToggle?.(false); },
     get isOpen() { return open; },
     set onToggle(f: ((on: boolean) => void) | null) { onToggle = f; },
@@ -78,13 +85,14 @@ export function mountWorkbench(host: HTMLElement) {
     set arch(f: typeof hooks.arch) { hooks.arch = f; },
     get state() { return getState(); }, setState,
   };
-  const fromHash = () => { const m = /^#\/workbench(?:\/(\w+))?/.exec(location.hash); if (m) api.open(ids.includes(m[1]) ? (m[1] as Tab) : undefined); else if (open) api.close(); };
+  // 地址可以是 #/workbench/<子页> 或 #/workbench/<主页签>/<子页>；只写主页签时进它的第一个子页
+  const fromHash = () => { const m = /^#\/workbench(?:\/(\w+))?(?:\/(\w+))?/.exec(location.hash); if (m) { const leaf = ids.includes(m[2]) ? m[2] : ids.includes(m[1]) ? m[1] : GROUPS.find((g) => g[0] === m[1])?.[2][0]; api.open(leaf as Tab | undefined); } else if (open) api.close(); };
   addEventListener('hashchange', fromHash); fromHash();
   return api;
 }
 // 页签变化时把地址栏跟上
 function Sync({ onClose }: { onClose: () => void }) {
   const tab = useStore((s) => s.tab);
-  useEffect(() => { if (location.hash !== `#/workbench/${tab}`) history.replaceState(null, '', `#/workbench/${tab}`); }, [tab]);
+  useEffect(() => { if (location.hash !== pathOf(tab)) history.replaceState(null, '', pathOf(tab)); }, [tab]);
   return <Workbench onClose={onClose} />;
 }

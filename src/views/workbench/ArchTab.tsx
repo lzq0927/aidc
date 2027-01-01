@@ -38,10 +38,10 @@ const G2_TERMS: [RegExp, string][] = [
   [/CDU/g, 'TMU'], [/电源框/g, 'DC/DC 框'],
 ];
 
-export function ArchTab() {
+export function ArchTab({ gen: fixed }: { gen?: 'gen1' | 'gen2' } = {}) {
   const ref = useRef<SVGSVGElement>(null), root = useRef<HTMLDivElement>(null);
   // 设施架构默认跟 3D 顶栏的选择一致；这里切换只影响这张图
-  const [gen, setGen] = useState<'gen1' | 'gen2'>(() => { try { return localStorage.getItem('aidc.gen') === 'gen2' ? 'gen2' : 'gen1'; } catch { return 'gen1'; } });
+  const [gen, setGen] = useState<'gen1' | 'gen2'>(() => { if (fixed) return fixed; try { return localStorage.getItem('aidc.gen') === 'gen2' ? 'gen2' : 'gen1'; } catch { return 'gen1'; } });
   const g2 = gen === 'gen2';
   // 下一代：整张图渲染完以后统一换用语（整棵子树按 gen 重新挂载，所以换回当前一代时文字是原样）
   useLayoutEffect(() => {
@@ -89,7 +89,7 @@ export function ArchTab() {
       <p className="hint"><b>仿真范围</b>：只有 1 号组团（2 栋楼、16 个 POD、{num(L.group.cards)} 卡）逐柜仿真，3D 里其余 7 个组团和 220kV 变电站只有外观。功率是按机柜峰值 {c.cabPeakKw} kW 算的设计值，没有实测。</p>
     </aside>
     <main className="wb-main">
-      <div className="pl-bar"><span className="hint">每一层左边的按钮跳到 3D 里对应的位置；POD 那一层可以跳到冷却系统图和供电单线图看每一根管线。</span><span className="grow" /><span className="seg">{(['gen1', 'gen2'] as const).map((g) => <button key={g} className={gen === g ? 'on' : ''} onClick={() => setGen(g)}>{g === 'gen1' ? '当前一代' : '下一代'}</button>)}</span><button onClick={() => ref.current && exportSvg(ref.current, `aidc-architecture-${gen}.svg`)}>导出 SVG</button></div>
+      <div className="pl-bar"><span className="hint">每一层左边的按钮跳到 3D 里对应的位置；POD 那一层可以跳到冷却系统图和供电单线图看每一根管线。</span><span className="grow" /><span className="seg" hidden={!!fixed}>{(['gen1', 'gen2'] as const).map((g) => <button key={g} className={gen === g ? 'on' : ''} onClick={() => setGen(g)}>{g === 'gen1' ? '当前一代' : '下一代'}</button>)}</span><button onClick={() => ref.current && exportSvg(ref.current, `aidc-architecture-${gen}.svg`)}>导出 SVG</button></div>
       <svg ref={ref} viewBox={`0 0 ${W} 1800`} className="wb-chart ar-svg" role="img" aria-label="总体分层架构">
         {[390, 780, 1050, 1570].map((y) => <path key={y} d={`M12 ${y}L${W - 12} ${y}`} stroke="#d5dae0" strokeDasharray="2 5" />)}
 

@@ -61,9 +61,12 @@ function Onion({ a, model, gen }: { a: R.Analysis; model: R.CoreModel; gen: GenI
   </svg>;
 }
 
-export function RelTab({ scope }: { scope: Scope }) {
-  const [preset, setPreset] = useState('atlas950'), [tiers, setTiers] = useState(50), [step, setStep] = useState<Step>('alloc');
-  const [gen, setGen] = useState<GenId>('gen1');
+/** view：summary 只给结论和分层拆解；steps 是四步；facility 只看设施侧的几组（供电或制冷）；gens 是两代对比和下一代风险。gen 固定代际（不给就是当前一代）。 */
+export function RelTab({ scope, view = 'steps', gen: fixedGen = 'gen1', groups }: { scope: Scope; view?: 'summary' | 'steps' | 'facility' | 'gens'; gen?: GenId; groups?: string[] }) {
+  const [preset, setPreset] = useState('atlas950'), [tiers, setTiers] = useState(50), [step0, setStep] = useState<Step>('alloc');
+  const step: Step | null = view === 'gens' ? 'gens' : view === 'steps' ? step0 : null;
+  const [gen, setGen] = useState<GenId>(fixedGen); void setGen;
+  const inGroups = (g: string) => !groups || groups.includes(g);
   const [aPreset, setAPreset] = useState<Record<GenId, string>>({ gen1: presetOf('gen1'), gen2: presetOf('gen2') });
   const FACILITY = facilityOf(gen), FACILITY_GROUPS = facilityGroupsOf(gen);
   const [flip, setFlip] = useState<Record<string, boolean>>({}), [ver, setVer] = useState<{ key: string; r: R.VerificationResult } | null>(null);
@@ -76,7 +79,7 @@ export function RelTab({ scope }: { scope: Scope }) {
   const compOnly = new Set(model.measures.filter((m) => m.enabled && R.layerOf(m.category) === 'component').map((m) => m.id));
   const mid = useMemo(() => R.assess(model, R.applyMeasures(model, compOnly)).system, [model]);   // 只做组件级
   const counts = model.topology ? R.topologyCounts(model.topology) : null;
-  const groupsInOrder = [...model.groups].sort((x, y) => layerOfGroup(x.id) - layerOfGroup(y.id));
+  const groupsInOrder = [...model.groups].filter((g) => inGroups(g.id)).sort((x, y) => layerOfGroup(x.id) - layerOfGroup(y.id));
   const modRows = (k: 'baseline' | 'design') => groupsInOrder.flatMap((g) => {
     const gaps = (k === 'baseline' ? a.baselineGaps : a.designGaps).filter((x) => x.groupId === g.id);
     return [<tr key={g.id} className="rl-g"><td colSpan={8}>{scope === 'aidc' && layerOfGroup(g.id) < 5 ? `第 ${layerOfGroup(g.id)} 层 · ` : scope === 'aidc' ? '第 5 层 · 计算侧 · ' : ''}{g.name}</td></tr>,
@@ -85,7 +88,7 @@ export function RelTab({ scope }: { scope: Scope }) {
   });
 
   return <div className="wb-page ar rl">
-    <h2>{scope === 'aidc' ? '整座 AIDC 的可靠性：从园区往里一层层拆' : '计算侧可靠性（ReMAP 组网口径）'}</h2>
+    <h2>{view === 'facility' ? (groups!.includes('fac-cooling') ? '制冷的可靠性' : '供电的可靠性（外电、后备电源、供电单元）') : view === 'gens' ? '两代对比与下一代风险' : scope === 'aidc' ? `整座 AIDC 的可靠性${gen === 'gen2' ? '（下一代）' : ''}：从园区往里一层层拆` : '计算侧可靠性（ReMAP 组网口径）'}</h2>
     <p className="wb-note">{scope === 'aidc'
       ? '计算侧用 ReMAP 的组网口径；设施侧按本项目的园区模型分四层补上。设施侧的失效率、冗余能接住的比例、修复时间都是假设，没有实测或厂商数据。'
       : '计算核心、故障库、措施库从 ReMAP（lzq0927/remap，main 分支）原样迁入，这里换成本项目的呈现方式。业界组网只换结构，故障率用同一套，不是各家实测值；标了“反推”“假设”的输入见每项的说明。'}</p>
@@ -93,17 +96,28 @@ export function RelTab({ scope }: { scope: Scope }) {
       <label className="wb-sel">典型组网<select value={preset} onChange={(e) => { setPreset(e.target.value); setFlip({}); }}>{R.topologyFamilies.map((f) => <optgroup key={f} label={R.topologyFamilyNames[f]}>{R.topologyPresets.filter((p) => p.family === f).map((p) => <option key={p.preset} value={p.preset}>{p.name}</option>)}</optgroup>)}</select></label>
       <label className="wb-sel">规模<select value={tiers} onChange={(e) => { setTiers(+e.target.value); setFlip({}); }}>{R.topologyTiers.map((t) => <option key={t} value={t}>{t} 万卡档</option>)}</select></label>
     </div>}
-    <div className="wb-cards">
+    {view !== 'facility' && view !== 'gens' && <div className="wb-cards">
       <div><b>规模</b><em>{num(model.scenario.cards, 0)} 卡</em><span>{model.name}</span></div>
       <div><b>目标可用度</b><em>{pct(T)}</em><span>每周最多损失 {num(a.allocation.lossHours, 1)} 小时（168 小时里）</span></div>
       <div><b>现状</b><em className={S.availability >= T ? 'rl-ok' : 'rl-bad'}>{pct(S.availability)}</em><span>MTBF {dur(S.mtbfHours)} · 单次等效损失 {dur(S.mttrHours)}</span></div>
       <div><b>设计后</b><em className={D.availability >= T ? 'rl-ok' : 'rl-bad'}>{pct(D.availability)}</em><span>MTBF {dur(D.mtbfHours)} · 单次等效损失 {dur(D.mttrHours)} · {D.availability >= T ? '达标' : `差 ${pct(T - D.availability)}`}</span></div>
-    </div>
-    {scope === 'aidc' && <><div className="wb-acts rl-pick"><span className="wb-note">设施架构：</span>{([['gen1', '当前一代（交流 + UPS，冷机 + 冷却塔 + CDU）'], ['gen2', '下一代（800V 直流 + 侧柜，TMU + 空冷岛）']] as const).map(([id, n]) => <button key={id} className={gen === id ? 'on' : ''} onClick={() => { setGen(id); setFlip({}); setVer(null); }}>{n}</button>)}
+    </div>}
+    {scope === 'aidc' && view !== 'facility' && view !== 'gens' && <><div className="wb-acts rl-pick"><span className="wb-note">设施架构：{gen === 'gen1' ? '当前一代（交流 + UPS，冷却塔 + 水力模块 + CDU，按华为公开图纸）' : '下一代（800V 直流 + 侧柜，TMU + 空冷岛）'}</span>
         <label className="wb-sel">集群组网和超节点<select value={aPreset[gen]} onChange={(e) => { setAPreset({ ...aPreset, [gen]: e.target.value }); setFlip({}); setVer(null); }}>{R.topologyPresets.map((p) => <option key={p.preset} value={p.preset}>{p.name}</option>)}</select></label></div>
       {gen === 'gen2' && <p className="wb-note">下一代的集群组网和超节点也会变（超节点换成 980）。980 超节点的规格没有查到公开资料，这里先用“72 卡 pod · 1152 卡超节点 · 全光互联”占位，可以在上面换成别的组网；拿到 980 的参数后再替换。园区按 12 栋机房楼、144 个 POD、576 个超节点排。</p>}
       <h3>分层拆解</h3><Onion a={a} model={model} gen={gen} /></>}
-    <div className="wb-acts rl-steps">{STEPS.filter(([id]) => id !== 'gens' || scope === 'aidc').map(([id, name]) => <button key={id} className={step === id ? 'on' : ''} onClick={() => setStep(id)}>{name}</button>)}</div>
+    {view === 'steps' && <div className="wb-acts rl-steps">{STEPS.filter(([id]) => id !== 'gens').map(([id, name]) => <button key={id} className={step === id ? 'on' : ''} onClick={() => setStep(id)}>{name}</button>)}</div>}
+
+    {view === 'facility' && <>
+      <h3>设施侧的输入</h3><p className="wb-note">台数和分区：标“图纸”的是从华为公开的《3D数据中心概要设计图库》强电、暖通动力两册读或数出来的（只抽查了三处，没有全部复核）{gen === 'gen2' ? '；下一代图纸里没有，是沿用图纸的分区、换成下一代设备的推演' : ''}。多久一遇、冗余接住多少、修复多久，图上都没有，全部是假设。图纸一栋楼 52 个供电单元，这里按一个供电单元带一个超节点（每栋 48 个）处理。</p>
+        <table className="wb-t"><thead><tr><th>层</th><th>设备</th><th>数量</th><th>故障</th><th>单台多久一遇</th><th>冗余接住</th><th>接不住时影响</th><th>修复</th><th>一次折合任务停</th><th>冗余方式</th></tr></thead>
+          <tbody>{FACILITY.filter((f) => inGroups(f.group)).map((f) => <tr key={f.id}><td>{FACILITY_GROUPS.find((g) => g.id === f.group)!.layer} {FACILITY_GROUPS.find((g) => g.id === f.group)!.name}</td><td>{f.name}{f.novel ? ' ●' : ''}</td><td>{num(f.units, 0)}</td><td>{f.fault}</td><td>{f.mtbfYears} 年</td><td>{pct(f.absorbed, 1)}</td><td>{f.blast}</td><td>{f.repairHours} 小时</td><td>{dur(eqHours(f))}</td><td className="rl-n">〔{f.basis === 'drawing' ? '图纸' : '假设'}〕{f.unitNote}。{f.redundancy}</td></tr>)}</tbody></table>{gen === 'gen2' && <p className="wb-note">● = 新形态设备，没有长期运行数据，取值比成熟设备更不可靠。口径：园区规模、超节点和计算侧不变，只换设施；机柜按 600 kW 算，一个超节点 4 台计算柜、每柜 256 卡。</p>}
+      <h3>现状：各模块对照预算</h3>
+      <table className="wb-t"><thead><tr><th>模块</th><th>可用度</th><th>目标</th><th>故障（次/周）</th><th>单次等效损失</th><th>每周损失（小时）</th><th>预算（小时）</th><th>差距</th></tr></thead><tbody>{modRows('baseline')}</tbody></table>
+      <h3>设计后：各模块对照预算</h3>
+      <table className="wb-t"><thead><tr><th>模块</th><th>可用度</th><th>目标</th><th>故障（次/周）</th><th>单次等效损失</th><th>每周损失（小时）</th><th>预算（小时）</th><th>差距</th></tr></thead><tbody>{modRows('design')}</tbody></table>
+      <p className="wb-note">预算怎么分、措施怎么选，在“分解”页签里看全貌；这里只列这一部分。</p>
+    </>}
 
     {step === 'alloc' && <>
       {counts && model.topology && scope === 'compute' && <>
@@ -114,7 +128,7 @@ export function RelTab({ scope }: { scope: Scope }) {
         </div></>}
       {scope === 'aidc' && <><h3>设施侧的输入</h3><p className="wb-note">台数和分区：标“图纸”的是从华为公开的《3D数据中心概要设计图库》强电、暖通动力两册读或数出来的（只抽查了三处，没有全部复核）{gen === 'gen2' ? '；下一代图纸里没有，是沿用图纸的分区、换成下一代设备的推演' : ''}。多久一遇、冗余接住多少、修复多久，图上都没有，全部是假设。图纸一栋楼 52 个供电单元，这里按一个供电单元带一个超节点（每栋 48 个）处理。</p>
         <table className="wb-t"><thead><tr><th>层</th><th>设备</th><th>数量</th><th>故障</th><th>单台多久一遇</th><th>冗余接住</th><th>接不住时影响</th><th>修复</th><th>一次折合任务停</th><th>冗余方式</th></tr></thead>
-          <tbody>{FACILITY.map((f) => <tr key={f.id}><td>{FACILITY_GROUPS.find((g) => g.id === f.group)!.layer} {FACILITY_GROUPS.find((g) => g.id === f.group)!.name}</td><td>{f.name}{f.novel ? ' ●' : ''}</td><td>{num(f.units, 0)}</td><td>{f.fault}</td><td>{f.mtbfYears} 年</td><td>{pct(f.absorbed, 1)}</td><td>{f.blast}</td><td>{f.repairHours} 小时</td><td>{dur(eqHours(f))}</td><td className="rl-n">〔{f.basis === 'drawing' ? '图纸' : '假设'}〕{f.unitNote}。{f.redundancy}</td></tr>)}</tbody></table>{gen === 'gen2' && <p className="wb-note">● = 新形态设备，没有长期运行数据，取值比成熟设备更不可靠。口径：园区规模、超节点和计算侧不变，只换设施；机柜按 600 kW 算，一个超节点 4 台计算柜、每柜 256 卡。</p>}</>}
+          <tbody>{FACILITY.filter((f) => inGroups(f.group)).map((f) => <tr key={f.id}><td>{FACILITY_GROUPS.find((g) => g.id === f.group)!.layer} {FACILITY_GROUPS.find((g) => g.id === f.group)!.name}</td><td>{f.name}{f.novel ? ' ●' : ''}</td><td>{num(f.units, 0)}</td><td>{f.fault}</td><td>{f.mtbfYears} 年</td><td>{pct(f.absorbed, 1)}</td><td>{f.blast}</td><td>{f.repairHours} 小时</td><td>{dur(eqHours(f))}</td><td className="rl-n">〔{f.basis === 'drawing' ? '图纸' : '假设'}〕{f.unitNote}。{f.redundancy}</td></tr>)}</tbody></table>{gen === 'gen2' && <p className="wb-note">● = 新形态设备，没有长期运行数据，取值比成熟设备更不可靠。口径：园区规模、超节点和计算侧不变，只换设施；机柜按 600 kW 算，一个超节点 4 台计算柜、每柜 256 卡。</p>}</>}
       <h3>系统目标</h3>
       <p className="wb-note">目标随规模换算：{model.scenario.targetCurve.map((p) => `${num(p.cards / 10000, 0)} 万卡 ${pct(p.target, 1)}`).join('，')}；当前规模取 {pct(T)}。一周 168 小时里最多损失 {num(a.allocation.lossHours, 2)} 小时，其中检查点等公共开销 {num(a.allocation.overheadLossHours, 2)} 小时，留给故障的是 {num(a.allocation.failureLossHours, 2)} 小时。</p>
       <h3>分到各模块（{R.allocationMethodInfo[a.allocation.method].name}）</h3>
@@ -179,7 +193,7 @@ export function RelTab({ scope }: { scope: Scope }) {
           <table className="wb-t"><thead><tr><th>模块</th><th>仿真损失（小时/周）</th><th>解析值</th><th>预算</th><th>结果</th></tr></thead><tbody>{r.modules.map((m) => <tr key={m.id}><td>{m.name}</td><td>{num(m.simulatedLossHours, 3)} ± {num(m.standardError, 3)}</td><td>{num(m.analyticLossHours, 3)}</td><td>{num(m.budgetHours, 3)}</td><td className={m.withinBudget ? 'rl-ok' : m.marginal ? 'rl-near' : 'rl-bad'}>{m.withinBudget ? '预算内' : m.marginal ? '在误差范围内' : '超预算'}</td></tr>)}</tbody></table>
         </>; })()}
     </>}
-    {step === 'gens' && scope === 'aidc' && (() => {
+    {step === 'gens' && (() => {
       const cases = [['按假设兑现', {}], ['新设备打折', { pessimistic: true }], ['冗余都只接住 90%', { absorbCap: 0.9 }]] as const;
       const L = (g: GenId, o: object) => facilityLoss(g, o), b1 = L('gen1', {}), b2 = L('gen2', {}), p2 = L('gen2', { pessimistic: true });
       const max = Math.max(...cases.flatMap(([, o]) => [L('gen1', o).hoursPerYear, L('gen2', o).hoursPerYear])), W = 1000, sx = (v: number) => 230 + (v / max) * 520;
