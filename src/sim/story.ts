@@ -11,7 +11,7 @@
 //   story  不属于任何机制的一步，值是标题；cls 指定它的分类
 //   title  覆盖机制短名的标题
 //   hide   不讲
-import { MECH, MODE, fmtReal } from '../data/library.ts';
+import { MECH, MODE, fmtReal, modeFor, mechFor } from '../data/library.ts';
 import { STEP_SEC } from './workload.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -24,6 +24,11 @@ export interface Step {
 const INC_MECH = new Set(['D-HARD', 'R-REPLAY', 'R-PROCESS', 'R-ELASTIC', 'R-CKPT', 'R-MANUAL', 'R-SDC', 'I-LB', 'R-MIGRATE']);   // 恢复阶梯里的这些步骤由 incident 记录给出，事件里不带 flow 的不重复算
 export const CLS_NAME: Record<StepClass, string> = { fault: '故障', detect: '监控发现', protect: '冗余接管', degrade: '降级运行', impact: '业务影响', recover: '恢复', result: '结果' };
 export const clsOf = (mech: string): StepClass => { const c = MECH[mech] ? MECH[mech].cls : 'recover'; return c === 'detect' ? 'detect' : c === 'protect' ? 'protect' : c === 'contain' && mech !== 'I-LB' ? 'degrade' : 'recover'; };
+/** 下一代里设备换了：同一个机制的步骤标题跟着换；下一代才有的机制也在这里。 */
+export const SHORT_G2: Record<string, string> = {
+  'P-2N': '侧柜 CBU / BBU 接上', 'P-PSU': '另一路直流电源接管', 'C-STANDBY': '备机投入', 'C-PUMP': '另一台泵升速', 'P-BESS': '园区储能黑启动', 'P-CBU': 'CBU 支撑', 'P-SSCB': '固态断路器切除',
+  'C-SPRAY': '绝热喷淋投入', 'C-TRIM': '补冷冷机起动', 'C-TMU2N': 'TMU 冗余接管', 'C-REFILL': 'TMU 不停机补液', 'I-PCAP': '削峰限频',
+};
 // 步骤标题用的短名
 export const SHORT: Record<string, string> = {
   'P-2N': 'UPS 转电池', 'P-OVL': 'UPS 短时过载', 'P-PSU': '另一路 UPS 接管', 'P-GEN': '柴发启动', 'C-STANDBY': '备机投入', 'C-PUMP': '其余 TMU 升速', 'C-TES': '蓄冷罐放冷',
@@ -64,12 +69,13 @@ const behind = (j: any) => { const sec = (j.ideal - j.step) * STEP_SEC; return s
 export function buildSteps(sim: any): Step[] {
   const ep = sim.ep; let out: Step[] = [];
   if (ep.state === 'none') return out;
+  const G2 = sim.gen === 'gen2';
   const T0 = ep.start - 0.01, byKey = new Map<string, Step>(), faults = new Map<string, Step>();
   for (const e of sim.events) {
     const t = e.t + sim.t0;
     if (t < T0 || e.hide) continue;
     if (e.phase === 'fault') {
-      const m = MODE[e.mode], c = sim.comps[String(e.comp).split('/')[0]], pod = c ? c.pod : null;
+      const m = MODE[e.mode] && modeFor(MODE[e.mode], sim.gen), c = sim.comps[String(e.comp).split('/')[0]], pod = c ? c.pod : null;
       // 同一个 POD 里同一时刻的同一种故障：并成一步，标题里把对象列出来
       const twin = m && pod ? out.find((s) => s.cls === 'fault' && s.mode === m.id && s.pod === pod && t - s.t < 1) : null;
       if (twin) { twin.title = twin.title.replace('：', `、${c.short || c.name}：`); faults.set(e.comp, twin); continue; }
@@ -88,7 +94,7 @@ export function buildSteps(sim: any): Step[] {
     if (old && old.st === 'run') { if (e.flow !== 'run') { old.st = e.ok === false ? 'fail' : 'ok'; old.t1 = t; old.res = body(e.msg); } continue; }
     if (old && e.flow !== 'run') continue;
     const cls: StepClass = e.cls || clsOf(e.mech);
-    const s: Step = { id: 'e' + e.id, t, cls, stage: CLS_NAME[cls], title: e.title || SHORT[e.mech] || MECH[e.mech].name, desc: body(e.msg), comp: e.comp, mech: e.mech, st: e.flow === 'run' ? 'run' : e.ok === false ? 'fail' : 'ok', from: e.from, to: e.to, sn: e.sn, cluster: e.cluster };
+    const s: Step = { id: 'e' + e.id, t, cls, stage: CLS_NAME[cls], title: e.title || (G2 && SHORT_G2[e.mech]) || SHORT[e.mech] || mechFor(MECH[e.mech], sim.gen).name, desc: body(e.msg), comp: e.comp, mech: e.mech, st: e.flow === 'run' ? 'run' : e.ok === false ? 'fail' : 'ok', from: e.from, to: e.to, sn: e.sn, cluster: e.cluster };
     byKey.set(k, s); out.push(s);
   }
   // 恢复阶梯：每一级一步，带成功 / 失败

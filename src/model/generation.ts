@@ -55,9 +55,9 @@ export const GEN2: Generation = {
     { id: 'gen', name: '柴发 / 自备电源', where: '柴发楼', from: 30, to: Infinity, conf: 'assumed', note: '长时间停电的兜底' },
   ],
   cooling: [
-    { id: 'island', name: '空冷岛（干冷器阵列）', where: '屋面', note: '高温水靠室外空气直接散热，不蒸发、基本不耗水；取代冷却塔', conf: 'assumed' },
-    { id: 'trim', name: '补冷冷机（可选）', where: '1F', note: '只在高温天开，平时旁通；规模比现在小', conf: 'assumed' },
-    { id: 'tank', name: '蓄冷罐', where: '1F', note: '保留，停电期间顶上', conf: 'assumed' },
+    { id: 'island', name: '空冷岛（干冷器阵列）', where: '屋面', note: '高温水靠室外空气直接散热，不蒸发、基本不耗水；取代冷却塔。气温超过设计点（32°C，假设）时投绝热喷淋，给进风降约 5°C（假设：有没有喷淋没有查到公开说法）', conf: 'assumed' },
+    { id: 'trim', name: '补冷冷机（可选）', where: '1F', note: '只在高温天开，平时不开；每个分区 4 台 3 用 1 备，3 台合起来带 40% 的设计负荷（假设）', conf: 'assumed' },
+    { id: 'tank', name: '蓄冷罐', where: '1F', note: '冷源带不走的部分由它补上；满罐按设计负荷可放约 10 分钟（假设），冷机起动的 5 分钟里靠它', conf: 'assumed' },
     { id: 'tmu', name: 'TMU（热管理单元）', where: '2F', note: '下一代的 TMU：在当前一代 TMU（CDU）的基础上双路供电、关键器件冗余、不停机补液，统一调度冷板、泵阀和冷源', conf: 'reported' },
   ],
   rackKw: 600, supplyC: 40, coolingOverhead: 0.06, conf: { rackKw: 'reported', supplyC: 'assumed', coolingOverhead: 'assumed' },
@@ -104,11 +104,12 @@ export function backupRelay(g: Generation, o: { startFails?: number; bess?: bool
   for (const t of tiers) if (t.from <= hold + 1e-9 && t.to > hold) { hold = t.to; used.push(t.name); } else if (t.from <= 1e-9) used.push(t.name);
   return { gensAt, hold, ok: hold >= gensAt, margin: hold - gensAt, /** 柴发最多能失败几次还不掉电 */ maxFails: Math.floor(hold / GEN_ATTEMPT_S + 1e-9) - 1, handoffs: used.length, used };
 }
-/** 空冷岛的取值（假设）：干冷器出水比室外高多少度、一次侧供回水温差、补冷冷机能带多大比例的负载。 */
-export const DRY = { approachK: 8, loopDK: 10, trimShare: 0.4 };
-/** 室外 ambient ℃ 时：要补冷多少、要降多少负载（占 IT 负载的比例）。当前一代没有冷机、靠冷却塔散热，这里不随气温降额（冷却塔受湿球温度的影响没有算）。 */
-export function heatDay(g: Generation, ambient: number, o: { trimOK?: boolean } = {}) {
+/** 空冷岛的取值（假设）：干冷器出水比进风高多少度、一次侧供回水温差、补冷冷机能带多大比例的负载（3 台合计；备用的第 4 台不算）、绝热喷淋把进风温度降多少度。和事件仿真（sim.js）用的是同一组数。 */
+export const DRY = { approachK: 8, loopDK: 10, trimShare: 0.4, sprayK: 5 };
+/** 室外 ambient ℃ 时：要补冷多少、要降多少负载（占 IT 负载的比例）。sprayOK = false：绝热喷淋没有投上；trimOK = false：补冷冷机没有起来。当前一代没有冷机、靠冷却塔散热，这里不随气温降额（冷却塔受湿球温度的影响没有算）。 */
+export function heatDay(g: Generation, ambient: number, o: { trimOK?: boolean; sprayOK?: boolean } = {}) {
   if (g.id === 'gen1') return { need: 0, trim: 0, derate: 0 };
-  const need = Math.max(0, Math.min(1, (ambient + DRY.approachK - g.supplyC) / DRY.loopDK)), trim = o.trimOK === false ? 0 : Math.min(need, DRY.trimShare);
+  const tin = ambient - (o.sprayOK === false || ambient + DRY.approachK <= g.supplyC ? 0 : DRY.sprayK);   // 超过设计点才开喷淋
+  const need = Math.max(0, Math.min(1, (tin + DRY.approachK - g.supplyC) / DRY.loopDK)), trim = o.trimOK === false ? 0 : Math.min(need, DRY.trimShare);
   return { need, trim, derate: need - trim };
 }

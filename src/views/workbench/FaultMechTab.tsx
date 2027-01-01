@@ -2,7 +2,7 @@
 // 每条故障可以在一份独立的仿真里注入一次，把过程一步步列出来（不影响 3D 里正在跑的那份）。
 // 过程和耗时都是仿真估算，没有真机实测。设施的故障率、按需失败概率、修复时间取设施可靠性数据表（src/data/field-data.ts），每个数旁边挂出处角标。
 import { useMemo, useState } from 'react';
-import { FAULT_MODES, MECHANISMS, MCLASS, FTYPE, fmtReal, type FaultMode, type Layer, type Mechanism } from '../../data/library.ts';
+import { FAULT_MODES, MECHANISMS, MCLASS, FTYPE, fmtReal, forGen, modeFor, mechFor, type FaultMode, type GenId, type Layer, type Mechanism } from '../../data/library.ts';
 import { FIELD, LOGISTICS_HOURS, repairNoteOf } from '../../data/field-data.ts';
 import { Sim } from '../../sim/sim.js';
 import { buildSteps, CLS_NAME, type Step } from '../../sim/story.ts';
@@ -15,12 +15,12 @@ const pctOf = (v: number) => `${(v * 100).toFixed(v < 0.01 ? 2 : 1)}%`;
 /** 成功率接近 1 时多给两位，否则都显示成 100%。 */
 const okRate = (p: number) => (p > 0.99 && p < 1 ? `${(p * 100).toFixed(2)}%` : `${Math.round(p * 100)}%`);
 /** 这一页只讲当前一代：故障库里两代共用的条目，把写给下一代的那半句去掉。 */
-const g1 = (t?: string) => (t ?? '').replace(/（下一代[^（）]*）/g, '').replace('（或这台补冷冷机）', '').replace(/下一代[^。；]*[。；]/g, '').trim();
+const g1raw = (t?: string) => (t ?? '').replace(/（下一代[^（）]*）/g, '').replace('（或这台补冷冷机）', '').replace(/下一代[^。；]*[。；]/g, '').trim();
 const MODEL_SRC = '本项目的因果模型：现象和影响是按设施结构推出来的，过程由仿真算';
 
 /** 在一份新的仿真里注入一条故障（可以先关掉若干机制、指定某些按需动作这一次失败），跑 sec 秒，返回步骤。 */
-export function trial(modeId: string, off: string[] = [], sec = 3600, fail: string[] = []): { steps: Step[]; start: number; target: string; state: string } {
-  const sim: any = new (Sim as any)(42);
+export function trial(modeId: string, off: string[] = [], sec = 3600, fail: string[] = [], gen: GenId = 'gen1'): { steps: Step[]; start: number; target: string; state: string } {
+  const sim: any = new (Sim as any)(42, { gen });
   for (const id of off) sim.mech[id] = false;
   for (const id of fail) sim.forceFail(id, 1);
   sim.advance(60);
@@ -34,16 +34,17 @@ const modeCite = (m: FaultMode) => (m.src?.startsWith('官方') ? <Cite level="o
 /** 机制耗时的出处：ReMAP 给的标 R，其余是本仿真的假设。 */
 const timeCite = (m: Mechanism) => (m.src.startsWith('ReMAP') ? <Cite level="remap" text={m.src} /> : <Cite level="assumed" text="动作时间是本仿真模型的假设；图纸和公开数据里都没有" />);
 
-export function FaultMechTab({ layer }: { layer: Layer }) {
-  const modes = FAULT_MODES.filter((m) => m.layer === layer && m.gen !== 'gen2'), mechs = MECHANISMS.filter((m) => m.layer === layer && !m.name.includes('（下一代）'));
+export function FaultMechTab({ layer, gen = 'gen1' }: { layer: Layer; gen?: GenId }) {
+  const G2 = gen === 'gen2', g1 = (t?: string) => (G2 ? t ?? '' : g1raw(t));
+  const modes = forGen(FAULT_MODES, gen).filter((m) => m.layer === layer).map((m) => modeFor(m, gen)), mechs = forGen(MECHANISMS, gen).filter((m) => m.layer === layer).map((m) => mechFor(m, gen));
   const [sel, setSel] = useState<string>(modes[0]?.id ?? ''), [off, setOff] = useState<Record<string, boolean>>({}), [fail, setFail] = useState<Record<string, boolean>>({});
   const offIds = Object.keys(off).filter((k) => off[k]), failIds = Object.keys(fail).filter((k) => fail[k]);
-  const run = useMemo(() => (sel ? trial(sel, offIds, 3600, failIds) : null), [sel, offIds.join(','), failIds.join(',')]);
+  const run = useMemo(() => (sel ? trial(sel, offIds, 3600, failIds, gen) : null), [sel, offIds.join(','), failIds.join(','), gen]);
   const hasFit = modes.some((m) => m.fit != null), nField = modes.filter((m) => m.field).length;
   return <div className="wb-page ar rl">
-    <h2>{LNAME[layer]}：故障模式和保护机制</h2>
-    <p className="wb-note">左边选一条故障，右边是它在仿真里走出来的过程；下面的机制可以关掉、或者指定“这一次动作失败”，再看结果差在哪。过程和耗时是仿真估算，没有真机实测。设施的结构按华为公开图纸；
-      故障率、按需动作的失败概率、修复时间取设施可靠性数据表（{modes.length} 条故障里 {nField} 条对得上表里的一行），数旁边的小角标写了来历，点开或悬停能看到出处；动作时间、备电时间这些图纸和公开数据里都没有的取值是假设。公开数据不是数据中心专有的，也不是芜湖现场的数。</p>
+    <h2>{G2 ? '下一代' : ''}{LNAME[layer]}：故障模式和保护机制</h2>
+    <p className="wb-note">左边选一条故障，右边是它在仿真里走出来的过程；下面的机制可以关掉、或者指定“这一次动作失败”，再看结果差在哪。过程和耗时是仿真估算，没有真机实测。{G2 ? '下一代没有图纸：结构、容量、动作时间都是本项目的假设（依据见“两代对比”页和 docs/design/12），新形态设备（固态变压器、侧柜 CBU / BBU、固态断路器、园区储能、空冷岛喷淋）没有长期运行数据，故障率也是假设；' : '设施的结构按华为公开图纸；'}
+      故障率、按需动作的失败概率、修复时间取设施可靠性数据表（{modes.length} 条故障里 {nField} 条对得上表里的一行），数旁边的小角标写了来历，点开或悬停能看到出处；动作时间、备电时间这些图纸和公开数据里都没有的取值是假设。公开数据不是数据中心专有的，也不是芜湖现场的数。{G2 && '高温天的几条（喷淋、补冷冷机、蓄冷罐）要在室外气温超过设计点时才看得出来：3D 里切到下一代后，用“组合注入”里的高温天场景。'}</p>
     <div className="rl-two">
       <div><h3>故障模式（{modes.length} 条）</h3>
         <table className="wb-t"><thead><tr><th>对象</th><th>故障</th><th>类型</th><th>现象</th><th>影响</th><th>多久一次</th><th>现场修复</th>{hasFit && <th>每卡等效 FIT</th>}<th /></tr></thead>
@@ -67,6 +68,6 @@ export function FaultMechTab({ layer }: { layer: Layer }) {
         <td>{m.p != null ? <>{okRate(m.p)}{m.field ? <Cite level={FIELD[m.field].level === 'user' || FIELD[m.field].level === 'assumed' ? FIELD[m.field].level : 'derived'} text={m.src} /> : m.src.startsWith('ReMAP') ? <Cite level="remap" text={m.src} /> : <Cite level="assumed" text="本仿真模型的假设" />}</> : '—'}</td>
         <td><label><input type="checkbox" checked={!off[m.id]} onChange={(e) => setOff({ ...off, [m.id]: !e.target.checked })} /> 启用</label>
           {m.field && <div><label title="仿真里这个动作平时按数据表的失败概率抽样，绝大多数时候成功；勾上后这一次一定失败，用来看没接住时的过程"><input type="checkbox" checked={!!fail[m.id]} onChange={(e) => setFail({ ...fail, [m.id]: e.target.checked })} /> 这一次失败</label></div>}</td></tr>)}</tbody></table>
-    <p className="wb-note">成功率带角标的几项是按需动作（母联合闸、备机起动、柴发起动、转旁路）：成功率 = 1 − 数据表里这个动作一次失败的概率，仿真里每次动作按它抽样（同一个种子结果相同），失败时走“拒动 / 没接住”的过程，日志里写明这次失败和它的概率。这些概率多数来自美国核电站安全级设备的统计，是维护水平很高时的数；商用设备没有查到公开数据。</p>
+    <p className="wb-note">成功率带角标的几项是按需动作（{G2 ? '储能黑启动、固态断路器切除、备机和补冷冷机起动、喷淋泵起动、TMU 冗余接管、柴发起动' : '母联合闸、备机起动、柴发起动、转旁路'}）：成功率 = 1 − 数据表里这个动作一次失败的概率，仿真里每次动作按它抽样（同一个种子结果相同），失败时走“拒动 / 没接住”的过程，日志里写明这次失败和它的概率。这些概率多数来自美国核电站安全级设备的统计，是维护水平很高时的数；商用设备没有查到公开数据。{G2 && '储能黑启动、固态断路器切除、TMU 冗余接管这三项没有任何公开数据，成功率是假设。'}</p>
   </div>;
 }

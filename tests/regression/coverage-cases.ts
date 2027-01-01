@@ -3,11 +3,12 @@
 //  2. 每条可开关的机制：列一个场景，开和关各跑一次，可观察的结果必须不同（表 TOGGLES）。
 //  3. 每条结构性（不可开关）的机制：一条断言证明它在起作用（表 STRUCT）。
 //  4. 几条两个故障叠加才看得出来的因果链（柴发分组、电池柜、补水放空、冷源 UPS、TMU、风墙、母联拒动）。
+// 这一份是当前一代的；下一代的在 coverage-gen2-cases.ts，写法相同。
 // 两种布局共用这一份：coverage.test.ts 跑 POD 布局，wuhu-coverage.test.ts 跑图纸布局。场景只用两种布局里都有的编号（分区 1、2，超节点 1-1）。
 // 耗时和容量都是模型里的假设值（见 sim.js 顶部的常量），这里断言的是因果关系，不是这些数本身。
 import { describe, expect, it } from 'vitest';
 import { Sim, PRESETS, PODS, STANDBY, LAYOUT, MV_GROUPS, N_TMU, N_FW, GEN_SETS, BAT_CABS, genOf } from '../../src/sim/sim.js';
-import { FAULT_MODES, MECHANISMS } from '../../src/data/library.ts';
+import { FAULT_MODES, MECHANISMS, forGen } from '../../src/data/library.ts';
 import { buildSteps } from '../../src/sim/story.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -130,12 +131,6 @@ const STRUCT: Record<string, { scene: string; check: () => void }> = {
     const s = run((x) => { inj(x, 'UPS-hard'); x.advance(30); });
     expect(hit(s, 'P-PSU')).toBe(1); expect(s.sns['1-1'].racks.every((r: S) => r.powered)).toBe(true); expect(s.comps.ups_1_1_B.load).toBeGreaterThan(s.sns['1-2'].upss[1].load * 1.5);
   } },
-  'C-TES': { scene: '下一代：冷站失电后靠蓄冷罐，供水温度升得比当前一代没有冷源 UPS 时慢得多', check: () => {
-    // 只看头 10 秒：再往后当前一代的 TMU 也停了，机柜过温降频、发热量下降，两边就不是同一个热负荷了
-    const g2 = run((x) => { x.inject('bess'); x.inject('utility'); x.advance(10); }, { 'P-GEN': false }, { gen: 'gen2' });
-    const g1 = run((x) => { x.inject('utility'); x.advance(10); }, { 'P-GEN': false, 'C-CUPS': false });
-    expect(g1.pods['1'].tfws - 25).toBeGreaterThan(0.5); expect(g2.pods['1'].tfws - 25).toBeGreaterThan(0.1); expect(g2.pods['1'].tfws - 25).toBeLessThan((g1.pods['1'].tfws - 25) * 0.5);
-  } },
   'N-IC': { scene: '一个互联柜故障：其余平面分担，任务不中断', check: () => {
     const s = run((x) => { inj(x, 'FABRIC-hard'); x.advance(30); });
     expect(hit(s, 'N-IC')).toBe(1); expect(s.sns['1-1'].icUp).toBe(3); expect(s.sns['1-1'].net).toBeGreaterThan(0.5); expect(jobOn(s, '1-1').state).toBe('running');
@@ -177,7 +172,7 @@ const STRUCT: Record<string, { scene: string; check: () => void }> = {
 
 export function coverage() {
   describe(`覆盖检查（${LAYOUT} 布局）· 故障模式`, () => {
-    const modes = FAULT_MODES.filter((m) => !m.gen || m.gen === 'gen1');
+    const modes = forGen(FAULT_MODES, 'gen1');
     it('当前一代适用 46 条；设施类（供电 / 冷却）的每一条都列了后果断言', () => {
       expect(modes).toHaveLength(46);
       const fac = modes.filter((m) => (m.layer === 'power' && m.at !== 'rack') || m.layer === 'cooling').map((m) => m.id).sort();
@@ -211,7 +206,7 @@ export function coverage() {
   });
 
   describe(`覆盖检查（${LAYOUT} 布局）· 可开关的机制：开和关结果不同`, () => {
-    it('机制库里标了可开关的，表里每条都有', () => expect(Object.keys(TOGGLES).sort()).toEqual(MECHANISMS.filter((m) => m.toggle).map((m) => m.id).sort()));
+    it('机制库里标了可开关的，表里每条都有', () => expect(Object.keys(TOGGLES).sort()).toEqual(forGen(MECHANISMS, 'gen1').filter((m) => m.toggle).map((m) => m.id).sort()));
     it.each(Object.entries(TOGGLES))('%s', (id, c) => {
       const at = (flag: boolean) => c.see(run(c.run, { ...c.mech, [id]: flag }, { seed: c.seed }));
       const on = at(true), off = at(false);
@@ -221,7 +216,7 @@ export function coverage() {
   });
 
   describe(`覆盖检查（${LAYOUT} 布局）· 结构性的机制`, () => {
-    it('机制库里不可开关的，表里每条都有', () => expect(Object.keys(STRUCT).sort()).toEqual(MECHANISMS.filter((m) => !m.toggle).map((m) => m.id).sort()));
+    it('机制库里不可开关的，表里每条都有', () => expect(Object.keys(STRUCT).sort()).toEqual(forGen(MECHANISMS, 'gen1').filter((m) => !m.toggle).map((m) => m.id).sort()));
     it.each(Object.entries(STRUCT))('%s', (_id, c) => c.check());
   });
 

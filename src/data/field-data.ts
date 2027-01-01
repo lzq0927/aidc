@@ -83,7 +83,15 @@ const BASE: FieldRow[] = [
   from('chiller', '冷水机组（离心式）', 'prep-chiller-centrifugal', '起动失败取核电常运行机组的数', { failOnDemand: S('inl2020-chiller-fts').failOnDemand, refs: ['prep-chiller-centrifugal', 'inl2020-chiller-fts'] }),
   row('sst', '固态变压器 SST', 0.05, 24, null, 'assumed', [], '新形态设备，没有长期运行数据'),
   row('bbu', '侧柜 BBU / CBU', 0.02, 2, null, 'assumed', [], '新形态设备，没有长期运行数据；沿用阀控铅酸电池组的量级'),
-  row('bess', '园区构网型储能', 0.1, 24, 0.01, 'assumed', [], '新形态设备，没有长期运行数据'),
+  row('cbu', '侧柜 CBU（超级电容模组）', 0.02, 2, null, 'assumed', [], '新形态设备，没有长期运行数据；容量随温度和循环衰减的速度没有公开数据，量级沿用 BBU 那一行'),
+  row('bess', '园区构网型储能', 0.1, 24, 0.01, 'assumed', [], '新形态设备，没有长期运行数据。按需失败概率指市电失压后黑启动 / 构网建立电压这一次失败，1% 是假设'),
+  row('dcbus', '800V 直流母线段', 0.005, 8, null, 'assumed', [], '新形态设备，没有长期运行数据；量级参照交流母线槽那一行，直流电弧更难熄灭，取得比它高'),
+  row('sscb', '800V 固态断路器（支路保护）', 0.01, 4, 0.001, 'assumed', [], '新形态设备，没有长期运行数据。故障率指误跳（每台每年），按需失败概率指支路短路时没有切除（拒动），都是假设'),
+  row('dcdc', '柜内 DC/DC 电源模块（800V → 50V）', 0.05, 2, null, 'assumed', [], '新形态设备，没有长期运行数据；每柜电源框按 6 个模块 5 用 1 备，也是假设'),
+  row('spray', '空冷岛绝热喷淋（喷淋泵 + 阀组）', +(S('prep-pump-centrifugal-integral').failureRatePerYear! + S('prep-valve-operator-electric').failureRatePerYear!).toFixed(5), S('prep-valve-operator-electric').mttrHours, S('inl2020-mdp-fts-ns').failOnDemand, 'derived', ['prep-pump-centrifugal-integral', 'prep-valve-operator-electric', 'inl2020-mdp-fts-ns'], '一台喷淋泵 + 一个电动阀执行器相加；起动失败借用备用电动泵的数。空冷岛有没有绝热喷淋、喷淋能把进风温度降多少都没有查到公开资料，是假设；喷嘴结垢和水质没有算'),
+  row('tes', '蓄冷罐（罐体 + 充放冷阀组）', +(2 * S('prep-valve-operator-electric').failureRatePerYear!).toFixed(5), S('prep-valve-operator-electric').mttrHours, null, 'derived', ['prep-valve-operator-electric'], '按 2 个电动阀执行器算，罐体本身不计；阀门个数是假设'),
+  row('tmu-redund', '下一代 TMU 的冗余接管（备用控制器 + 另一路供电）', null, null, 0.05, 'assumed', [], '厂商口径是双路供电、关键器件冗余；“接住 95%”是本项目的假设，没有独立验证'),
+  row('sec', '二次侧环路（集管、软管、快接头）', 0.05, 4, null, 'assumed', [], '冷板和快接头的泄漏率没有查到公开数字，是假设'),
   row('dry', '干冷器（空冷岛）', +(S('prep-fan-propeller').failureRatePerYear! + S('prep-motor-induction-le600v').failureRatePerYear!).toFixed(5), S('prep-fan-propeller').mttrHours, S('inl2020-ctf-fts-ns').failOnDemand, 'derived', ['prep-fan-propeller', 'prep-motor-induction-le600v', 'inl2020-ctf-fts-ns'], '按风机 + 电机算，没有塔体；起动失败借用备用冷却塔风机的数'),
 ];
 

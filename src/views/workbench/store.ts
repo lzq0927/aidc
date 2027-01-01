@@ -16,13 +16,13 @@ export const TABS = [['arch', '总体架构'], ['sum', '整座可靠性结论'],
   ['relc', '计算侧可靠性'], ['net', '组网详图'], ['cab', '计算柜内部'], ['path', '通信路径'], ['comm', '训练通信'], ['flow', '检查点流量'], ['train', '训练容错'], ['serve', '推理容错'], ['spare', '备份容量'],
   ['power', '供电单线图'], ['pfm', '供电故障与机制'], ['prel', '供电可靠性'],
   ['cool', '冷却系统图'], ['cfm', '制冷故障与机制'], ['crel', '制冷可靠性'],
-  ['gen', '两代对比'], ['g2arch', '下一代架构图'], ['g2risk', '下一代风险'], ['g2rel', '下一代可靠性']] as const;
+  ['gen', '两代对比'], ['g2arch', '下一代架构图'], ['g2pfm', '下一代供电故障与机制'], ['g2cfm', '下一代制冷故障与机制'], ['g2risk', '下一代风险'], ['g2rel', '下一代可靠性']] as const;
 /** 主页签：整体、分解、计算、供电、制冷；下一代放最后。前五个只讲当前一代。 */
 export const GROUPS = [
   ['all', '整体', ['arch', 'sum', 'weak', 'spec', 'src']], ['split', '分解', ['rela', 'fault', 'compare']],
   ['compute', '计算', ['relc', 'net', 'cab', 'path', 'comm', 'flow', 'train', 'serve', 'spare']],
   ['power', '供电', ['power', 'pfm', 'prel']], ['cooling', '制冷', ['cool', 'cfm', 'crel']],
-  ['next', '下一代', ['gen', 'g2arch', 'g2risk', 'g2rel']],
+  ['next', '下一代', ['gen', 'g2arch', 'g2pfm', 'g2cfm', 'g2risk', 'g2rel']],
 ] as const;
 export const groupOf = (tab: string) => GROUPS.find((g) => (g[2] as readonly string[]).includes(tab)) ?? GROUPS[0];
 export type Tab = (typeof TABS)[number][0];

@@ -900,7 +900,12 @@ export class Twin {
     }
     const job = this.sim.jobs.find((j) => j.id === id);
     if (job) { this.focusSn(job.sn); return; }
-    const v = this.vis[id]; if (!v) return;
+    const v = this.vis[id];
+    if (!v) {   // 仿真里有、3D 里没有单独模型的部件（下一代的 CBU、固态断路器、喷淋、蓄冷罐、一次泵组、二次侧环路）：镜头去它所属的超节点或分区
+      const c = this.sim.comps[id]; if (!c) return;
+      if (c.sn && this.sim.sns[c.sn]) this.focusSn(c.sn); else if (c.pod) this.focusPod(c.pod);
+      return;
+    }
     if (!v.pod) {
       this.closeCabinet();
       this.go(this.world(v.root, v.x, v.h / 2, v.z, 0), 150, this.top ? DIR_TOP : this.view.level === 'campus' ? null : DIR_CAMPUS);

@@ -53,6 +53,8 @@ const LEAD: Record<Tab, string> = {
   crel: '制冷各级设备的故障率、冗余接住的比例和一年的损失。台数按图纸，取值是假设。',
   gen: '当前一代和调研出来的下一代并排比：供电链、备电接力、制冷链各换了什么。下一代没有公开图纸。',
   g2arch: '下一代的分层架构图：800V 直流、侧柜备电、空冷岛。按公开报道和本项目的假设画，不是设计图。',
+  g2pfm: '下一代供电（800V 直流、侧柜 CBU / BBU、固态断路器、园区储能）会出哪些故障、靠哪些机制兜住；选一条故障看它在仿真里走出来的过程。结构和取值都是假设，没有图纸。',
+  g2cfm: '下一代制冷（空冷岛、绝热喷淋、补冷冷机、蓄冷罐、TMU）会出哪些故障、靠哪些机制兜住；选一条故障看它在仿真里走出来的过程。结构和取值都是假设，没有图纸。',
   g2risk: '下一代带来的新风险：哪些已经算进模型，哪些还是缺口，各自怎么缓解。',
   g2rel: '下一代整座的可靠性四步，算法和当前一代相同；新形态设备的取值更不可靠。',
 };
@@ -101,7 +103,7 @@ function Workbench({ onClose }: { onClose: () => void }) {
         : tab === 'prel' ? <RelTab scope="aidc" view="facility" groups={['fac-grid', 'fac-backup', 'fac-power']} key="p" /> : tab === 'crel' ? <RelTab scope="aidc" view="facility" groups={['fac-cooling']} key="cr" />
         : tab === 'g2risk' ? <RelTab scope="aidc" view="gens" gen="gen2" key="gr" /> : tab === 'g2rel' ? <RelTab scope="aidc" view="steps" gen="gen2" key="g2" />
         : tab === 'src' ? <SourcesTab /> : tab === 'weak' ? <WeakTab /> : tab === 'fault' ? <FaultDomainTab />
-        : tab === 'pfm' ? <FaultMechTab layer="power" key="pf" /> : tab === 'cfm' ? <FaultMechTab layer="cooling" key="cf" /> : tab === 'net' ? <TopologyTab /> : tab === 'flow' ? <FlowTab /> : tab === 'comm' ? <CommTab /> : tab === 'spare' ? <SpareTab /> : tab === 'serve' ? <ServeTab /> : tab === 'train' ? <TrainTab /> : tab === 'cool' ? <PlantTab sys="cooling" /> : tab === 'power' ? <PlantTab sys="power" /> : tab === 'compare' ? <CompareTab /> : <LegacyTab tab={tab} />}
+        : tab === 'pfm' ? <FaultMechTab layer="power" key="pf" /> : tab === 'cfm' ? <FaultMechTab layer="cooling" key="cf" /> : tab === 'g2pfm' ? <FaultMechTab layer="power" gen="gen2" key="gpf" /> : tab === 'g2cfm' ? <FaultMechTab layer="cooling" gen="gen2" key="gcf" /> : tab === 'net' ? <TopologyTab /> : tab === 'flow' ? <FlowTab /> : tab === 'comm' ? <CommTab /> : tab === 'spare' ? <SpareTab /> : tab === 'serve' ? <ServeTab /> : tab === 'train' ? <TrainTab /> : tab === 'cool' ? <PlantTab sys="cooling" /> : tab === 'power' ? <PlantTab sys="power" /> : tab === 'compare' ? <CompareTab /> : <LegacyTab tab={tab} />}
     </div>
   </>;
 }

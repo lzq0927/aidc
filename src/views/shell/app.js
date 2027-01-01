@@ -1,6 +1,6 @@
 import './style.css';
 import { Sim, PRESETS, PRESETS_GEN2, PODS, BUILDINGS, SN_PER_POD, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, UPS_CAP, UPS_PER_SIDE, STATUS_TEXT, LAYOUT, ZONE_WORD, zoneName } from '../../sim/sim.js';
-import { LAYERS, FTYPE, FAULT_MODES, MODE, MODE_OF_TYPE, MCLASS, MECHANISMS, MECH, fmtReal } from '../../data/library.ts';
+import { LAYERS, FTYPE, FAULT_MODES as ALL_MODES, MODE, MCLASS, MECHANISMS as ALL_MECHS, MECH as ALL_MECH, fmtReal, forGen, modeFor, mechFor, modeOfType } from '../../data/library.ts';
 import { CAMPUS, capacity, levels } from '../../model/campus.ts';
 import { mountWorkbench } from '../workbench/Workbench.tsx';
 import { mountServeHud, overlayAt } from '../workbench/ServeHud.tsx';
@@ -21,6 +21,11 @@ const pct = (v) => `${Math.round(v * 100)}%`;
 // 设施架构（当前一代 / 下一代）记在本地，切换时重新加载：3D 场景只在启动时搭一次
 const GEN = (() => { try { return localStorage.getItem('aidc.gen') === 'gen2' ? 'gen2' : 'gen1'; } catch { return 'gen1'; } })();
 const sim = new Sim(undefined, { gen: GEN });
+// 故障库和机制库按这一代设施取：只属于另一代的条目不列；两代共用的条目在下一代里换成那套设备的说法
+const FAULT_MODES = forGen(ALL_MODES, GEN).map((m) => modeFor(m, GEN));
+const MECHANISMS = forGen(ALL_MECHS, GEN).map((m) => mechFor(m, GEN));
+const MECH = Object.fromEntries(Object.values(ALL_MECH).map((m) => [m.id, mechFor(m, GEN)]));
+const modeOf = (type) => modeOfType(type, GEN);
 const twin = new Twin($('#view'), viewOf(sim));   // 3D 只拿到只读接口
 window.sim = sim; window.twin = twin; // 便于调试
 // 调试辅助 window.ff 在文件末尾定义（按固定步长推进，浏览器标签页在后台被限速时使用）
@@ -191,7 +196,7 @@ sn950.onTrain3d = (rank) => {
 // 冷却系统图 / 供电单线图：读正在运行的仿真；图上点设备可以跳回 3D 定位，3D 里选中设备也可以跳到图上
 sn950.plant = {
   sim, describe: (id) => sim.describe(id), hasFault: (id) => sim.hasFault(id),
-  inject: (id) => { const c = sim.comps[id]; if (c && MODE_OF_TYPE[c.type]) { setPaused(false); sim.inject(id, MODE_OF_TYPE[c.type]); refresh(); } },
+  inject: (id) => { const c = sim.comps[id]; if (c && modeOf(c.type)) { setPaused(false); sim.inject(id, modeOf(c.type)); refresh(); } },
   repair: (id) => { sim.repair(id); refresh(); },
   locate: (comp, pod, sys) => {
     sn950.close(); userMoved();
@@ -646,7 +651,7 @@ function modesFor(d, id) {
   if (d.type === 'job') return [];
   if (d.type === 'unit') return FAULT_MODES.filter((m) => m.at === d.at || (d.at === 'npu' && m.at === 'job') || (d.at === 'npu' && m.at === 'core') || (d.at === 'node' && (m.at === 'npu' || m.at === 'core')));
   const c = sim.comps[id];
-  if (c.type === 'rack') return FAULT_MODES.filter((m) => ['rack', 'opt', 'l1', 'sfu', 'node', 'npu', 'core'].includes(m.at));
+  if (c.type === 'rack') return FAULT_MODES.filter((m) => ['rack', 'psu', 'opt', 'l1', 'sfu', 'node', 'npu', 'core'].includes(m.at));
   if (c.type === 'ic') return FAULT_MODES.filter((m) => m.at === 'ic' || m.at === 'l2');
   return FAULT_MODES.filter((m) => m.at === c.type);
 }
@@ -709,7 +714,7 @@ function renderInspector(rebuild) {
     act.dataset.key = key; act.innerHTML = '';
     const btn = (text, cls, fn) => { const b = el('button', cls, text); b.onclick = fn; act.appendChild(b); };
     if (inside) btn('查看内部', 'primary', () => { userMoved(); twin.enter(selected); });
-    if (d.type !== 'job' && !isRack && d.type !== 'unit' && d.injectable && !faulty && MODE_OF_TYPE[d.type]) btn('注入故障', 'danger', () => doInject(MODE[MODE_OF_TYPE[d.type]], selected));
+    if (d.type !== 'job' && !isRack && d.type !== 'unit' && d.injectable && !faulty && modeOf(d.type)) btn('注入故障', 'danger', () => doInject(MODE[modeOf(d.type)], selected));
     if (faulty) btn('修复', '', () => { sim.repair(selected); renderInspector(); });
     btn('定位', '', () => { userMoved(); twin.focus(selected, true); });
     // 设施设备和机柜：跳到 2D 系统图上的同一台设备，看它的上下游

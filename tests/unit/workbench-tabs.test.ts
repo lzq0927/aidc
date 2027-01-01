@@ -1,7 +1,7 @@
 // 工作台页签：5 个主页签 + 下一代放最后；每个子页只属于一个主页签；供电、制冷的每条故障都能在独立仿真里走出过程。
 import { describe, expect, it } from 'vitest';
 import { GROUPS, TABS, groupOf } from '../../src/views/workbench/store.ts';
-import { FAULT_MODES } from '../../src/data/library.ts';
+import { FAULT_MODES, forGen } from '../../src/data/library.ts';
 import { trial } from '../../src/views/workbench/FaultMechTab.tsx';
 
 describe('工作台页签', () => {
@@ -24,9 +24,11 @@ describe('工作台页签', () => {
   });
 });
 
-describe('供电、制冷的故障都能注入并走出过程', () => {
-  it.each(FAULT_MODES.filter((m) => m.layer === 'power' || m.layer === 'cooling').map((m) => [m.id]))('%s', (id) => {
-    const r = trial(id, [], 900);
+describe('供电、制冷的故障都能注入并走出过程（两代各跑自己适用的那些）', () => {
+  const FAC = (m: { layer: string }) => m.layer === 'power' || m.layer === 'cooling';
+  it.each((['gen1', 'gen2'] as const).flatMap((g) => forGen(FAULT_MODES, g).filter(FAC).map((m) => [g, m.id] as const)))('%s · %s', (g, id) => {
+    const r = trial(id, [], 900, [], g);
     expect(r.steps.length).toBeGreaterThan(0); expect(r.steps[0].cls).toBe('fault'); expect(r.target).toBeTruthy();
   });
+  it('下一代的两个故障与机制子页在“下一代”主页签里', () => { expect(groupOf('g2pfm')[0]).toBe('next'); expect(groupOf('g2cfm')[0]).toBe('next'); expect(TABS).toHaveLength(29); });
 });

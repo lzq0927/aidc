@@ -40,10 +40,12 @@ describe('两代：备电接力和高温天', () => {
     expect(backupRelay(GEN2, { startFails: 6 }).ok).toBe(true);   // 储能在，就撑得住
   });
   it('电池衰减到七成，下一代的余量按比例缩短', () => expect(backupRelay(GEN2, { bess: false, health: 0.7 }).hold).toBeCloseTo(0.01 + 179.99 * 0.7, 6));
-  it('高温天：32℃ 以下不用补冷；补冷冷机在时 36℃ 以上才降载，不在时 32℃ 以上就降', () => {
+  it('高温天：32℃ 以下不用补冷；有喷淋时 36℃ 还不用补冷，44℃ 才要降载；喷淋或补冷冷机不在时更早降', () => {
     expect(heatDay(GEN2, 30).need).toBe(0);
-    expect(heatDay(GEN2, 36).derate).toBeCloseTo(0, 9); expect(heatDay(GEN2, 40).derate).toBeCloseTo(0.4, 9);
-    expect(heatDay(GEN2, 36, { trimOK: false }).derate).toBeCloseTo(0.4, 9);
+    // 设计点 32℃；超过后喷淋把进风降 5℃：36℃ 不用补冷，40℃ 补 30%，44℃ 补 70%（冷机只带 40%，降 30%）
+    expect(heatDay(GEN2, 32).need).toBe(0); expect(heatDay(GEN2, 36).need).toBeCloseTo(0, 9); expect(heatDay(GEN2, 40).need).toBeCloseTo(0.3, 9); expect(heatDay(GEN2, 40).derate).toBeCloseTo(0, 9); expect(heatDay(GEN2, 44).derate).toBeCloseTo(0.3, 9);
+    expect(heatDay(GEN2, 36, { sprayOK: false }).need).toBeCloseTo(0.4, 9); expect(heatDay(GEN2, 40, { sprayOK: false }).derate).toBeCloseTo(0.4, 9);
+    expect(heatDay(GEN2, 40, { trimOK: false }).derate).toBeCloseTo(0.3, 9);
     expect(heatDay(GEN1, 40).derate).toBe(0);
   });
 });

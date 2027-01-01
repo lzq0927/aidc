@@ -1,13 +1,25 @@
 // 故障模式库和可靠性机制库的结构检查
 import { describe, expect, it } from 'vitest';
-import { FAULT_MODES, MECHANISMS, MODE, MECH, MCLASS, LAYERS, MODE_OF_TYPE, tDemo } from '../../src/data/library.ts';
+import { FAULT_MODES, MECHANISMS, MODE, MECH, MCLASS, LAYERS, MODE_OF_TYPE, MODE_OF_TYPE_G2, forGen, tDemo } from '../../src/data/library.ts';
 import { FIELD } from '../../src/data/field-data.ts';
 
 const AT = ['core', 'npu', 'node', 'opt', 'l1', 'sfu', 'l2', 'rack', 'job', 'ic', 'sto', 'mgmt', 'ups', 'tx', 'utility', 'gen', 'cdu', 'pump', 'chiller', 'tower',
-  'bat', 'bw', 'lvt', 'mvf', 'mvb', 'mvt', 'genbus', 'cups', 'fw', 'water'];   // 后一行是当前一代按图纸新增的设施部件
+  'bat', 'bw', 'lvt', 'mvf', 'mvb', 'mvt', 'genbus', 'cups', 'fw', 'water',
+  'psu', 'scb', 'cbu', 'bess', 'spray', 'tes', 'hm', 'sec'];   // 后一行是当前一代按图纸新增的设施部件
+
+/** 当前一代适用的故障模式。 */
+const G1M = forGen(FAULT_MODES, 'gen1');
+/** 原来两代共用、下一代有了自己的条目以后划归当前一代的 7 条（设备本身只有当前一代有）。 */
+const LEGACY_SHARED = ['UPS-hard', 'UPSINV-hard', 'TX-hard', 'CDU-hard', 'PUMP-hard', 'CHILLER-hard', 'TOWER-hard'];
 
 describe('故障模式库', () => {
-  it('46 条（40 条取自 ReMAP 和设施模型，其中 11 条是当前一代按图纸新增的设施故障；6 条取自官方故障快恢清单），标识唯一', () => { expect(FAULT_MODES).toHaveLength(46); expect(Object.keys(MODE)).toHaveLength(46); expect(FAULT_MODES.filter((m) => m.gen === 'gen1')).toHaveLength(11); expect(FAULT_MODES.filter((m) => m.src?.startsWith('官方'))).toHaveLength(6); });
+  it('下一代适用 45 条：28 条两代共用 + 17 条下一代专有；专有的都是设施故障，没有 FIT', () => {
+    const g2 = forGen(FAULT_MODES, 'gen2'), own = g2.filter((m) => m.gen === 'gen2');
+    expect(g2).toHaveLength(45); expect(own).toHaveLength(17); expect(FAULT_MODES.filter((m) => m.gen === 'gen1')).toHaveLength(18);
+    for (const m of own) { expect(['power', 'cooling']).toContain(m.layer); expect(m.fit).toBeNull(); }
+    expect(own.filter((m) => !m.field).map((m) => m.id)).toEqual(['DCSHORT-hard']);   // 直流支路的短路率没有查到公开数据，也没有合适的行可借用
+  });
+  it('46 条（40 条取自 ReMAP 和设施模型，其中 11 条是当前一代按图纸新增的设施故障；6 条取自官方故障快恢清单），标识唯一', () => { expect(G1M).toHaveLength(46); expect(Object.keys(MODE)).toHaveLength(FAULT_MODES.length); expect(FAULT_MODES.filter((m) => m.gen === 'gen1' && !LEGACY_SHARED.includes(m.id))).toHaveLength(11); expect(FAULT_MODES.filter((m) => m.src?.startsWith('官方'))).toHaveLength(6); });
   it('层、注入位置、类型都在已知范围内', () => {
     const layers = LAYERS.map((l) => l.id);
     for (const m of FAULT_MODES) { expect(layers).toContain(m.layer); expect(AT).toContain(m.at); expect(['hard', 'slow', 'sdc']).toContain(m.type); }
@@ -16,9 +28,10 @@ describe('故障模式库', () => {
     for (const m of FAULT_MODES) (m.layer === 'power' && m.at !== 'rack') || m.layer === 'cooling' || m.src?.startsWith('官方') ? expect(m.fit).toBeNull() : expect(m.fit).toBeGreaterThan(0);
   });
   it('亚健康模式的速度系数在 0 和 1 之间', () => { for (const m of FAULT_MODES) if (m.type === 'slow') { expect(m.slow).toBeGreaterThan(0); expect(m.slow).toBeLessThan(1); } });
-  it('点设备注入时用的默认模式都存在，而且注入位置就是这种部件', () => { for (const [type, id] of Object.entries(MODE_OF_TYPE)) { expect(MODE[id]).toBeDefined(); expect(MODE[id].at).toBe(type); } });
+  it('点设备注入时用的默认模式都存在，而且注入位置就是这种部件', () => { for (const [type, id] of [...Object.entries(MODE_OF_TYPE), ...Object.entries(MODE_OF_TYPE_G2)]) { expect(MODE[id]).toBeDefined(); expect(MODE[id].at).toBe(type); }
+    for (const id of Object.values(MODE_OF_TYPE_G2)) expect(MODE[id].gen).toBe('gen2'); });
   it('设施级条目指向设施可靠性数据表：每台每年次数 / 按需失败概率 / 修复时间由表给出，和每卡等效 FIT 分开', () => {
-    const fac = FAULT_MODES.filter((m) => (m.layer === 'power' && m.at !== 'rack') || m.layer === 'cooling');
+    const fac = G1M.filter((m) => (m.layer === 'power' && m.at !== 'rack') || m.layer === 'cooling');
     expect(fac).toHaveLength(20); expect(fac.filter((m) => m.field)).toHaveLength(19);   // UPS 并机系统没有查到公开数据
     for (const m of FAULT_MODES) {
       if (!m.field) { expect(m.perYear, m.id).toBeNull(); expect(m.onDemand).toBeNull(); expect(m.repairHours).toBeNull(); continue; }
@@ -32,10 +45,14 @@ describe('故障模式库', () => {
 });
 
 describe('可靠性机制库', () => {
-  it('40 条，标识唯一', () => { expect(MECHANISMS).toHaveLength(40); expect(Object.keys(MECH)).toHaveLength(40); });
+  it('当前一代 39 条、下一代 41 条（33 条两代共用），标识唯一', () => {
+    expect(forGen(MECHANISMS, 'gen1')).toHaveLength(39); expect(forGen(MECHANISMS, 'gen2')).toHaveLength(41); expect(MECHANISMS.filter((m) => !m.gen)).toHaveLength(33);
+    expect(Object.keys(MECH)).toHaveLength(MECHANISMS.length);
+  });
   it('六类的条数', () => {
-    const n = Object.fromEntries(MCLASS.map((c) => [c.id, MECHANISMS.filter((m) => m.cls === c.id).length]));
-    expect(n).toEqual({ protect: 17, detect: 6, recover: 8, contain: 5, ckpt: 3, maint: 1 });
+    const n = (g: 'gen1' | 'gen2') => Object.fromEntries(MCLASS.map((c) => [c.id, forGen(MECHANISMS, g).filter((m) => m.cls === c.id).length]));
+    expect(n('gen1')).toEqual({ protect: 16, detect: 6, recover: 8, contain: 5, ckpt: 3, maint: 1 });
+    expect(n('gen2')).toEqual({ protect: 18, detect: 6, recover: 8, contain: 5, ckpt: 3, maint: 1 });
   });
   it('成功率和检出率在 0 和 1 之间，耗时为正', () => {
     for (const m of MECHANISMS) { if (m.p != null) { expect(m.p).toBeGreaterThan(0); expect(m.p).toBeLessThanOrEqual(1); } if (m.real != null) expect(m.real).toBeGreaterThan(0); }
