@@ -151,11 +151,11 @@ describe('设施侧的取值只有一个来源：设施可靠性数据表', () =
     }
     expect(facilityMeasures('gen1').find((m) => m.id === 'fac-cool-standby')!.ids).toEqual(['cool-module']);   // 冷却塔、水泵的基线已经高于 99.9%
   });
-  it('改成数据表以后的结果：主要贡献仍然是两项假设（漏液、TMU），合计的量级不变', () => {
+  it('改成数据表以后的结果：当前一代的主要贡献是两项假设（漏液、TMU）；下一代的 TMU 按每个超节点 1 台（和事件仿真一致）以后，排在漏液后面的是 CBU', () => {
     const g1 = facilityLoss('gen1'), g2 = facilityLoss('gen2'), g2p = facilityLoss('gen2', { pessimistic: true });
     const top = (r: typeof g1) => [...r.rows].sort((a, b) => b.hoursPerYear - a.hoursPerYear).slice(0, 2).map((x) => x.id);
-    expect(top(g1)).toEqual(['cool-loop', 'cool-cdu']); expect(top(g2)).toEqual(['cool-loop', 'cool-tmu']); expect(top(g2p)[0]).toBe('cool-tmu');
-    expect(g1.hoursPerYear).toBeCloseTo(4.70, 1); expect(g2.hoursPerYear).toBeCloseTo(3.22, 1); expect(g2p.hoursPerYear).toBeCloseTo(12.04, 1);
+    expect(top(g1)).toEqual(['cool-loop', 'cool-cdu']); expect(top(g2)).toEqual(['cool-loop', 'sn-cbu']); expect(top(g2p)[0]).toBe('sn-cbu');
+    expect(g1.hoursPerYear).toBeCloseTo(4.70, 1); expect(g2.hoursPerYear).toBeCloseTo(2.64, 1); expect(g2p.hoursPerYear).toBeCloseTo(8.54, 1);
     expect(f('cool-loop').level).toBe('assumed'); expect(f('cool-cdu').absorbLevel).toBe('assumed');
   });
 });

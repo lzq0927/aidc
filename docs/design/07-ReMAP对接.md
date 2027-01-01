@@ -1,5 +1,7 @@
 # 07 ReMAP 对接
 
+这一篇讲的是和 ReMAP 之间**通过文件交换参数**这件事。可用度评估本身已经不靠文件来回传：ReMAP 的计算核心后来原样迁入了本仓库（`src/remap/`），工作台里直接出评估结果，方法和口径见 [13](13-可靠性四步与分层建模.md)。
+
 ## 1 分工和方向
 
 两个工具各自独立运行，通过文件交换数据（你选定的方式）。
@@ -26,7 +28,7 @@ flowchart LR
 | AIDC → ReMAP | 超节点的数量关系 | ReMAP 按规模折算部件数量 |
 | AIDC → ReMAP | 仿真算出的参数取值和依据 | ReMAP 的措施参数有物理依据 |
 
-AIDC 不读也不写 ReMAP 的评估结果（可用度、MTBF、达标判定）。
+交换的文件里不含评估结果（可用度、MTBF、达标判定）：这些数现在由迁入的计算核心在本仓库里算，只在 [13](13-可靠性四步与分层建模.md) 和页面上出现。
 
 ## 2 导入：ReMAP 模型 → AIDC 的库
 
@@ -95,7 +97,7 @@ ReMAP 的 `SupernodeTopology` 描述各层的数量关系，用来按规模折�
 
 说明：
 
-- `supernodesPerPod` 不导出。ReMAP 里的"Pod"是平台分组（默认 32 个超节点一组），AIDC 里的 POD 是 10MW 的供电冷却单元（4 个超节点），两者不是一个概念。
+- `supernodesPerPod` 不导出。ReMAP 里的"Pod"是平台分组（默认 32 个超节点一组），AIDC 里的 `pod` 是冷源分区（`wuhu` 布局下是象限，13 个超节点；`pod` 布局下是 POD，4 个超节点），两者不是一个概念。
 - 互联柜数量官方有两种说法（正文 2 柜、图和官网规格 4 柜）。导出时带上当前形态用的是哪一种，ReMAP 那边已经把它记为"来源冲突"。
 - 核对：按 ReMAP 的光模块公式，2 × 节点数 × 每节点光链路 = 2 × 128 × 16 = 4096，和 AIDC 的 2048 条链路 × 2 端一致。
 
@@ -146,7 +148,7 @@ interface EvidenceItem {
 | 检出时间 | `detectHours` | 秒 ÷ 3600 |
 | 网络退化期间的速度损失 | `{级别}.impact` 或 `impact` | 1 − 速度系数 |
 
-前三项 demo 已经能算（2D 工作台右栏的"给 ReMAP 的参数"）。后四项要等事件仿真改成真实时间、流量场景 F3 和 F4 做完。
+现在导出的只有前三项（`overhead`、`restart.hours`、`reworkHours`，见 `src/io/evidence.ts`）。检出时间、弹性恢复和进程重调度的耗时仍取机制库里的值，没有导出；网络退化对训练速度的影响不做成措施参数，只放在 `findings` 里（见 4.5）。
 
 和 ReMAP 现有措施的对照，以默认场景为例：
 
@@ -217,7 +219,7 @@ AIDC 导出的一律记为**设计假设**。理由：仿真不是实测；而�
 | 复算 | 证据包里带完整场景；在 AIDC 里重新打开，结果必须和包里的 `results` 一致 |
 | 版本 | 两边的版本标识写在文件头；不认识的版本拒绝读取并说明原因 |
 
-ReMAP 的参数清单和取值范围抄一份放在 AIDC 的 `io/remap-schema.ts` 里，并注明抄自 ReMAP 哪个版本。ReMAP 改了模型定义，这一份要跟着改；测试里用一份 ReMAP 的真实模型文件做读写往返，定义对不上时测试会失败。
+ReMAP 的参数清单和取值范围抄在 `src/io/remap.ts` 里（`REMAP_VERSION`、`REMAP_LEVELS`、`REMAP_PARAMS`、`REMAP_CATEGORIES`、`isRatioParam`），读模型的结构校验用 zod 写在同一个文件里。ReMAP 改了模型定义，这一份要跟着改；测试里用一份 ReMAP 的真实模型文件（`tests/fixtures/remap-core.default.json`）做读写往返，定义对不上时测试会失败。
 
 ## 6 ReMAP 一侧需要配合的事
 
