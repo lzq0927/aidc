@@ -8,7 +8,7 @@ import { parseUnit, JOB_STATE, NODES_PER_SN, CORES_PER_NPU, STEP_SEC } from '../
 import { buildSteps } from '../../sim/story.ts';
 import { viewOf } from '../../sim/view.ts';
 import { Twin, STATUS_COLOR } from '../twin3d/scene.js';
-import { WINGS } from '../twin3d/common.js';
+import { WINGS, C_FEED_A, C_FEED_B, C_SRC, C_SUPPLY, C_RETURN, C_CW } from '../twin3d/common.js';
 import { Chart, ClusterChart, phaseSegs } from '../shared/charts.js';
 
 const $ = (s) => document.querySelector(s);
@@ -56,7 +56,7 @@ function renderCrumbs() {
 const N = { pod: PODS.length, sn: PODS.length * SN_PER_POD };
 function scaleInfo() {
   const v = view, racks = (sns) => `${num(sns * RACKS_PER_SN)} 计算柜 + ${num(sns * ICS_PER_SN)} 互联柜`, cards = (sns) => `<em>${num(sns * RACKS_PER_SN * NPU_PER_RACK)} 张 NPU 卡</em>`;
-  if (v.level === 'campus' && v.zone === 'park') { const L = Object.fromEntries(levels().map((l) => [l.id, l])), c = capacity(); return ['AIDC 园区（GW 级）', `${L.building.count} 栋机房楼（3 排 × 4 栋）+ ${CAMPUS.genBuildings} 栋柴发楼 · ${L.pod.count} 个 ${ZONE_WORD} · ${num(L.sn.count)} 个超节点 · <em>${num(L.campus.cards)} 张 NPU 卡</em> · 峰值 IT ${(c.itMw / 1000).toFixed(2)} GW · ${CAMPUS.hv.stations} 座 220kV 变电站。只有 1 号组团逐柜仿真，其余是同构的外观`]; }
+  if (v.level === 'campus' && v.zone === 'park') { const L = Object.fromEntries(levels().map((l) => [l.id, l])), c = capacity(); return ['AIDC 园区（GW 级）', `${L.building.count} 栋机房楼（3 排 × 4 栋）+ ${CAMPUS.genBuildings} 栋柴发楼 · ${L.pod.count} 个 ${ZONE_WORD} · ${num(L.sn.count)} 个超节点 · <em>${num(L.campus.cards)} 张 NPU 卡</em> · 峰值 IT ${(c.itMw / 1000).toFixed(2)} GW · ${CAMPUS.hv.stations} 座 220kV 变电站。只有 ${LAYOUT === 'wuhu' ? '1 号楼' : '1 号组团里的 1 号楼和 2 号楼南排'}逐柜仿真，其余是同构的外观`]; }
   if (v.level === 'campus' && LAYOUT === 'wuhu') return ['1 号楼', `逐柜仿真：1 号楼整栋（${N.pod} 个象限，每个象限 ${SN_PER_POD} 个超节点，按华为公开图纸）· ${N.sn} 个超节点 · ${racks(N.sn)} · ${cards(N.sn)} · IT 负载 ${mw(sim.kpi.itPower)} MW`];
   if (v.level === 'campus') return ['1 号楼 + 2 号楼南排', `逐柜仿真：1 号楼整栋（三排 12 个 POD）和 2 号楼南排（4 个 POD）· ${N.pod} 个 POD · ${N.sn} 个超节点 · ${racks(N.sn)} · ${cards(N.sn)} · IT 负载 ${mw(sim.kpi.itPower)} MW`];
   if (v.level === 'building') {
@@ -81,7 +81,7 @@ function scaleInfo() {
     return [c.name, `8 个计算节点 × 8 卡 = <em>${NPU_PER_RACK} 张 NPU 卡</em> · ${c.power.toFixed(0)} kW · 背部 4 块灵衢互联刀片（128 个 800G 光口）· 2 块 IO 转换刀片 · 点击节点可抽出`];
   }
   if (c.type === 'ic') return [c.name, `4 台灵衢互联设备（L2）· 每台 128 个 800G 光口 · 承载 2 个平面 · ${c.power.toFixed(0)} kW · 连接本超节点 ${RACKS_PER_SN} 个计算柜`];
-  if (c.type === 'cdu') return [c.name, `冷量分配单元 · 板式换热器 + 双泵（N+1）· 二次侧流量 ${pct(c.flow)}`];
+  if (c.type === 'cdu') { const ps = sim.sns[c.sn].pumps; return [c.name, ps.length > 2 ? `${ps.length} 台 TMU（每台自带板式换热器和循环泵）+ 公共集管 · 图纸每个供电单元 ${ps.length} 台，3 用 1 备是假设，内部布置是示意 · ${ps.filter((p) => !p.fault).length} 台在转 · 二次侧流量 ${pct(c.flow)}` : `冷量分配单元 · 板式换热器 + 双泵（1 用 1 备）· 二次侧流量 ${pct(c.flow)}`]; }
   if (c.type === 'ups') return [c.name, `${UPS_PER_SIDE} 台 600kVA 并联（图纸）· 只带超节点 ${c.sn} · 负载 ${mw(c.load)} MW（${pct(c.load / UPS_CAP)}）· 每台配一个屋面电池柜，备电时间是假设`];
   if (c.type === 'sto') return [c.name, `12 个存储节点 × 24 块 NVMe 盘 · 存放检查点和数据集 · 本${ZONE_WORD === 'POD' ? ' POD ' : '象限'}4 柜纠删码（容忍 1 柜）`];
   return [c.name, ''];
@@ -373,6 +373,9 @@ $('#btn-reset').onclick = () => {
 };
 $('#btn-step').onclick = () => { stepMode = !stepMode; $('#btn-step').classList.toggle('on', stepMode); };
 $('#btn-log').onclick = () => { const h = $('#events').classList.toggle('hidden'); $('#btn-log').textContent = h ? '全部事件' : '收起事件'; if (!h) $('#events').scrollTop = 1e6; };
+// 管线和粒子的颜色（和 3D 里用的是同一组常量）
+$('#legend-lines').innerHTML = [[C_FEED_A, 'A 路供电'], [C_FEED_B, 'B 路供电'], [C_SRC, '市电 / 柴发来的中压'], [C_SUPPLY, '冷冻水 / 冷却液 供'], [C_RETURN, '回水 / 回液'], [C_CW, '冷却水（去冷却塔）'], [0xff9a2e, '光纤 / 数据']]
+  .map(([c, t]) => `<span><i style="background:${hex(c)}"></i>${t}</span>`).join('');
 $('#legend').innerHTML = Object.entries(STATUS_TEXT).map(([k, v]) => `<span><i style="background:${hex(STATUS_COLOR[k])}"></i>${v}</span>`).join('');
 
 // ---------- 指标曲线：园区总览 + 当前 POD ----------
@@ -382,7 +385,7 @@ mk('#charts-global', { title: 'IT 负载', unit: 'MW', min: 0, max: 160, digits:
 
 const group = (title) => $('#charts-pod').appendChild(el('h5', '', title));
 // UPS 曲线：供电按超节点分，一个 POD 有 4 个供电单元 × A、B 两侧 = 8 条线。传 POD 编号画 8 条（同一个超节点同色，B 侧虚线），传超节点编号（如 '1-2'）只画这个超节点的 A、B 两条
-const SN_COLORS = ['#2b7fd9', '#d98613', '#8a5cd6', '#2f9e5b'];
+const SN_COLORS = ['#2b7fd9', '#d98613', '#8a5cd6', '#2f9e5b', '#c2417a', '#14a3a8', '#7a6a1d', '#5b6b7a', '#e0563a', '#3d55c4', '#8bab2a', '#a34ec2', '#2d8a8a'];   // 图纸布局一个象限 13 个超节点，每个一种颜色
 const AB = (prefix) => (key) => {
   const [p, k] = String(key).split('-');
   if (k) return ['A', 'B'].map((s) => ({ key: `${prefix}_ups_${p}_${k}_${s}`, label: `UPS-${s}` }));
@@ -396,12 +399,12 @@ group('计算（按超节点）');
 addPod({ title: 'NPU 频率', unit: '% 额定', min: 0, max: 100 }, SN('freq'));
 addPod({ title: 'NPU 最高结温', unit: '°C', min: 30, max: 90, ref: { v: 85, label: '降频阈值 85°C' } }, SN('temp'));
 group('供电');
-addPod({ title: 'UPS 输出电压（4 个超节点 × A/B）', unit: 'V', min: 0, max: 400 }, AB('v'));
+addPod({ title: `UPS 输出电压（${SN_PER_POD} 个超节点 × A/B）`, unit: 'V', min: 0, max: 400 }, AB('v'));
 addPod({ title: 'UPS 负载率', unit: '%', min: 0, max: 100, ref: { v: 100, label: '额定容量' } }, AB('load'));
 addPod({ title: GEN === 'gen2' ? 'BBU 电量' : '电池 SOC', unit: '%', min: 0, max: 100 }, AB('soc'));
 group('冷却');
 addPod({ title: '一次侧供水温度', unit: '°C', min: 20, max: 40, digits: 1 }, (p) => [{ key: 'tfws_' + p, label: '供水' }]);
-addPod({ title: 'CDU 二次侧流量', unit: '%', min: 0, max: 100 }, SN('flow'));
+addPod({ title: 'TMU（CDU）二次侧流量', unit: '%', min: 0, max: 100 }, SN('flow'));
 
 // ---------- 本次故障影响（抽屉内）----------
 const sec = (v) => `${v.toFixed(1)} s`;
@@ -458,7 +461,12 @@ function chartIdOf(s) {
   if (job) return prog(job);
   if (s.cls === 'fault') {
     if (!c) return null;
-    if (['ups', 'tx', 'utility', 'gen', 'mv'].includes(c.type)) return 'volt:' + (c.sn || pp);   // 变压器 / UPS 故障只看它所在超节点的 A、B 两条
+    // 象限一级的曲线有 13 × 2 条线，故障过程里只挑一个有代表性的超节点：中压组取这一组的第一个，园区级的取 1 号
+    const one = (x) => (LAYOUT === 'wuhu' && !String(x).includes('-') ? `${x}-1` : x);
+    if (['mvf', 'mvb', 'mvt'].includes(c.type)) { const g = sim.pods[c.pod]?.mvGroups?.[c.g - 1]; return 'volt:' + (g ? `${c.pod}-${g.k0}` : one(pp)); }
+    if (c.type === 'bat') return 'soc:' + (c.sn || one(pp));
+    if (['ups', 'tx', 'utility', 'gen', 'mv', 'lvt', 'bw', 'genbus'].includes(c.type)) return 'volt:' + (c.sn || one(pp));
+    if (['cups', 'water', 'fw'].includes(c.type)) return 'tfws:' + pp;   // 变压器 / UPS 故障只看它所在超节点的 A、B 两条
     if (c.type === 'chiller' || c.type === 'tower') return 'tfws:' + pp;
     if (c.type === 'cdu' || c.type === 'pump') return 'flow:' + c.sn;
     if (c.type === 'rack') return prog(sim.jobs.find((x) => x.sn === c.sn || x.from === c.sn));
@@ -467,7 +475,7 @@ function chartIdOf(s) {
   switch (s.mech) {
     case 'P-PSU': case 'P-OVL': return 'load:' + ((c && c.sn) || s.sn || pp);
     case 'P-2N': return 'soc:' + ((c && c.sn) || s.sn || pp);
-    case 'P-GEN': return 'volt:' + p;
+    case 'P-GEN': return 'volt:' + (LAYOUT === 'wuhu' ? `${p}-1` : p);
     case 'I-PCAP': return 'freq:' + c.sn;
     case 'C-STANDBY': case 'C-TES': return 'tfws:' + pp;
     case 'C-PUMP': return 'flow:' + c.sn;
@@ -483,7 +491,7 @@ function chartDef(id) {
     case 'soc': return { title: `${GEN === 'gen2' ? 'BBU 电量' : '电池 SOC'} · ${upsScope(key)}`, unit: '%', min: 0, max: 100, series: AB('soc')(key) };
     case 'freq': return { title: `NPU 频率 · 超节点 ${key}`, unit: '% 额定', min: 0, max: 100, series: [{ key: 'freq_' + key, label: 'NPU 频率' }] };
     case 'tfws': return { title: `一次侧供水温度 · ${zoneName(key)}`, unit: '°C', min: 20, max: 40, digits: 1, series: [{ key: 'tfws_' + key, label: '供水' }] };
-    case 'flow': return { title: `CDU 二次侧流量 · 超节点 ${key}`, unit: '%', min: 0, max: 100, series: [{ key: 'flow_' + key, label: '流量' }] };
+    case 'flow': return { title: `TMU（CDU）二次侧流量 · 超节点 ${key}`, unit: '%', min: 0, max: 100, series: [{ key: 'flow_' + key, label: '流量' }] };
     // 每个 step 的耗时：降频后从 1.0 秒涨到 1.4 秒左右；加载检查点期间任务停着、没有 step，曲线断开；重算期间耗时是正常的，但算的是回滚丢掉的旧进度（图上用底色标出来）。
     // 不画累计进度，是因为横轴按阶段分段缩放以后，累计曲线的斜率在各段之间不能直接比
     case 'stime': return job && { title: `每个 step 的耗时 · ${job.name}`, unit: '秒', min: STEP_SEC * 0.9, max: STEP_SEC * 1.5, digits: 1, series: [{ key: 'stime_' + job.id, label: 'step 耗时', color: '#d98613' }], phases: 'ph_' + job.id };
@@ -759,5 +767,13 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+// 场景已经生成：撤掉加载提示；第一次进来给一条操作提示，12 秒后淡出
+{ const bt = $('#boot'); if (bt) { bt.classList.add('done'); setTimeout(() => bt.remove(), 600); }
+  const gd = $('#guide'); let seen = false; try { seen = !!localStorage.getItem('aidc.guide'); } catch {}
+  if (gd && !seen) {
+    gd.classList.remove('hidden');
+    const close = () => { gd.classList.add('fade'); setTimeout(() => gd.remove(), 700); try { localStorage.setItem('aidc.guide', '1'); } catch {} };
+    gd.querySelector('.x').onclick = close; setTimeout(close, 12000);
+  } }
 // 调试辅助：按固定帧长推进 sec 秒的现实时间（浏览器标签页在后台被限速时使用）。和正常运行走同一条路径，逐步讲解的定格和快进都照常生效
 window.ff = (sec = 0) => { for (let i = 0, n = Math.round(sec / 0.05); i < n; i++) tick(0.05); refresh(); };

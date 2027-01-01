@@ -40,7 +40,7 @@ const FAULT_EXPECT: Record<string, (s: S, t: string) => void> = {
     const g = G1(s); expect(g.feeder.A.live).toBe(false); expect(g.tie.closed).toBe(true); expect(g.bus.A.live).toBe(true);
     for (const x of g.sns) { expect(x.txs.A.live).toBe(true); expect(x.lvt.closed).toBe(false); expect(x.upss[0].mode).toBe('online'); }
     expect(hit(s, 'P-MVTIE')).toBe(1); expect(hit(s, 'P-LVTIE')).toBe(0);   // 低压母联等上级，没有动
-    const [lost, tied] = ['P-2N', 'P-MVTIE'].map((m) => s.events.find((e: S) => e.mech === m));   // 母线段失电（UPS 转锂电）到母联合上隔 5 秒（假设）
+    const [lost, tied] = ['P-2N', 'P-MVTIE'].map((m) => s.events.find((e: S) => e.mech === m));   // 母线段失电（UPS 转电池）到母联合上隔 5 秒（假设）
     expect(lost.comp).toBe('mvb_1_1_A'); expect(tied.t - lost.t).toBeGreaterThan(4.9); expect(tied.t - lost.t).toBeLessThan(5.3);
   },
   'MVB-hard': (s) => {
@@ -107,13 +107,13 @@ const TOGGLES: Record<string, Toggle> = {
   'C-TIER': { scene: '没有故障，跑满一个检查点周期（12 分钟）', run: (s) => s.advance(720), see: (s) => hit(s, 'C-TIER') > 0, on: true, off: false },
   'C-FAST': { scene: '没有故障，跑 6 分钟：离上一次保存最久的任务隔了多久', run: (s) => s.advance(360), see: (s) => Math.max(...s.jobs.filter((j: S) => j.kind === 'train').map((j: S) => j.ckptT)) <= 125, on: true, off: false },
   // ---- 维护 ----
-  'M-REPAIR': { scene: '一路 UPS 故障，2 小时零 2 分钟后', run: (s) => { inj(s, 'UPS-hard'); s.advance(7320); }, see: (s) => ({ 故障还在: s.hasFault('ups_1_1_A'), 几路供电: s.sns['1-1'].feeds }), on: { 故障还在: false, 几路供电: 2 }, off: { 故障还在: true, 几路供电: 1 } },
+  'M-REPAIR': { scene: '一路 UPS 故障，6 小时零 2 分钟后（UPS 的更换时间：公开数据的修理 2 小时 + 到场和备件等待 4 小时）', run: (s) => { inj(s, 'UPS-hard'); s.advance(6 * 3600 + 120); }, see: (s) => ({ 故障还在: s.hasFault('ups_1_1_A'), 几路供电: s.sns['1-1'].feeds }), on: { 故障还在: false, 几路供电: 2 }, off: { 故障还在: true, 几路供电: 1 } },
 };
 
 // ---------------------------------------------------------------- 3. 结构性的机制
 /** 不可开关的机制：场景 + 一组断言，证明仿真里有这条逻辑。 */
 const STRUCT: Record<string, { scene: string; check: () => void }> = {
-  'P-2N': { scene: '变压器故障、低压母联关掉：这一侧 UPS 无缝转锂电，电压不掉，业务正常', check: () => {
+  'P-2N': { scene: '变压器故障、低压母联关掉：这一侧 UPS 无缝转电池，电压不掉，业务正常', check: () => {
     const s = run((x) => { inj(x, 'TX-hard'); x.advance(30); }, { 'P-LVTIE': false }), u = s.comps.ups_1_1_A;
     expect(u.mode).toBe('battery'); expect(u.volt).toBeGreaterThan(390); expect(u.soc).toBeLessThan(1); expect(s.sns['1-1'].feeds).toBe(2); expect(jobOn(s, '1-1').status).toBe('ok'); expect(hit(s, 'P-2N')).toBeGreaterThan(0);
   } },
@@ -299,7 +299,7 @@ export function coverage() {
       expect(g.bus.A.live).toBe(true); for (const x of g.sns) { expect(x.lvt.closed).toBe(false); expect(x.txs.A.live).toBe(true); }
     });
 
-    it('变压器故障 + 低压母联拒动：这一侧 UPS 靠锂电，放空后另一路独自带', () => {
+    it('变压器故障 + 低压母联拒动：这一侧 UPS 靠电池，放空后另一路独自带', () => {
       const s = run((x) => { for (let k = 0; k < BAT_CABS - 1; k++) x.inject('bat_1_1_A'); x.inject('lvt_1_1'); x.inject('tx_1_1_A'); x.advance(30); });
       expect(s.sns['1-1'].lvt.closed).toBe(false); expect(s.comps.ups_1_1_A.mode).toBe('battery'); expect(s.mstat['P-LVTIE']).toMatchObject({ n: 1, ok: 0 });
       s.advance(600); expect(s.comps.ups_1_1_A.mode).toBe('dead'); expect(s.sns['1-1'].feeds).toBe(1); expect(jobOn(s, '1-1').status).toBe('ok');

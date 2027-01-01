@@ -15,6 +15,10 @@ describe('工作台页签', () => {
     for (const old of ['arch', 'gen', 'rela', 'relc', 'net', 'cab', 'path', 'fault', 'cool', 'power', 'flow', 'comm', 'spare', 'serve', 'train', 'compare', 'spec']) expect(all).toContain(old);
     expect(groupOf('cool')[0]).toBe('cooling'); expect(groupOf('serve')[0]).toBe('compute'); expect(groupOf('gen')[0]).toBe('next');
   });
+  it('“整体”里有薄弱点排序，排在整座结论后面', () => {
+    const all = GROUPS[0][2] as readonly string[];
+    expect(all).toContain('weak'); expect(all.indexOf('weak')).toBe(all.indexOf('sum') + 1); expect(groupOf('weak')[0]).toBe('all');
+  });
   it('下一代的内容只在最后一个主页签里', () => {
     for (const g of GROUPS.slice(0, 5)) for (const t of g[2]) expect(t.startsWith('g2')).toBe(false);
   });

@@ -35,7 +35,7 @@ describe('两代：备电接力和高温天', () => {
   it('柴发一次起机成功，两代都撑得到', () => { for (const g of [GEN1, GEN2]) expect(backupRelay(g).ok).toBe(true); });
   it('没有园区储能时，下一代能容忍的柴发起机失败次数比当前一代少', () => {
     const a = backupRelay(GEN1, { startFails: 6 }), b = backupRelay(GEN2, { startFails: 6, bess: false });
-    expect(a.hold).toBe(300); expect(b.hold).toBe(180); expect(a.maxFails).toBe(9); expect(b.maxFails).toBe(5);
+    expect(a.hold).toBe(600); expect(b.hold).toBe(180); expect(a.maxFails).toBe(19); expect(b.maxFails).toBe(5);   // 当前一代电池 10 分钟，和事件仿真的 BAT_AUTONOMY 一致
     expect(a.ok).toBe(true); expect(b.ok).toBe(false);
     expect(backupRelay(GEN2, { startFails: 6 }).ok).toBe(true);   // 储能在，就撑得住
   });
@@ -45,5 +45,17 @@ describe('两代：备电接力和高温天', () => {
     expect(heatDay(GEN2, 36).derate).toBeCloseTo(0, 9); expect(heatDay(GEN2, 40).derate).toBeCloseTo(0.4, 9);
     expect(heatDay(GEN2, 36, { trimOK: false }).derate).toBeCloseTo(0.4, 9);
     expect(heatDay(GEN1, 40).derate).toBe(0);
+  });
+});
+
+describe('当前一代的取值和事件仿真一致', () => {
+  it('电池 10 分钟、柴发 30 秒并机、一次侧供水 25℃', () => {
+    expect(GEN1.backup.find((b) => b.id === 'bat')!.to).toBe(600);
+    expect(GEN1.backup.find((b) => b.id === 'gen')!.from).toBe(30);
+    expect(GEN1.supplyC).toBe(25);
+  });
+  it('当前一代的文字里不出现已经废弃的说法', () => {
+    const text = JSON.stringify(GEN1);
+    for (const w of ['5 分钟', '每个 POD', '能源中轴', '合成一台']) expect(text).not.toContain(w);
   });
 });

@@ -26,7 +26,7 @@ export const CLS_NAME: Record<StepClass, string> = { fault: '故障', detect: '�
 export const clsOf = (mech: string): StepClass => { const c = MECH[mech] ? MECH[mech].cls : 'recover'; return c === 'detect' ? 'detect' : c === 'protect' ? 'protect' : c === 'contain' && mech !== 'I-LB' ? 'degrade' : 'recover'; };
 // 步骤标题用的短名
 export const SHORT: Record<string, string> = {
-  'P-2N': 'UPS 转锂电', 'P-OVL': 'UPS 短时过载', 'P-PSU': '另一路 UPS 接管', 'P-GEN': '柴发启动', 'C-STANDBY': '备机投入', 'C-PUMP': '其余 TMU 升速', 'C-TES': '蓄冷罐放冷',
+  'P-2N': 'UPS 转电池', 'P-OVL': 'UPS 短时过载', 'P-PSU': '另一路 UPS 接管', 'P-GEN': '柴发启动', 'C-STANDBY': '备机投入', 'C-PUMP': '其余 TMU 升速', 'C-TES': '蓄冷罐放冷',
   'P-MVTIE': '中压母联自投', 'P-LVTIE': '低压母联合闸', 'C-CUPS': '冷源 UPS 供电', 'C-FW': '备用风墙投入', 'R-SPARE': '热备超节点',
   'N-OPT': '光链路保护倒换', 'N-IC': '其余互联柜分担', 'S-EC': '纠删码降级读写', 'M-HA': '管理面主备倒换',
   'D-FAC': '设施监控告警', 'D-SLA': '业务监控告警', 'D-DEGR': '集群劣化检测', 'D-HARD': '中断检测', 'D-SLOW': '亚健康检测', 'D-SDC': '静默故障检测',

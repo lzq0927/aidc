@@ -3,6 +3,7 @@
 // 园区有两种布局（src/sim/layout.js）：wuhu = 华为公开图纸的象限，pod = 本项目原来的 POD。③ 楼、④ 分区剖面和容量表按布局画；页面上可以切换（切换要重新加载）。
 import { CAMPUS, LAYOUTS, campusOf, type Layout, HV_SITES, capacity, groupOrigin, levels, DC_SITES, GEN_SITES } from '../../model/campus.ts';
 import { exportSvg } from './TopologyTab.tsx';
+import { Cite } from './Cite.tsx';
 import { hooks, setState } from './store.ts';
 import { useLayoutEffect, useRef, useState } from 'react';
 
@@ -20,6 +21,8 @@ function Box({ x, y, w, h, t, s, fill = '#fff', stroke = C.line, bold = false, d
     {t && <text x={x + w / 2} y={y + h / 2 + (s ? -2 : 4)} textAnchor="middle" className="ar-t">{t}</text>}
     {s && <text x={x + w / 2} y={y + h / 2 + 11} textAnchor="middle" className="ar-s">{s}</text>}</g>;
 }
+/** 框放不下的名称写在框外（上或下），带白色描边，压在线上也看得清。 */
+const Out = ({ x, y, t, s }: { x: number; y: number; t: string; s?: string }) => <g className="ar-halo"><text x={x} y={y} textAnchor="middle" className="ar-t">{t}</text>{s && <text x={x} y={y + 13} textAnchor="middle" className="ar-s">{s}</text>}</g>;
 const Ln = ({ p, c, w = 2, dash = false }: { p: number[][]; c: string; w?: number; dash?: boolean }) => <polyline points={p.map((q) => q.join(',')).join(' ')} fill="none" stroke={c} strokeWidth={w} strokeDasharray={dash ? '5 3' : undefined} strokeLinejoin="round" />;
 /** 每一层左边的说明：层名、数量、卡数、功率、这一层的供电和制冷。 */
 function Side({ y, n, name, lines, onGo, go }: { y: number; n: number; name: string; lines: string[]; onGo?: () => void; go?: string }) {
@@ -73,10 +76,10 @@ export function ArchTab({ gen: fixed }: { gen?: 'gen1' | 'gen2' } = {}) {
   return <div className="wb-two ar" ref={root} key={gen}>
     <aside className="ck-par">
       <h4>总体架构</h4>
-      <p className="hint">现在是<b>{wuhu ? '芜湖图纸布局（象限）' : 'POD 布局'}</b>。从园区到一张卡共六层。右边每一层画的是它里面有什么、供电和制冷在这一层怎么走；下面的表是每一层的数量。</p>
-      <table className="pl-rows ar-tab"><thead><tr><th>层级</th><th>全园区个数</th><th>每个含卡</th><th>峰值 IT</th></tr></thead>
+      <p className="hint">现在是<b>{wuhu ? '芜湖图纸布局（象限）' : 'POD 布局'}</b>。从园区到一张卡共六层，右边分五张图画（最后一张把超节点、机柜、卡画在一起）：每一层里面有什么、供电和制冷在这一层怎么走。下面的表是每一层的数量。</p>
+      <table className="pl-rows ar-tab"><thead><tr><th>层级<Cite level="drawing" text="一栋楼里的数量按华为公开的《3D数据中心概要设计图库》：每栋 52 个供电单元（这里一个供电单元带一个超节点，假设）、4 个象限。园区 12 栋楼、6 个组团的划分是本项目的假设。超节点 1,024 卡、16 计算柜 + 4 互联柜是 Atlas 950 的官方规格。" /></th><th>全园区</th><th>每个含卡</th><th>峰值 IT<Cite level="assumed" text="按计算柜峰值 140 kW、互联柜 20 kW 折算（本项目的假设），没有实测。" /></th></tr></thead>
         <tbody>{levels().map((l) => <tr key={l.id}><td>{l.name}</td><td>{num(l.count)}</td><td>{num(l.cards)}</td><td>{mwText(l.itMw)}</td></tr>)}</tbody></table>
-      <h4>容量核算（峰值口径）</h4>
+      <h4>容量核算（峰值口径）<Cite level="derived" text="由上表的峰值 IT 功率和设备台数推算：PUE、220kV 主变容量、柴发和降压站的单机容量都是本项目的假设或按台数倒推的，不是选型结果。" /></h4>
       <table className="pl-rows"><tbody>
         <tr><td>IT 负载</td><td>{mwText(cap.itMw)}</td></tr>
         <tr><td>含制冷和损耗</td><td>{mwText(cap.totalMw)}（PUE {c.pue}）</td></tr>
@@ -110,7 +113,7 @@ export function ArchTab({ gen: fixed }: { gen?: 'gen1' | 'gen2' } = {}) {
         {/* ① 园区 */}
         <Side y={20} n={1} name="园区" lines={[`${L.building.count} 栋机房楼 + ${c.genBuildings} 栋柴发楼 · ${L.pod.count} 个${ZL}`, `${num(L.campus.cards)} 张 NPU 卡`, `峰值 IT ${mwText(cap.itMw)}，总用电 ${mwText(cap.totalMw)}`, `供电：${c.hv.stations} 座 220kV 站，110kV 送各组团`, `制冷：不设集中冷站，每个${ZP}自带`]} go="在 3D 里看整个园区" onGo={go ? () => go('park') : undefined} />
         <rect x={px(-720)} y={pz(200) - 4} width={1900 * s1} height={8} fill="#c9ced3" /><text x={px(1180)} y={pz(200) + 18} textAnchor="end" className="ar-s">市政道路 · 园区大门</text>
-        {HV_SITES.map((h) => <g key={h.id}><Box x={px(h.x - 75)} y={pz(h.z - 65)} w={150 * s1} h={130 * s1} t={`220kV ${h.id}`} s={`${c.hv.txPerStation}×${c.hv.txMva}MVA`} fill="#eef0f2" stroke={C.hv} bold /></g>)}
+        {HV_SITES.map((h) => <g key={h.id}><Box x={px(h.x - 75)} y={pz(h.z - 65)} w={150 * s1} h={130 * s1} t={h.id} fill="#eef0f2" stroke={C.hv} bold /><Out x={px(h.x)} y={h.id === 'B' ? pz(h.z - 65) + 130 * s1 + 15 : pz(h.z - 65) - 19} t={`220kV 站 ${h.id}`} s={`${c.hv.txPerStation} × ${c.hv.txMva} MVA`} /></g>)}
         {Array.from({ length: c.groups }, (_, g) => { const o = groupOrigin(g), hv = HV_SITES.reduce((a, b) => (Math.hypot(b.x - o.x, b.z - o.z) < Math.hypot(a.x - o.x, a.z - o.z) ? b : a));
           return <g key={g}>
             <Ln p={[[px(hv.x), pz(hv.z)], [px(hv.x), pz(o.z - 100)], [px(o.x - 124), pz(o.z - 100)], [px(o.x - 124), pz(o.z)]]} c={C.hv} w={1.2} dash />
@@ -142,9 +145,9 @@ export function ArchTab({ gen: fixed }: { gen?: 'gen1' | 'gen2' } = {}) {
           <Box x={gx(dx - 35)} y={gz(c.genBldSouthZ - c.genBldD / 2)} w={70 * s2} h={c.genBldD * s2} t={`柴发楼 G${k + 1}`} s={`${c.genSetsPerBuilding} 组 × ${c.gens.perSet} 台`} fill="#fbf3d6" stroke="#a8842a" />
           <Ln p={[[gx(dx - 35), gz(118 + k * 8)], [gx(-82 - k * 4), gz(118 + k * 8)], [gx(-82 - k * 4), gz(14)]]} c={C.mv} w={2} dash />
         </g>)}
-        <Box x={gx(-150)} y={gz(-26)} w={52 * s2} h={52 * s2} t="110kV 降压站" s={`${c.stepDown.tx} 台主变`} fill="#eef0f2" stroke={C.hv} bold />
+        <Box x={gx(-150)} y={gz(-26)} w={52 * s2} h={52 * s2} t="降压站" s={`${c.stepDown.tx} 台主变`} fill="#eef0f2" stroke={C.hv} bold /><Out x={gx(-150) + 26 * s2} y={Math.min(gz(-26), gz(26)) - 8} t="110kV / 10kV" />
         <Box x={gx(-96)} y={gz(-14)} w={20 * s2} h={28 * s2} t="中压" s="ATS" fill="#fbf3d6" stroke={C.mv} bold />
-        {g2 && <g><Box x={gx(-160)} y={gz(42)} w={38 * s2} h={24 * s2} t="构网型储能" s="变流升压舱" fill="#fde9cf" stroke={C.bat} bold /><Ln p={[[gx(-122), gz(54)], [gx(-90), gz(54)], [gx(-90), gz(14)]]} c={C.bat} w={2.4} /></g>}
+        {g2 && <g><Box x={gx(-160)} y={gz(42)} w={38 * s2} h={24 * s2} t="储能" fill="#fde9cf" stroke={C.bat} bold /><Out x={gx(-160) + 19 * s2} y={Math.max(gz(42), gz(42) + 24 * s2) + 15} t="构网型储能" s="变流升压舱" /><Ln p={[[gx(-122), gz(54)], [gx(-90), gz(54)], [gx(-90), gz(14)]]} c={C.bat} w={2.4} /></g>}
         <Box x={gx(77)} y={gz(126)} w={16 * s2} h={34 * s2} t="油罐" />
         <Ln p={[[gx(-98), gz(0)], [gx(-96), gz(0)]]} c={C.mv} w={3} />
         {([[C.A, -74, 40.5, -13], [C.B, -70, 38, -15.5]] as const).map(([col, x, zo, zm]) => <g key={col}>{[1, -1].map((s) => <Ln key={s} p={[[gx(-76), gz(s * 3)], [gx(x), gz(s * 3)], [gx(x), gz(s * zo)], [gx(219), gz(s * zo)]]} c={col} w={2} />)}<Ln p={[[gx(x), gz(zm)], [gx(219), gz(zm)]]} c={col} w={2} /></g>)}
@@ -161,7 +164,7 @@ export function ArchTab({ gen: fixed }: { gen?: 'gen1' | 'gen2' } = {}) {
         {FL.map(([f, what, fill], r) => <g key={f}><text x={X0 + 60} y={Y3 + 44 + r * 52} textAnchor="end" className="ar-t">{f}</text><text x={X0 + 60} y={Y3 + 57 + r * 52} textAnchor="end" className="ar-s">{wuhu && r === 3 && !g2 ? '水力模块 · TMU' : what}</text>
           {Array.from({ length: 4 }, (_, i) => <rect key={i} x={fx(i)} y={Y3 + 22 + r * 52} width={podW} height={48} fill={fill} stroke={i === 0 ? '#2b7fd9' : C.line} strokeWidth={i === 0 ? 1.8 : 0.8} />)}</g>)}
         {Array.from({ length: 4 }, (_, i) => <g key={i}><text x={fx(i) + podW / 2} y={Y3 + 14} textAnchor="middle" className="ar-t">{wuhu ? `象限 ${i + 1}` : `POD-${i + 1}`}</text>
-          <text x={fx(i) + podW / 2} y={Y3 + 51} textAnchor="middle" className="ar-s">{g2 ? `${P.towers} 干冷器 · 储能电池` : `${P.towers} 冷却塔 · 电池间`}</text><text x={fx(i) + podW / 2} y={Y3 + 103} textAnchor="middle" className="ar-s">{g2 ? `SST × ${nU} · 800V 直流 × ${nU}` : `${nU} 变压器 · ${nU} 组 UPS`}</text>
+          <text x={fx(i) + podW / 2} y={Y3 + 51} textAnchor="middle" className="ar-s">{g2 ? `${P.towers} 干冷器 · 储能电池` : `${P.towers} 冷却塔 · 电池间`}</text><text x={fx(i) + podW / 2} y={Y3 + 103} textAnchor="middle" className="ar-s">{g2 ? `${nU} 台 SST · 800V 直流` : `${nU} 变压器 · ${nU} 组 UPS`}</text>
           <text x={fx(i) + podW / 2} y={Y3 + 155} textAnchor="middle" className="ar-s">{c.snPerPod} 超节点 · {num(L.pod.cards)} 卡</text><text x={fx(i) + podW / 2} y={Y3 + 207} textAnchor="middle" className="ar-s">{g2 ? `补冷冷机 × ${P.chillers} · 蓄冷罐` : wuhu ? `${P.pumpSets} 撬块 · ${c.snPerPod} 组 TMU` : `水力模块 · ${P.pumpSets} 组泵`}</text></g>)}
         <text x={fx(0)} y={Y3 + 248} className="ar-s">蓝框的这一{wuhu ? '个象限' : '根柱子'}在下一层放大。3F 的供电是每个超节点一套（一个{ZL} {c.snPerPod} 套）。</text>
         {(() => { const x0 = fx(4) + 90, y0 = Y3 + 30, k = 1.45, bx = (x: number) => x0 + (x + 67) * k, bz = (z: number) => y0 + (66 - z) * k;
@@ -178,7 +181,7 @@ export function ArchTab({ gen: fixed }: { gen?: 'gen1' | 'gen2' } = {}) {
           </g>; })()}
 
         {/* ④ 分区（象限 / POD）。当前一代按华为公开图纸：每个超节点一个供电单元；冷却塔 → 水力模块（板换 + 泵）→ TMU，没有冷机和蓄冷罐 */}
-        <Side y={Y4} n={4} name={`${Z}（剖面放大）`} lines={[wuhu ? `每栋楼 ${c.podsPerBuilding} 个；一个冷源分区，${c.snPerPod} 个超节点` : `每栋楼 ${c.podsPerBuilding} 个；10MW 级独立单元`, `${num(L.pod.cards)} 张卡 · 峰值 IT ${mwText(L.pod.itMw)}`,
+        <Side y={Y4} n={4} name={`${Z}（剖面放大）`} lines={[wuhu ? `每栋楼 ${c.podsPerBuilding} 个；一个冷源分区，${c.snPerPod} 个超节点` : `每栋楼 ${c.podsPerBuilding} 个；独立的供电和冷源单元`, `${num(L.pod.cards)} 张卡 · 峰值 IT ${mwText(L.pod.itMw)}`,
           ...(g2 ? ['供电 2N：每个超节点一套，A、B 各一台', '　　　SST + 直流电源（单侧 ' + upsMw + '）', '　　　+ 2F 侧柜 CBU / BBU', `制冷：屋面 ${P.towers} 台干冷器（空冷岛）`, `　　　${spare}；高温天补冷冷机投入，`, `　　　有蓄冷罐；${P.cdus} 组 TMU 隔开一、二次侧`]
             : ['供电 2N：每个超节点一个供电单元，', `　　　A、B 各一台变压器 + ${P.upsPerSide} 台 600kVA`, `　　　UPS（单侧 ${upsMw}）+ 屋面电池柜`, `制冷：${P.towers} 台冷却塔 ${spare} → 水力模块`, `　　　（板换 + ${P.pumpSets} 组泵 2 用 1 备）→ ${P.cdus} 组`, `　　　TMU（各 ${P.tmuPerSn} 台）。没有冷机、蓄冷罐`, '　　　几用几备是假设']),
           ...(wuhu ? [`中压：${c.mvGroups.length} 个中压组，各带 ${c.mvGroups.join(' / ')} 个超节点`] : []),

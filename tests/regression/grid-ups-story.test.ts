@@ -1,4 +1,4 @@
-// 市电中断 → UPS 转锂电 → 超节点 1-1 两路 UPS 在放电中故障 → 计算集群掉电 → 训练中断 → 倒换 + CKPT 回滚
+// 市电中断 → UPS 转电池 → 超节点 1-1 两路 UPS 在放电中故障 → 计算集群掉电 → 训练中断 → 倒换 + CKPT 回滚
 // 这条故事线的步骤顺序、时间、每一步引用的数字，以及同一种 UPS 故障在有市电时的对照
 import { describe, expect, it } from 'vitest';
 import { Sim, PRESETS } from '../../src/sim/sim.js';
@@ -16,8 +16,8 @@ describe('市电中断 + 两路 UPS 放电中故障', () => {
   const steps = buildSteps(sim), T0 = sim.ep.start, at = (i: number) => steps[i].t - T0;
   const [grid, bat, gen, cool, ups, stop, mig, ckpt, result] = steps;
 
-  it('九步：市电中断 → UPS 转锂电 → 柴发启动 → 冷源 UPS 供电 → 两路 UPS 故障 → 训练中断 → 倒换 → CKPT 回滚 → 恢复', () => {
-    expect(steps.map((s) => s.title)).toEqual(['110kV 变电站（市电）：市电中断', 'UPS 转锂电', '柴发启动', '冷源 UPS 供电', '超节点 1-1 UPS-A、UPS-B：UPS 逆变器故障', '训练中断：step 数停止增长', '任务倒换到热备超节点', 'CKPT 回滚', '业务恢复']);
+  it('九步：市电中断 → UPS 转电池 → 柴发启动 → 冷源 UPS 供电 → 两路 UPS 故障 → 训练中断 → 倒换 → CKPT 回滚 → 恢复', () => {
+    expect(steps.map((s) => s.title)).toEqual(['110kV 变电站（市电）：市电中断', 'UPS 转电池', '柴发启动', '冷源 UPS 供电', '超节点 1-1 UPS-A、UPS-B：UPS 逆变器故障', '训练中断：step 数停止增长', '任务倒换到热备超节点', 'CKPT 回滚', '业务恢复']);
     expect(steps.map((s) => s.cls)).toEqual(['fault', 'protect', 'protect', 'protect', 'fault', 'detect', 'recover', 'recover', 'result']);
     expect(grid.cls).toBe('fault');
   });
@@ -36,7 +36,7 @@ describe('市电中断 + 两路 UPS 放电中故障', () => {
     expect(gen.t1! - T0).toBeGreaterThan(29); expect(gen.t1! - T0).toBeLessThan(32);
   });
 
-  it('第一段：转锂电后业务不受影响（算出来的），UPS 输出电压和 step 耗时都没有变', () => {
+  it('第一段：转电池后业务不受影响（算出来的），UPS 输出电压和 step 耗时都没有变', () => {
     expect(bat.desc).toContain('0 毫秒'); expect(bat.res).toContain('56 个业务全部正常');
     const v = series(sim, 'v_ups_1_1_A', T0 + 0.5, T0 + 14), st = series(sim, 'stime_' + job.id, T0 + 0.5, T0 + 14);
     expect(v.length).toBeGreaterThan(5); expect(Math.min(...v)).toBeGreaterThan(390);
@@ -112,10 +112,10 @@ describe('对照：同样的 UPS 逆变器故障，发生在有市电的时候',
     expect(sim.jobs.every((j: any) => j.status === 'ok')).toBe(true);
   });
 
-  it('旁路没有锂电后备：之后市电一断，A 路立即掉电，B 路独自带全部负载', () => {
+  it('旁路没有电池后备：之后市电一断，A 路立即掉电，B 路独自带全部负载', () => {
     sim.inject('utility'); sim.advance(20);
     expect(u.mode).toBe('dead'); expect(sim.sns['1-1'].feeds).toBe(1); expect(sim.comps.ups_1_1_B.mode).toBe('battery');
-    expect(sim.events.some((e: any) => e.comp === 'ups_1_1_A' && e.msg.includes('正由旁路供电，输入中断后没有锂电后备'))).toBe(true);
+    expect(sim.events.some((e: any) => e.comp === 'ups_1_1_A' && e.msg.includes('正由旁路供电，输入中断后没有电池后备'))).toBe(true);
     // 柴发并上后这一路也不会自己恢复；修好才重新并网
     sim.advance(60); expect(sim.comps.mv.source).toBe('gen'); expect(u.mode).toBe('dead');
     sim.repair('ups_1_1_A'); sim.advance(5); expect(u.mode).toBe('online'); expect(sim.sns['1-1'].feeds).toBe(2);

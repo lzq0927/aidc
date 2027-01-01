@@ -61,7 +61,7 @@ export async function loadAssets(twin, api = '/api/assets/manifest') {
         // 实拍贴图铺得很密，远看会看出一格一格的重复：地面再乘一层原来那张 1500 米一铺的深浅变化，把重复打散
         if (map && name === 'ground' && m.map) {
           const macro = m.map, k = t.tile / 1500;
-          m.onBeforeCompile = (sh) => { sh.uniforms.macroMap = { value: macro }; sh.fragmentShader = 'uniform sampler2D macroMap;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>\n diffuseColor.rgb *= clamp(1.0 + (texture2D(macroMap, vMapUv * ${k.toFixed(6)}).g - 0.3) * 4.0, 0.7, 1.4);`); };
+          m.onBeforeCompile = (sh) => { sh.uniforms.macroMap = { value: macro }; sh.fragmentShader = 'uniform sampler2D macroMap;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>\n { float farK = smoothstep(220.0, 900.0, length(vViewPosition)); diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(map, vMapUv, 7.0).rgb * diffuse, farK); }\n diffuseColor.rgb *= clamp(1.0 + (texture2D(macroMap, vMapUv * ${k.toFixed(6)}).g - 0.3) * 4.0, 0.7, 1.4);`); };
         }
         if (map) { m.map = map; const c = TINT[name] || [1, 1, 1]; m.color.setRGB(c[0], c[1], c[2]); }
         if (normal) { m.normalMap = normal; m.normalScale.setScalar(name === 'clad' ? 0.7 : 1); }
@@ -91,7 +91,7 @@ export async function loadAssets(twin, api = '/api/assets/manifest') {
         if (b.kind !== kind || !b.body) continue;
         const hidden = (b.hiddenMat ||= new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
         const cast = b.body.castShadow; b.body.material = hidden; b.body.castShadow = false;
-        for (const o of b.deco) if (!b.psu || !b.psu.includes(o)) o.visible = false;
+        for (const o of b.deco) if (!b.psu || !b.psu.includes(o)) { o.visible = false; o.userData.off = true; }
         for (const [mat, geos] of byMat) {
           const im = new THREE.InstancedMesh(mergeGeometries(geos).applyMatrix4(fit), mat, b.items.length);
           im.instanceMatrix = b.body.instanceMatrix; im.castShadow = cast; im.receiveShadow = true; im.frustumCulled = false; b.body.parent.add(im); b.deco.push(im);

@@ -10,7 +10,7 @@ exports[`故障回归 · 启用现场更换 > BAT-hard 1`] = `
     "M-REPAIR",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 21600,
   "state": "recovered",
 }
 `;
@@ -42,7 +42,7 @@ exports[`故障回归 · 启用现场更换 > BUSWAY-hard 1`] = `
     "P-PSU",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 43200,
   "state": "recovered",
 }
 `;
@@ -62,7 +62,7 @@ exports[`故障回归 · 启用现场更换 > CDU-hard 1`] = `
     "R-MIGRATE",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 44600,
   "state": "recovered",
 }
 `;
@@ -78,7 +78,7 @@ exports[`故障回归 · 启用现场更换 > CHILLER-hard 1`] = `
     "M-REPAIR",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 73980,
   "state": "recovered",
 }
 `;
@@ -159,7 +159,7 @@ exports[`故障回归 · 启用现场更换 > CUPS-hard 1`] = `
     "M-REPAIR",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 21600,
   "state": "recovered",
 }
 `;
@@ -210,7 +210,7 @@ exports[`故障回归 · 启用现场更换 > FANWALL-hard 1`] = `
     "M-REPAIR",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 85930,
   "state": "recovered",
 }
 `;
@@ -225,7 +225,7 @@ exports[`故障回归 · 启用现场更换 > GEN-hard 1`] = `
     "M-REPAIR",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 80210,
   "state": "recovered",
 }
 `;
@@ -240,7 +240,7 @@ exports[`故障回归 · 启用现场更换 > GENBUS-hard 1`] = `
     "M-REPAIR",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 148790,
   "state": "recovered",
 }
 `;
@@ -289,7 +289,7 @@ exports[`故障回归 · 启用现场更换 > LVT-hard 1`] = `
     "M-REPAIR",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 19440,
   "state": "recovered",
 }
 `;
@@ -375,7 +375,7 @@ exports[`故障回归 · 启用现场更换 > MVB-hard 1`] = `
     "P-LVTIE",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 148790,
   "state": "recovered",
 }
 `;
@@ -392,7 +392,7 @@ exports[`故障回归 · 启用现场更换 > MVF-hard 1`] = `
     "P-MVTIE",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 36360,
   "state": "recovered",
 }
 `;
@@ -407,7 +407,7 @@ exports[`故障回归 · 启用现场更换 > MVT-hard 1`] = `
     "M-REPAIR",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 53350,
   "state": "recovered",
 }
 `;
@@ -536,7 +536,7 @@ exports[`故障回归 · 启用现场更换 > PUMP-hard 1`] = `
     "M-REPAIR",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 73980,
   "state": "recovered",
 }
 `;
@@ -636,7 +636,7 @@ exports[`故障回归 · 启用现场更换 > TOWER-hard 1`] = `
     "M-REPAIR",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 142200,
   "state": "recovered",
 }
 `;
@@ -653,7 +653,7 @@ exports[`故障回归 · 启用现场更换 > TX-hard 1`] = `
     "P-LVTIE",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 90940,
   "state": "recovered",
 }
 `;
@@ -684,7 +684,7 @@ exports[`故障回归 · 启用现场更换 > UPS-hard 1`] = `
     "P-PSU",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 21600,
   "state": "recovered",
 }
 `;
@@ -700,7 +700,7 @@ exports[`故障回归 · 启用现场更换 > UPSINV-hard 1`] = `
     "P-BYP",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 21600,
   "state": "recovered",
 }
 `;
@@ -715,7 +715,7 @@ exports[`故障回归 · 启用现场更换 > UPSMOD-hard 1`] = `
     "M-REPAIR",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 21600,
   "state": "recovered",
 }
 `;
@@ -733,7 +733,7 @@ exports[`故障回归 · 启用现场更换 > UTIL-hard 1`] = `
     "P-GEN",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 14400,
   "state": "recovered",
 }
 `;
@@ -742,13 +742,19 @@ exports[`故障回归 · 启用现场更换 > WATER-hard 1`] = `
 {
   "alarms": 0,
   "contained": 0,
-  "events": 4,
+  "events": 2744,
   "mechs": [
+    "D-DEGR",
     "D-FAC",
+    "D-SLA",
+    "I-PRIO",
+    "I-THERM",
     "M-REPAIR",
+    "R-CKPT",
+    "R-MIGRATE",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 46050,
   "state": "recovered",
 }
 `;
@@ -766,7 +772,7 @@ exports[`故障回归 · 启用现场更换 > 组合：市电中断 + 柴发 G2 
     "P-GEN",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 80210,
   "state": "recovered",
 }
 `;
@@ -788,7 +794,7 @@ exports[`故障回归 · 启用现场更换 > 组合：市电中断，电池放�
     "R-MIGRATE",
   ],
   "podOk": 16,
-  "recovered": 7220,
+  "recovered": 21620,
   "state": "recovered",
 }
 `;
@@ -805,7 +811,7 @@ exports[`故障回归 · 启用现场更换 > 组合：超节点 1-1 UPS-A 故�
     "P-PSU",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 73980,
   "state": "recovered",
 }
 `;
@@ -827,7 +833,7 @@ exports[`故障回归 · 启用现场更换 > 组合：超节点 1-1 UPS-B 两�
     "R-MIGRATE",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 21600,
   "state": "recovered",
 }
 `;
@@ -843,7 +849,7 @@ exports[`故障回归 · 启用现场更换 > 组合：超节点 5-1 A/B 两路 
     "R-MIGRATE",
   ],
   "podOk": 16,
-  "recovered": 7200,
+  "recovered": 21600,
   "state": "recovered",
 }
 `;

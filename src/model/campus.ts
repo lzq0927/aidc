@@ -113,7 +113,7 @@ export function levels(c: Campus = CAMPUS): Level[] {
     { id: 'campus', name: '园区', per: 1, count: 1, cards: pods * cardsPod, itMw: pods * podMw, what: `${blds} 栋机房楼（3 排 × 4 栋）+ ${c.genBuildings} 栋柴发楼 + ${c.hv.stations} 座 220kV 变电站 + 运维中心` },
     { id: 'group', name: '组团', per: c.groups, count: c.groups, cards: c.buildingsPerGroup * c.podsPerBuilding * cardsPod, itMw: c.buildingsPerGroup * c.podsPerBuilding * podMw, what: `一座 110kV 降压站 + 中压配电，带 ${c.buildingsPerGroup} 栋机房楼；${c.gens.sets} 组柴发在园区南北两端的柴发楼里` },
     { id: 'building', name: '机房楼', per: c.buildingsPerGroup, count: blds, cards: c.podsPerBuilding * cardsPod, itMw: c.podsPerBuilding * podMw, what: `实心方形楼，${wuhu ? `${c.podsPerBuilding} 个象限（每个象限一个主机房）` : `${c.podsPerBuilding} 个 POD 分南、中、北三排`}；四层：1F 水力模块和 TMU 平台 / 2F IT / 3F 供电 / 屋面电池间和冷却塔` },
-    { id: 'pod', name: Z, per: c.podsPerBuilding, count: pods, cards: cardsPod, itMw: podMw, what: `${wuhu ? '冷源分区' : '10MW 级独立单元'}：${c.snPerPod} 个超节点，每个超节点一个 A / B 供电单元；${c.pod.towers} 台冷却塔和 ${c.pod.pumpSets} 组水力模块泵${wuhu ? '在象限内共用，象限之间不连' : ''}` },
+    { id: 'pod', name: Z, per: c.podsPerBuilding, count: pods, cards: cardsPod, itMw: podMw, what: `${wuhu ? '冷源分区' : '独立的供电和冷源单元'}：${c.snPerPod} 个超节点，每个超节点一个 A / B 供电单元；${c.pod.towers} 台冷却塔和 ${c.pod.pumpSets} 组水力模块泵${wuhu ? '在象限内共用，象限之间不连' : ''}` },
     { id: 'sn', name: '超节点', per: c.snPerPod, count: pods * c.snPerPod, cards: cardsSn, itMw: snMw, what: `${c.cabsPerSn} 计算柜 + ${c.icabsPerSn} 互联柜，一组 TMU（CDU）${c.pod.tmuPerSn} 台` },
     { id: 'cab', name: '计算柜', per: c.cabsPerSn, count: pods * c.snPerPod * c.cabsPerSn, cards: cardsCab, itMw: c.cabPeakKw / 1000, what: `${c.nodesPerCab} 个节点 × ${c.npusPerNode} 张 NPU，冷板液冷，A / B 双路` },
   ];

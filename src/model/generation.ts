@@ -1,4 +1,6 @@
-// 两代基础设施架构：现在仿真里的这一代（每个超节点一个供电单元的 UPS + 冷却塔 / 水力模块 + CDU），和调研出来的下一代（800V 直流 + 侧柜 + CBU / BBU，TMU + 空冷岛）。
+// 两代基础设施架构：现在仿真里的这一代（每个超节点一个供电单元的 UPS + 冷却塔 / 水力模块 + TMU），和调研出来的下一代（800V 直流 + 侧柜 + CBU / BBU，TMU + 空冷岛）。
+// 用词：图纸上的液冷分配单元叫 TMU，行业通称 CDU，这里统一写“TMU（CDU）”；备电统一写“电池”，只有器件名本身带“锂电”（BBU）时才写锂电。
+// 当前一代的取值要和事件仿真（src/sim/sim.js 顶部的常量）一致：电池 10 分钟（BAT_AUTONOMY = 600 秒）、冷源 UPS 10 分钟、柴发 30 秒并机、一次侧供水 25℃。
 // 当前一代的结构按华为公开的《3D数据中心概要设计图库》强电、暖通动力两册（读图记录见 docs/design/14）；图纸上没有的数（效率、备电时间、几用几备）是假设。
 // 这里只有结构和取值，2D 的"两代架构"页从这里画图和算数。
 // 每个取值都带可信度：reported = 公开报道里的说法（多为厂商或媒体口径，没有独立实测）；assumed = 本项目的假设或典型值。
@@ -17,7 +19,7 @@ export interface Generation {
 }
 
 export const GEN1: Generation = {
-  id: 'gen1', name: '当前一代', summary: '交流配电，每个超节点一个供电单元（A、B 两侧各一台变压器 + 5 台 600kVA UPS，电池柜在屋面电池间）；冷却塔 + 水力模块（板换 + 泵）+ CDU，没有冷机和蓄冷罐。结构按华为公开图纸。',
+  id: 'gen1', name: '当前一代', summary: '交流配电，每个超节点一个供电单元（A、B 两侧各一台变压器 + 5 台 600kVA UPS，电池柜在屋面电池间）；冷却塔 + 水力模块（板换 + 泵）+ TMU（CDU），没有冷机和蓄冷罐。结构按华为公开图纸。',
   power: [
     { id: 'tx', name: '变压器', where: '3F', out: '10kV → 0.4kV 交流', eff: 0.99, conf: 'assumed', note: '图纸：每个供电单元 2 台 3150kVA。效率是干式变压器的典型值' },
     { id: 'ups', name: 'UPS（双变换）', where: '3F', out: '0.4kV 交流', eff: 0.965, conf: 'assumed', note: '图纸：每侧 5 台 600kVA 并联。效率是在线双变换的典型值；这一级是下一代要拿掉的' },
@@ -25,21 +27,21 @@ export const GEN1: Generation = {
     { id: 'psu', name: '柜内电源框', where: '机柜', out: '交流 → 50V 直流', eff: 0.97, conf: 'assumed', note: '整流 + 降压' },
   ],
   backup: [
-    { id: 'bat', name: '屋面电池柜（经 UPS）', where: '屋面电池间', from: 0, to: 300, conf: 'assumed', note: '市电失压后不间断顶上，撑到柴发并机带载。图纸：每台 UPS 一个电池柜；备电时间图纸上没有，这里取 5 分钟（假设；事件仿真取的是 10 分钟）' },
-    { id: 'gen', name: '柴发', where: '能源中轴', from: 30, to: Infinity, conf: 'assumed', note: '仿真里约 30 秒起机并机' },
+    { id: 'bat', name: '屋面电池柜（经 UPS）', where: '屋面电池间', from: 0, to: 600, conf: 'assumed', note: '市电失压后不间断顶上，撑到柴发并机带载。图纸：每台 UPS 一个电池柜；备电时间图纸上没有，这里取满载 10 分钟（假设，和事件仿真一致）' },
+    { id: 'gen', name: '柴发', where: '柴发楼', from: 30, to: Infinity, conf: 'assumed', note: '图纸：10kV 柴发在独立的柴发楼里并机。起机并机时间图纸上没有，仿真里取约 30 秒（假设）' },
   ],
   cooling: [
-    { id: 'ct', name: '冷却塔', where: '屋面', note: '蒸发散热，耗水。图纸上一栋楼的冷却塔按象限共用；这里摊到每个 POD 4 台、3 用 1 备（假设）', conf: 'assumed' },
-    { id: 'hm', name: '水力模块（板换 + 泵）', where: '1F', note: '没有冷机：冷却水经板换直接冷却一次侧，冷冻泵、冷却泵都在模块里。每个 POD 按 3 组泵 2 用 1 备（假设）', conf: 'assumed' },
-    { id: 'cups', name: '冷源 UPS', where: '位置没有核对', note: '冷却塔、水泵、CDU 接在它的输出上，中压失电时冷源不停。没有蓄冷罐；电池撑多久图纸上没有（事件仿真取 10 分钟，假设）', conf: 'assumed' },
-    { id: 'cdu', name: 'CDU', where: '2F', note: '板换隔开一次侧和二次侧，双泵。图纸上叫 TMU；这里每个超节点合成一台（假设）', conf: 'assumed' },
+    { id: 'ct', name: '冷却塔', where: '屋面', note: '蒸发散热，耗水。图纸：每栋楼屋面 52 台，按象限共用（每象限 13 台）。几用几备图纸上没有，这里按每个冷源分区留 1 台备用（假设）', conf: 'assumed' },
+    { id: 'hm', name: '水力模块（板换 + 泵）', where: '1F', note: '没有冷机：冷却水经板换直接冷却一次侧，冷冻泵、冷却泵都在模块里。图纸：每栋楼 12 个撬块；这里每个冷源分区 3 个、2 用 1 备（假设）', conf: 'assumed' },
+    { id: 'cups', name: '冷源 UPS', where: '3F（位置是假设）', note: '冷却塔、水泵、TMU 接在它的输出上，中压失电时冷源不停。没有蓄冷罐；电池撑多久图纸上没有，这里取 10 分钟（假设，和事件仿真一致）', conf: 'assumed' },
+    { id: 'cdu', name: 'TMU（CDU）', where: '1F 平台', note: '板换隔开一次侧和二次侧。图纸上叫 TMU（行业通称 CDU），放在 1F 的 TMU 平台上，每个供电单元 4 台；二次侧管穿楼板上到 2F 机柜。几用几备图纸上没有（假设 3 用 1 备）', conf: 'assumed' },
   ],
-  rackKw: 140, supplyC: 18, coolingOverhead: 0.12, conf: { rackKw: 'assumed', supplyC: 'assumed', coolingOverhead: 'assumed' },
-  floors: { roof: '电池间 · 冷却塔', f3: '每个超节点一套：变压器 × 2 · UPS（5 × 600kVA）× 2 · 配电母线', f2: '超节点 · CDU', f1: '水力模块（板换 · 冷冻泵 · 冷却泵），没有冷机和蓄冷罐' },
+  rackKw: 140, supplyC: 25, coolingOverhead: 0.12, conf: { rackKw: 'assumed', supplyC: 'assumed', coolingOverhead: 'assumed' },
+  floors: { roof: '电池间 · 冷却塔', f3: '每个超节点一套：变压器 × 2 · UPS（5 × 600kVA）× 2 · 配电母线', f2: '超节点（计算柜 · 互联柜）· 风墙', f1: '水力模块（板换 · 冷冻泵 · 冷却泵）· TMU 平台，没有冷机和蓄冷罐' },
 };
 
 export const GEN2: Generation = {
-  id: 'gen2', name: '下一代', summary: '中压直接变到 800V 直流，集中式 UPS 取消，备电下沉到机柜旁的侧柜（CBU 超级电容 + BBU 锂电）；TMU 取代 CDU，冷源以空冷岛（干冷器阵列）为主。',
+  id: 'gen2', name: '下一代', summary: '中压直接变到 800V 直流，集中式 UPS 取消，备电下沉到机柜旁的侧柜（CBU 超级电容 + BBU 锂电）；TMU（CDU）升级为双路供电、不停机补液，冷源以空冷岛（干冷器阵列）为主。',
   power: [
     { id: 'sst', name: '固态变压器 / 直流电源', where: '3F', out: '10kV 交流 → 800V 直流', eff: 0.98, conf: 'reported', note: '中压一步到 800V 直流；厂商口径的效率，量产还早' },
     { id: 'dcbus', name: '800V 直流母线', where: '2F', out: '800V 直流', eff: 0.998, conf: 'reported', note: '电压高、电流小，公开说法是比 54V 省铜约 45%' },
@@ -50,13 +52,13 @@ export const GEN2: Generation = {
     { id: 'cbu', name: 'CBU（超级电容）', where: '侧柜', from: 0, to: 15, conf: 'reported', note: '毫秒级响应：削平 GPU 负载的尖峰，顶住切换瞬间。撑多久是假设值' },
     { id: 'bbu', name: 'BBU（锂电）', where: '侧柜', from: 0.01, to: 180, conf: 'reported', note: '几秒到几分钟；撑到储能或柴发接上。时长是假设值' },
     { id: 'bess', name: '园区构网型储能', where: '园区', from: 1, to: 3600, conf: 'reported', note: '弱电网支撑、负载平滑，也能替代一部分柴发。时长是假设值' },
-    { id: 'gen', name: '柴发 / 自备电源', where: '能源中轴', from: 30, to: Infinity, conf: 'assumed', note: '长时间停电的兜底' },
+    { id: 'gen', name: '柴发 / 自备电源', where: '柴发楼', from: 30, to: Infinity, conf: 'assumed', note: '长时间停电的兜底' },
   ],
   cooling: [
     { id: 'island', name: '空冷岛（干冷器阵列）', where: '屋面', note: '高温水靠室外空气直接散热，不蒸发、基本不耗水；取代冷却塔', conf: 'assumed' },
     { id: 'trim', name: '补冷冷机（可选）', where: '1F', note: '只在高温天开，平时旁通；规模比现在小', conf: 'assumed' },
     { id: 'tank', name: '蓄冷罐', where: '1F', note: '保留，停电期间顶上', conf: 'assumed' },
-    { id: 'tmu', name: 'TMU（热管理单元）', where: '2F', note: '取代 CDU：双路供电、关键器件冗余、不停机补液，统一调度冷板、泵阀和冷源', conf: 'reported' },
+    { id: 'tmu', name: 'TMU（热管理单元）', where: '2F', note: '下一代的 TMU：在当前一代 TMU（CDU）的基础上双路供电、关键器件冗余、不停机补液，统一调度冷板、泵阀和冷源', conf: 'reported' },
   ],
   rackKw: 600, supplyC: 40, coolingOverhead: 0.06, conf: { rackKw: 'reported', supplyC: 'assumed', coolingOverhead: 'assumed' },
   floors: { roof: '空冷岛（干冷器）', f3: '固态变压器 · 800V 直流配电（不再有 UPS 和集中电池）', f2: '超节点 · 侧柜（CBU + BBU）· TMU', f1: '一次泵 · 蓄冷罐 · 补冷冷机' },
@@ -84,10 +86,10 @@ export interface Change { topic: string; now: string; next: string; conf: Conf; 
 export const OTHER_CHANGES: Change[] = [
   { topic: '机柜功率', now: '约 140 kW / 柜', next: '几百 kW，2027 年起有 1 MW / 柜的规划', conf: 'reported', impact: '同样的卡数柜子更少；母线、管径、楼面荷载都要重算' },
   { topic: '柜间互联', now: '可插拔光模块', next: '光引擎贴到芯片封装旁（NPO / CPO）', conf: 'reported', impact: '光模块的数量和功耗下降，互联柜的形态变化；光模块故障模式要改' },
-  { topic: '超节点规模', now: '1,024 卡', next: '4,096 卡甚至更大', conf: 'reported', impact: 'POD 和超节点的对应关系要重排' },
+  { topic: '超节点规模', now: '1,024 卡', next: '4,096 卡甚至更大', conf: 'reported', impact: '供电单元、冷源分区和超节点的对应关系要重排' },
   { topic: '液冷覆盖', now: '冷板带走大部分，余热靠风', next: '电源、内存、互联也上冷板，接近全液冷', conf: 'reported', impact: '机房空调和风墙缩小；TMU 的容量上升' },
   { topic: '园区电源', now: '市电 + 柴发', next: '源网荷储：构网型储能、自备电源，对电网削峰和平滑', conf: 'reported', impact: '柴发减少或被储能部分替代；多一个"负载平滑"的控制目标' },
-  { topic: '建设方式', now: '四层堆叠、按 POD 预制', next: '沿用，电力模块进一步融合', conf: 'reported', impact: '3F 供电层因为没有 UPS 和集中电池而变小' },
+  { topic: '建设方式', now: '四层堆叠、按模块预制', next: '沿用，电力模块进一步融合', conf: 'reported', impact: '3F 供电层因为没有 UPS 和集中电池而变小' },
 ];
 
 // ── 两个随条件变化的量：备电能撑到柴发并上吗、高温天要降多少负载。都是用上面的假设值算的，用来比较两代，不是设计校核。──

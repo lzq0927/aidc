@@ -6,7 +6,7 @@ import { Sim, PRESETS } from '../../src/sim/sim.js';
 import { FAULT_MODES } from '../../src/data/library.ts';
 import { buildSteps } from '../../src/sim/story.ts';
 
-// 时间是真实秒：注入前先走 1 分钟，注入后最多看 12 小时（人工恢复 4 小时 + 现场更换 2 小时都在里面）
+// 时间是真实秒：注入前先走 1 分钟，注入后至少看 12 小时（人工恢复 4 小时 + 计算侧现场更换 2 小时都在里面）；启用现场更换时看到设施部件换好为止
 const SEED = 42, WARMUP = 60, HORIZON = 12 * 3600;
 
 /** contained / recovered = 多久处置完成 / 多久完全恢复（真实秒，取整到 10 秒，避免微小的数值差异让基准抖动） */
@@ -17,7 +17,12 @@ export function runCase(inject: (sim: any) => void, repair: boolean, seed = SEED
   sim.mech['M-REPAIR'] = repair;
   sim.advance(WARMUP);
   inject(sim);
-  sim.advance(horizon);
+  if (repair) {
+    // 现场更换的时间按部件类型取设施可靠性数据表（修理时间 + 到场和备件等待），长的要四十多小时：看到最慢的那个部件换好之后再过 2 小时
+    sim.advance(30);   // 组合用例里延迟注入的那几条也注入了
+    const slowest = Math.max(0, ...Object.values(sim.comps as Record<string, any>).filter((c) => c.type !== 'rack' && sim.hasFault(c.id)).map((c) => sim.repairSeconds(c)));
+    sim.advance(Math.max(horizon, slowest + 2 * 3600) - 30);
+  } else sim.advance(horizon);
   const mechs = [...new Set<string>(sim.events.map((e: any) => e.mech).filter(Boolean))].sort();
   const r10 = (v: number | null | undefined) => (v == null ? null : Math.round(v / 10) * 10);
   return { sim, summary: { state: sim.ep.state, alarms: sim.kpi.alarms, podOk: sim.kpi.podOk, events: sim.events.length, mechs, contained: r10(sim.ep.conRec), recovered: r10(sim.ep.redRec) } };
@@ -39,15 +44,17 @@ export function faultRegression(repair: boolean) {
     it.each(CASES)('%s', (_name, inject) => {
       // 补水中断不修的话，蓄水 12 小时（假设）放空后全园区冷源失效，那不是“处置完成”。这里只看蓄水阶段（6 小时）；放空以后的过程在 coverage 测试里断言
       const { sim, summary } = runCase(inject, repair, SEED, !repair && _name === 'WATER-hard' ? 6 * 3600 : HORIZON);
-      // 讲解：第一步是故障，最后一步是结果；单条故障不超过 8 步（变压器故障多一段"UPS 转锂电"，9 步；启用现场更换再多一步）
+      // 讲解：第一步是故障，最后一步是结果；单条故障不超过 8 步（变压器故障多一段"UPS 转电池"，9 步；启用现场更换再多一步）
       const steps = buildSteps(sim);
       expect(steps[0].cls).toBe('fault');
       expect(steps[steps.length - 1].cls).toBe('result');
       expect(new Set(steps.map((s) => s.id)).size).toBe(steps.length);
-      if (!_name.startsWith('组合')) expect(steps.length).toBeLessThanOrEqual(8 + (_name === 'TX-hard' ? 1 : 0) + (repair ? 1 : 0));
+      // 例外：启用现场更换的补水中断。公开数据里市政停水平均 12.68 小时（转引），比蓄水 12 小时（假设）长约 40 分钟：
+      // 蓄水在补水恢复前放空，全园区冷源失效、逐个超节点过温降频和回滚，补水恢复后回到正常。步数很多，结局仍必须是“完全恢复”
+      if (!_name.startsWith('组合') && !(repair && _name === 'WATER-hard')) expect(steps.length).toBeLessThanOrEqual(8 + (_name === 'TX-hard' ? 1 : 0) + (repair ? 1 : 0));
       if (repair) expect(summary).toMatchObject({ state: 'recovered', alarms: 0, podOk: 16 });
       else expect(['recovered', 'contained']).toContain(summary.state);
       expect(summary).toMatchSnapshot();
-    });
+    }, 300_000);   // 启用现场更换时最长的用例要仿真四十多小时
   });
 }

@@ -17,10 +17,45 @@ import { GenTab } from './GenTab.tsx';
 import { RelTab } from './RelTab.tsx';
 import { FaultMechTab } from './FaultMechTab.tsx';
 import { SourcesTab } from './Cite.tsx';
+import { WeakTab } from './WeakTab.tsx';
+import { FaultDomainTab } from './FaultDomainTab.tsx';
+import { CAMPUS } from '../../model/campus.ts';
 import { GROUPS, TABS, groupOf, failedCount, getState, hooks, profileOf, saveScheme, setState, useStore, type PlantHooks, type Tab } from './store.ts';
 
 const pathOf = (tab: string) => `#/workbench/${groupOf(tab)[0]}/${tab}`;
 const download = (name: string, text: string) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
+
+/** 每个子页一句话：这一页回答什么问题。放在子页签下面，所有页面同一个位置、同一种写法。 */
+const Z = CAMPUS.zoneWord;
+const LEAD: Record<Tab, string> = {
+  arch: `从园区到一张卡，分五张图画出当前一代的整体结构：每层有什么、各几个、谁给谁供电供冷。`,
+  sum: '把计算、供电、制冷放在一起算：一个训练任务在整座 AIDC 上的可用度是多少，达不达标。',
+  weak: '把整座的故障损失拆到模块，从大到小排出来，回答“先改哪里”。',
+  spec: 'Atlas 950 超节点的官方规格，以及每个数出自哪份公开资料、哪些是推算。',
+  src: '页面上每个数的出处：华为公开图纸、官方资料、ReMAP、二手报道、推算还是假设。',
+  rela: '把整座的可用度目标分四步（现状、分配、设计、验证）落到每一层、每个模块。',
+  fault: `一个部件坏了会带倒多大范围：计算侧看一个超节点里面，设施侧看供电和冷源的分区（${Z}、中压组、供电单元）。`,
+  compare: '把保存的方案并排比较；导入的 ReMAP 模型也在这里和本项目的取值对照。',
+  relc: '只看计算侧（卡、节点、互联、存储、软件）：各模块的故障率、恢复方式和损失。',
+  net: '一个超节点内部怎么组网：计算柜、互联柜、各级交换设备和链路；可以点选设备标成失效。',
+  cab: '一个计算柜里面有什么：节点、NPU、电源框、冷板液冷和柜内连线。',
+  path: '两张卡之间通信走哪几级、经过哪些器件，每一级坏了影响谁。',
+  comm: '训练时各并行组之间要多少带宽，标了失效以后还够不够。',
+  flow: '保存和加载检查点时数据怎么流、要多久、瓶颈在哪一段。',
+  train: '训练中出一次故障，从发现到恢复每个阶段花多久。时间是仿真估算，没有现场实测。',
+  serve: '推理服务出一次故障，请求怎么重新分配、容量掉多少。时间是仿真估算，没有现场实测。',
+  spare: '卡级备份配多少才够：配多了闲置，配少了任务阻塞，各占多少产出。',
+  power: `从 110kV 进线到机柜电源框的供电单线图；按${Z}看，可以选设备追上下游、注入故障。`,
+  pfm: '供电的每一种故障：谁先发现、冗余怎么接、接不住时影响多大；每条都在独立仿真里走一遍。',
+  prel: '供电各级设备的故障率、冗余接住的比例和一年的损失。台数按图纸，取值是假设。',
+  cool: `从冷却塔到冷板的冷却系统图；按${Z}（一个冷源分区）看，可以选设备追上下游、注入故障。`,
+  cfm: '制冷的每一种故障：谁先发现、冗余怎么接、接不住时影响多大；每条都在独立仿真里走一遍。',
+  crel: '制冷各级设备的故障率、冗余接住的比例和一年的损失。台数按图纸，取值是假设。',
+  gen: '当前一代和调研出来的下一代并排比：供电链、备电接力、制冷链各换了什么。下一代没有公开图纸。',
+  g2arch: '下一代的分层架构图：800V 直流、侧柜备电、空冷岛。按公开报道和本项目的假设画，不是设计图。',
+  g2risk: '下一代带来的新风险：哪些已经算进模型，哪些还是缺口，各自怎么缓解。',
+  g2rel: '下一代整座的可靠性四步，算法和当前一代相同；新形态设备的取值更不可靠。',
+};
 
 function Workbench({ onClose }: { onClose: () => void }) {
   const tab = useStore((s) => s.tab), group = groupOf(tab), cabinets = useStore((s) => s.cabinets), l2PerIcab = useStore((s) => s.l2PerIcab), failed = useStore((s) => s.failed), schemes = useStore((s) => s.schemes), remap = useStore((s) => s.remap);
@@ -59,12 +94,13 @@ function Workbench({ onClose }: { onClose: () => void }) {
     </header>
     <nav className="wb-tabs">{GROUPS.map(([id, n, subs]) => <button key={id} className={(group[0] === id ? 'on' : '') + (id === 'next' ? ' next' : '')} onClick={() => setState({ tab: subs[0] })}>{n}</button>)}{msg && <span className="wb-msg">{msg}</span>}</nav>
     <nav className="wb-subtabs">{group[2].map((id) => <button key={id} className={tab === id ? 'on' : ''} onClick={() => setState({ tab: id })}>{TABS.find((t) => t[0] === id)![1]}</button>)}{group[0] !== 'next' && <span className="wb-note">这一页只讲当前一代；下一代在最后一个页签</span>}</nav>
+    <p className="wb-lead" data-tab={tab}><b>{TABS.find((t) => t[0] === tab)![1]}</b>{LEAD[tab]}</p>
     <div className="wb-body" data-tab={tab}>
       {tab === 'arch' ? <ArchTab gen="gen1" key="a1" /> : tab === 'g2arch' ? <ArchTab gen="gen2" key="a2" /> : tab === 'gen' ? <GenTab />
         : tab === 'sum' ? <RelTab scope="aidc" view="summary" key="s" /> : tab === 'rela' ? <RelTab scope="aidc" view="steps" key="a" /> : tab === 'relc' ? <RelTab scope="compute" key="c" />
         : tab === 'prel' ? <RelTab scope="aidc" view="facility" groups={['fac-grid', 'fac-backup', 'fac-power']} key="p" /> : tab === 'crel' ? <RelTab scope="aidc" view="facility" groups={['fac-cooling']} key="cr" />
         : tab === 'g2risk' ? <RelTab scope="aidc" view="gens" gen="gen2" key="gr" /> : tab === 'g2rel' ? <RelTab scope="aidc" view="steps" gen="gen2" key="g2" />
-        : tab === 'src' ? <SourcesTab />
+        : tab === 'src' ? <SourcesTab /> : tab === 'weak' ? <WeakTab /> : tab === 'fault' ? <FaultDomainTab />
         : tab === 'pfm' ? <FaultMechTab layer="power" key="pf" /> : tab === 'cfm' ? <FaultMechTab layer="cooling" key="cf" /> : tab === 'net' ? <TopologyTab /> : tab === 'flow' ? <FlowTab /> : tab === 'comm' ? <CommTab /> : tab === 'spare' ? <SpareTab /> : tab === 'serve' ? <ServeTab /> : tab === 'train' ? <TrainTab /> : tab === 'cool' ? <PlantTab sys="cooling" /> : tab === 'power' ? <PlantTab sys="power" /> : tab === 'compare' ? <CompareTab /> : <LegacyTab tab={tab} />}
     </div>
   </>;

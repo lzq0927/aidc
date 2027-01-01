@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ICS_PER_SN, UPS_CAP, UPS_PER_SIDE } from '../../sim/sim.js';
+import { ICS_PER_SN, UPS_CAP, UPS_PER_SIDE, ZONE_WORD } from '../../sim/sim.js';
 import { CORES_PER_NPU } from '../../sim/workload.js';
 import { CAB_SCALE } from './common.js';
 import { gBox, gCyl, gCylZ, _m, _p, _qI, _s, _c, _c2, clamp01, smooth, pctS, C_FEED_A, C_FEED_B, C_RED, C_RETURN, C_SRC } from './common.js';
@@ -54,7 +54,7 @@ export const interiorMethods = {
 
   buildInteriors() {
     this.partHits = []; this.nodeOut = null; this.sledN = null; this.sledK = 0; this.npuOpen = null; this.npuK = 0;
-    this.buildCabinet(); this.buildCdu(); this.buildUps(); this.buildSto();
+    this.buildCabinet(); this.buildCdu(); this.buildTmu(); this.buildUps(); this.buildSto();
     const el = document.createElement('div'); el.className = 'part-tag'; el.innerHTML = '<b></b>';
     this.inTag = new CSS2DObject(el); this.inTag.visible = false; this.inTagEl = el;
   },
@@ -416,7 +416,7 @@ export const interiorMethods = {
     this.cduScreen = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.17, 0.01), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }));
     this.cduScreen.position.set(-0.2, 2.16, 1.085); g.add(this.cduScreen);
     // 两台循环泵（立式）：电机颜色表示状态，顶部风扇罩转速表示转速。
-    // 当前一代一个超节点是 4 台 TMU（3 用 1 备），内部模型还是两台泵：每台代表两台 TMU（1、2 和 3、4），有一台故障就标红
+    // 这个两台泵的模型只用在下一代（TMU 里两台泵）；当前一代 4 台 TMU 用 buildTmu 的模型
     const grp = (i) => { const ps = sn().pumps; return ps.length > 2 ? ps.slice(i * 2, i * 2 + 2) : [ps[i]]; };
     this.cduGroup = (snO, i) => (snO.pumps.length > 2 ? snO.pumps.slice(i * 2, i * 2 + 2) : [snO.pumps[i]]);
     const fanGeo = new THREE.BoxGeometry(0.2, 0.012, 0.035);
@@ -440,6 +440,99 @@ export const interiorMethods = {
     this.part(g, -0.42, 1.8, -0.72, 0.32, 0.75, 0.32, { name: '膨胀罐', info: () => '二次侧定压补液' });
     this.part(g, 0, 2.16, 1.04, 0.9, 0.42, 0.1, { name: '控制单元', info: () => (cur().fault ? '整机故障' : `服务超节点 ${cur().sn} · 最高结温 ${sn().temp.toFixed(0)}°C`) });
     this.cduFlow = makeFlow(this, 64, 0.11); g.add(this.cduFlow);
+  },
+
+  // ---------- 当前一代的 TMU 组：4 台 TMU（每台自带板式换热器 + 循环泵 + 控制器）+ 公共部分（一次侧 / 二次侧集管、定压补液、群控） ----------
+  // 图纸只给了“每个供电单元对应 4 台 TMU”，3 用 1 备是假设；单台 TMU 的内部布置、公共部分有哪些东西是示意
+  buildTmu() {
+    const g = (this.tmuG = new THREE.Group()); g.visible = false;
+    const m = this.m, sim = this.sim;
+    const cur = () => this.cab.v.comp, sn = () => sim.sns[cur().sn], pod = () => sim.pods[cur().pod];
+    const pipeIn = (grp) => (mat, r, pts) => { for (let i = 0; i < pts.length - 1; i++) this.seg(grp, mat, ...pts[i], ...pts[i + 1], r); };
+    // —— 公共部分（原来那台柜子的位置，1.4 × 2.5 × 2.2 米）：开放式机架
+    {
+      const box = (...a) => this.box(g, ...a), cyl = (...a) => this.cyl(g, ...a), pipe = pipeIn(g);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(m.steel, 0.06, 2.5, 0.06, sx * 0.67, 0, sz * 1.07);
+      box(m.dark, 1.4, 0.08, 2.2, 0, 0, 0); box(m.light, 1.4, 0.05, 2.2, 0, 2.45, 0); box(m.light, 1.36, 2.37, 0.02, 0, 0.08, -1.08);
+      for (const y of [0.08, 2.39]) { for (const sz of [-1, 1]) box(m.steel, 1.3, 0.06, 0.05, 0, y, sz * 1.07); for (const sx of [-1, 1]) box(m.steel, 0.05, 0.06, 2.1, sx * 0.67, y, 0); }
+      box(m.alu, 1.2, 0.03, 1.9, 0, 0.08, 0);
+      // 一次侧集管：冷冻水从顶部进来，沿柜子进深方向一根集管分给 4 台 TMU；回水集管在它下面
+      const PRI_S = [[-0.22, 3.0, -0.95], [-0.22, 2.05, -0.95], [-0.22, 2.05, 0.75]];
+      const PRI_R = [[0.22, 1.7, 0.75], [0.22, 1.7, -0.95], [0.22, 3.0, -0.95]];
+      // 二次侧集管：4 台 TMU 出来的冷却液汇到供液集管，从柜侧下部出去上 2F；机柜回来的先过过滤器再分给 4 台
+      const SEC_S = [[0.3, 0.55, 0.75], [0.3, 0.55, -0.3], [-0.45, 0.55, -0.3], [-0.45, 0.25, -0.3], [-0.78, 0.25, -0.3]];
+      const SEC_R = [[-0.78, 0.25, 0.3], [-0.45, 0.25, 0.3], [-0.45, 1.1, 0.3], [0, 1.1, 0.3], [0, 1.1, 0.75], [0, 1.1, -0.6]];
+      pipe(m.pipeS, 0.075, PRI_S); pipe(m.pipeR, 0.075, PRI_R); pipe(m.pipeS, 0.06, SEC_S); pipe(m.pipeR, 0.06, SEC_R);
+      this.tmuPaths = { PRI_S, PRI_R, SEC_S, SEC_R };
+      // 每根集管上 4 个支管接口（去 4 台 TMU）：短管 + 法兰 + 蝶阀手柄
+      for (let k = 0; k < 4; k++) {
+        const z = -0.6 + k * 0.42;
+        for (const [x, y, mat] of [[-0.22, 2.05, m.pipeS], [0.22, 1.7, m.pipeR], [0.3, 0.55, m.pipeS], [0, 1.1, m.pipeR]]) {
+          cyl(mat, 0.04, 0.16, x, y + 0.08, z, { seg: 10 }); cyl(m.steel, 0.065, 0.02, x, y + 0.24, z, { seg: 12 });
+          cyl(m.nickel, 0.05, 0.05, x, y + 0.17, z, { seg: 10 }); box(m.resin, 0.02, 0.015, 0.12, x, y + 0.27, z + 0.04);
+        }
+      }
+      for (const [x, y, z, r] of [[-0.22, 2.05, -0.95, 0.075], [-0.22, 2.05, 0.75, 0.075], [0.22, 1.7, 0.75, 0.075], [0.22, 1.7, -0.95, 0.075], [0.3, 0.55, 0.75, 0.06], [0, 1.1, -0.6, 0.06]]) cyl(m.steel, r * 1.5, 0.03, x, y, z, { rx: Math.PI / 2, seg: 12 });   // 集管端部的盲板法兰
+      // 过滤器（二次侧回液）、膨胀罐和补液泵、压力表
+      cyl(m.steel, 0.09, 0.36, -0.45, 0.5, 0.3, { seg: 12 }); cyl(m.dark, 0.105, 0.04, -0.45, 0.47, 0.3, { seg: 12 }); cyl(m.dark, 0.105, 0.04, -0.45, 0.86, 0.3, { seg: 12 });
+      cyl(m.white, 0.17, 0.7, -0.42, 1.45, -0.72, { seg: 16 }); cyl(m.light, 0.17, 0.1, -0.42, 2.15, -0.72, { rt: 0.04, seg: 16 }); cyl(m.dark, 0.175, 0.03, -0.42, 1.62, -0.72, { seg: 16 }); cyl(m.nickel, 0.02, 0.35, -0.42, 1.1, -0.72, { seg: 8 });
+      box(m.dark, 0.2, 0.04, 0.16, -0.42, 0.11, -0.72); cyl(m.pumpBody, 0.07, 0.16, -0.42, 0.15, -0.72, { seg: 12 });
+      for (const [x, y, z] of [[-0.22, 2.3, -0.95], [0.22, 2.3, -0.95], [-0.45, 0.95, 0.3]]) { cyl(m.nickel, 0.012, 0.08, x, y, z + 0.11, { rx: Math.PI / 2, seg: 8 }); cyl(m.white, 0.045, 0.02, x, y, z + 0.16, { rx: Math.PI / 2, seg: 16 }); cyl(m.dark, 0.05, 0.012, x, y, z + 0.152, { rx: Math.PI / 2, seg: 16 }); }
+      // 群控箱（前上方）和显示屏
+      box(m.light, 0.9, 0.42, 0.3, 0, 1.95, 0.86); box(m.dark, 0.9, 0.42, 0.08, 0, 1.95, 1.04);
+      box(m.plastic, 0.03, 0.36, 0.03, -0.42, 1.98, 0.7); for (let k = 0; k < 8; k++) box(m.mlcc, 0.03, 0.05, 0.04, -0.34 + k * 0.035, 2.0, 0.7);
+      this.tmuScreen = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.17, 0.01), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }));
+      this.tmuScreen.position.set(-0.2, 2.16, 1.085); g.add(this.tmuScreen);
+      this.part(g, -0.22, 2.05, -0.1, 0.3, 0.5, 1.9, { name: '一次侧供水集管', info: () => `冷冻水 ${pod().tfws.toFixed(1)}°C，分给 4 台 TMU` });
+      this.part(g, 0.22, 1.7, -0.1, 0.3, 0.5, 1.9, { name: '一次侧回水集管', info: () => '4 台 TMU 的回水汇到这里，回水力模块' });
+      this.part(g, 0.3, 0.6, 0.2, 0.3, 0.5, 1.3, { name: '二次侧供液集管', info: () => `去 2F 机柜冷板 · 流量 ${pctS(cur().flow)}` });
+      this.part(g, 0, 1.15, 0.1, 0.26, 0.5, 1.5, { name: '二次侧回液集管', info: () => `机柜回液 · 最高结温 ${sn().temp.toFixed(0)}°C` });
+      this.part(g, -0.45, 0.68, 0.3, 0.26, 0.5, 0.26, { name: '过滤器', info: () => '二次侧回液过滤（示意）' });
+      this.part(g, -0.42, 1.8, -0.72, 0.36, 0.85, 0.36, { name: '膨胀罐', info: () => '二次侧定压补液（示意）' });
+      this.part(g, 0, 2.16, 1.04, 0.9, 0.42, 0.1, { name: '群控单元', hint: '点击选中公共部分，可注入故障', click: () => this.select(cur().id),
+        info: () => (cur().fault ? '公共部分故障：4 台 TMU 全停' : `4 台 TMU，${sn().pumps.filter((p) => !p.fault).length} 台在转（3 台就够，假设）· 服务超节点 ${cur().sn}`) });
+      this.tmuFlow = makeFlow(this, 64, 0.11); g.add(this.tmuFlow);
+    }
+    // —— 4 台 TMU：各自一个开放式机架（0.7 × 2.0 × 1.0 米），位置在打开时对到场景里那 4 台柜子上
+    const fanGeo = new THREE.BoxGeometry(0.16, 0.01, 0.03);
+    const U_PRI_S = [[-0.27, 2.15, -0.3], [-0.27, 1.4, -0.3], [-0.15, 1.4, -0.3]], U_PRI_R = [[0.15, 0.6, -0.3], [0.27, 0.6, -0.3], [0.27, 2.15, -0.3]];
+    const U_SEC_R = [[-0.27, 0.12, 0.46], [-0.27, 0.12, 0.02], [-0.27, 0.6, 0.02], [-0.08, 0.6, 0.02], [-0.08, 0.6, -0.13]];
+    const U_SEC_S = [[0.08, 1.4, -0.13], [0.08, 1.4, 0.2], [0.08, 0.98, 0.2], [0.08, 0.2, 0.2], [0.27, 0.2, 0.2], [0.27, 0.12, 0.2], [0.27, 0.12, 0.46]];
+    this.tmuUnitPaths = { U_PRI_S, U_PRI_R, U_SEC_R, U_SEC_S };
+    this.tmuUnits = [0, 1, 2, 3].map((n) => {
+      const ug = new THREE.Group(); g.add(ug);
+      const box = (...a) => this.box(ug, ...a), cyl = (...a) => this.cyl(ug, ...a), pipe = pipeIn(ug);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(m.steel, 0.04, 2.0, 0.04, sx * 0.33, 0, sz * 0.48);
+      box(m.dark, 0.7, 0.06, 1.0, 0, 0, 0); box(m.light, 0.7, 0.04, 1.0, 0, 1.96, 0); box(m.light, 0.66, 1.9, 0.015, 0, 0.06, -0.49);
+      for (const y of [0.06, 1.9]) for (const sz of [-1, 1]) box(m.steel, 0.62, 0.04, 0.04, 0, y, sz * 0.48);
+      box(m.alu, 0.6, 0.02, 0.9, 0, 0.06, 0);
+      // 板式换热器（后半部）：两块压板夹一叠板片，四个角孔
+      for (const z of [-0.47, -0.13]) box(m.pumpBody, 0.36, 1.1, 0.03, 0, 0.45, z);
+      for (let i = 0; i < 12; i++) box(m.steel, 0.3, 1.0, 0.014, 0, 0.5, -0.43 + i * 0.025);
+      for (const x of [-0.15, 0.15]) for (const y of [0.5, 1.5]) cyl(m.dark, 0.01, 0.38, x, y, -0.3, { rx: Math.PI / 2, seg: 6 });
+      for (const y of [0.42, 1.56]) box(m.dark, 0.05, 0.04, 0.42, 0, y, -0.3);
+      pipe(m.pipeS, 0.045, U_PRI_S); pipe(m.pipeR, 0.045, U_PRI_R); pipe(m.pipeR, 0.04, U_SEC_R); pipe(m.pipeS, 0.04, U_SEC_S);
+      for (const [x, y, z] of [[-0.27, 1.95, -0.3], [0.27, 1.95, -0.3]]) { cyl(m.steel, 0.07, 0.02, x, y, z, { seg: 12 }); cyl(m.nickel, 0.06, 0.1, x, y - 0.3, z, { seg: 10 }); box(m.resin, 0.02, 0.015, 0.14, x, y - 0.22, z + 0.07); }   // 顶部进出水法兰、球阀
+      for (const [x, z] of [[-0.27, 0.46], [0.27, 0.46]]) cyl(m.steel, 0.065, 0.02, x, 0.12, z, { rx: Math.PI / 2, seg: 12 });
+      cyl(m.nickel, 0.055, 0.1, 0.08, 1.12, 0.2, { seg: 10 }); box(m.plastic, 0.1, 0.12, 0.09, 0.08, 1.14, 0.3);   // 电动调节阀
+      // 循环泵（立式管道泵）：蜗壳 + 电机 + 风扇罩
+      box(m.dark, 0.26, 0.03, 0.2, 0.08, 0.06, 0.2); cyl(m.pumpBody, 0.1, 0.12, 0.08, 0.14, 0.2, { seg: 14 }); cyl(m.steel, 0.105, 0.02, 0.08, 0.26, 0.2, { seg: 14 }); cyl(m.steel, 0.1, 0.1, 0.08, 0.28, 0.2, { seg: 14 });
+      const mat = new THREE.MeshStandardMaterial({ color: 0x3f7896, metalness: 0.4, roughness: 0.5 });
+      const motor = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.3, 16), mat); motor.position.set(0.08, 0.53, 0.2); ug.add(motor);
+      const fan = new THREE.Group(); fan.position.set(0.08, 0.69, 0.2); ug.add(fan);
+      fan.add(new THREE.Mesh(fanGeo, m.dark)); const b2 = new THREE.Mesh(fanGeo, m.dark); b2.rotation.y = Math.PI / 2; fan.add(b2);
+      box(m.dark, 0.06, 0.08, 0.05, 0.17, 0.5, 0.2);   // 接线盒
+      // 控制器和显示屏（前上方）
+      box(m.light, 0.5, 0.3, 0.16, -0.02, 1.58, 0.38); box(m.dark, 0.5, 0.3, 0.02, -0.02, 1.58, 0.47);
+      const scr = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.12, 0.008), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false })); scr.position.set(-0.1, 1.75, 0.486); ug.add(scr);
+      const P = () => sn().pumps[n], st = (p) => (p.fault ? '故障停转' : cur().fault ? '公共部分故障，停机' : `转速 ${pctS(p.speed)}${p.boosted ? ' · 升速接住' : ''}`);
+      const pick = () => this.select(P().id);
+      this.part(ug, 0.08, 0.42, 0.2, 0.3, 0.74, 0.3, { name: `TMU-${n + 1} 循环泵`, hint: '点击选中这台 TMU，可注入故障', click: pick, info: () => st(P()) });
+      this.part(ug, 0, 1.0, -0.3, 0.4, 1.2, 0.4, { name: `TMU-${n + 1} 板式换热器`, hint: '点击选中这台 TMU', click: pick, info: () => `一次侧供水 ${pod().tfws.toFixed(1)}°C；一次侧（冷冻水）和二次侧（去冷板的冷却液）在这里换热，不混水` });
+      this.part(ug, -0.02, 1.73, 0.4, 0.52, 0.32, 0.2, { name: `TMU-${n + 1} 控制器`, hint: '点击选中这台 TMU', click: pick, info: () => st(P()) });
+      const flow = makeFlow(this, 44, 0.09); ug.add(flow);
+      return { g: ug, mat, fan, scr, flow };
+    });
   },
 
   // ---------- UPS：输入开关 / 静态旁路 + 5 台 600kVA UPS 柜并联 + 输出开关 ----------
@@ -520,9 +613,13 @@ export const interiorMethods = {
       } else if (v.kind === 'sto') {
         g = this.stoG; g.scale.set(...v.sc);
       } else if (v.kind === 'cdu') {
-        g = this.cduG; g.scale.x = v.side;
-        const ps = this.sim.sns[v.comp.sn].pumps;   // 下一代两台泵贴着柜子，一起收起；当前一代 4 台 TMU 是旁边单独的柜子，留着
-        if (ps.length <= 2) hide.push(...ps.map((p) => this.vis[p.id]));
+        const ps = this.sim.sns[v.comp.sn].pumps, pv = ps.map((p) => this.vis[p.id]).filter(Boolean);
+        hide.push(...pv);   // 泵 / 单台 TMU 的外壳一起收起
+        if (ps.length > 2) {
+          // 当前一代：4 台 TMU 的内部模型对到场景里那 4 台柜子的位置上（整组按 side 左右镜像）
+          g = this.tmuG; g.scale.x = v.side;
+          pv.forEach((o, n) => { const u = this.tmuUnits[n]; if (!u) return; u.g.position.set((o.x - v.x) * v.side, 0, o.z - v.z); u.g.rotation.y = o.q ? -Math.PI / 2 : 0; });
+        } else { g = this.cduG; g.scale.x = v.side; }
       } else {
         g = this.upsG; g.scale.set(v.sc[0], 1, 1);   // 图纸布局的电力室里 UPS 柜列画得短一些，内部模型跟着缩
         // 一个超节点的 A、B 两排 UPS 前后挨着（A 在前）：看 B 的内部时把前面的 A 下沉，让出视线
@@ -591,7 +688,7 @@ export const interiorMethods = {
       if (c.fault) { t = '整机故障 · 二次侧断流'; st = 'fault'; }
       else if (pf.length) t = `${sim.sns[c.sn].pumps.length > 2 ? 'TMU' : '泵'} ${pf.join('/')} 故障 · 流量 ${pctS(c.flow)}`;
     } else if (c.type === 'ups' && c.mode !== 'online') { t = UPS_MODE[c.mode]; st = c.mode === 'battery' ? 'warn' : 'fault'; }
-    else if (c.type === 'sto') { if (c.fault) { t = '存储柜离线'; st = 'fault'; } else if (pod.stoState === 'degraded') t = '降级运行：重构另一柜的数据'; else if (pod.stoState === 'down') { t = '本 POD 存储不可用'; st = 'fault'; } }
+    else if (c.type === 'sto') { if (c.fault) { t = '存储柜离线'; st = 'fault'; } else if (pod.stoState === 'degraded') t = '降级运行：重构另一柜的数据'; else if (pod.stoState === 'down') { t = `本${ZONE_WORD === 'POD' ? ' POD ' : ZONE_WORD}存储不可用`; st = 'fault'; } }
     this.inTag.visible = !!t;
     if (t) { this.inTagEl.firstChild.textContent = t; this.inTagEl.dataset.st = st; }
   },
@@ -708,6 +805,7 @@ export const interiorMethods = {
   },
 
   updateCdu(dt) {
+    if (this.cab.g === this.tmuG) return this.updateTmu(dt);
     const c = this.cab.v.comp, sim = this.sim, sn = sim.sns[c.sn], pod = sim.pods[c.pod], fl = this.cduFlow, P = this.cduPaths;
     this.cduPumps.forEach((o, i) => {
       const ps = this.cduGroup(sn, i), bad = ps.some((p) => p.fault), stop = ps.every((p) => p.fault);
@@ -721,6 +819,30 @@ export const interiorMethods = {
     runFlow(fl, 22, 16, P.SEC_R, u.a, _c2.setHex(sn.temp > 85 ? C_RED : C_RETURN), on);
     runFlow(fl, 38, 13, P.PRI_S, u.b, this.waterColor(pod.tfws), priOn);
     runFlow(fl, 51, 13, P.PRI_R, u.b, _c2.setHex(C_RETURN), priOn);
+  },
+
+  updateTmu(dt) {
+    const c = this.cab.v.comp, sim = this.sim, sn = sim.sns[c.sn], pod = sim.pods[c.pod], P = this.tmuPaths, U = this.tmuUnitPaths;
+    const priOn = pod.nCH > 0 || pod.tfws < 45, cold = this.waterColor(pod.tfws), hot = sn.temp > 85 ? C_RED : C_RETURN;
+    this.tmuUnits.forEach((o, n) => {
+      const p = sn.pumps[n]; if (!p) return;
+      const run = !p.fault && !c.fault, u = o.flow.userData;
+      o.mat.color.setHex(p.fault ? 0xe5383b : c.fault ? 0x596370 : p.boosted ? 0x2f8cf0 : 0x3f7896);
+      o.scr.material.color.setHex(p.fault ? 0xe5383b : c.fault ? 0x596370 : p.boosted ? 0x2f8cf0 : 0x35b56a);
+      o.fan.rotation.y += dt * (run ? p.speed * 36 : 0);
+      u.a = ((u.a || 0) + dt * 0.55 * (run ? p.speed : 0)) % 1; u.b = ((u.b || 0) + dt * 0.45) % 1;
+      runFlow(o.flow, 0, 14, U.U_SEC_S, u.a, _c.setHex(0x16b2f2), run && c.flow > 0.08);
+      runFlow(o.flow, 14, 10, U.U_SEC_R, u.a, _c2.setHex(hot), run && c.flow > 0.08);
+      runFlow(o.flow, 24, 10, U.U_PRI_S, u.b, cold, priOn && run);
+      runFlow(o.flow, 34, 10, U.U_PRI_R, u.b, _c2.setHex(C_RETURN), priOn && run);
+    });
+    this.tmuScreen.material.color.setHex(c.fault ? 0xe5383b : c.flow < 0.9 ? 0xf5a020 : 0x35b56a);
+    const fl = this.tmuFlow, u = fl.userData; u.a = ((u.a || 0) + dt * 0.5 * c.flow) % 1; u.b = ((u.b || 0) + dt * 0.45) % 1;
+    const on = c.flow > 0.08;
+    runFlow(fl, 0, 18, P.SEC_S, u.a, _c.setHex(0x16b2f2), on);
+    runFlow(fl, 18, 18, P.SEC_R, u.a, _c2.setHex(hot), on);
+    runFlow(fl, 36, 14, P.PRI_S, u.b, cold, priOn);
+    runFlow(fl, 50, 14, P.PRI_R, u.b, _c2.setHex(C_RETURN), priOn);
   },
 
   updateUps(dt) {

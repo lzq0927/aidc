@@ -6,6 +6,7 @@ import { CARDS_PER_SUPERNODE, evalSpare, sizeSpare, spareParams, type SpareEval,
 import { META_TABLE, bestCkptPeriod, bestGroups, evalDomain, evalSparing, metaCase, type Ckpt, type DomainSparing, type SparingResult } from '../../sim/flow/sparing.ts';
 import { simulate, simulateLoad, type Params } from '../../sim/flow/ckptflow.ts';
 import { failedCount, libraryFit, setState, useStore } from './store.ts';
+import { CAMPUS } from '../../model/campus.ts';
 
 const fmtN = (n: number) => Math.round(n).toLocaleString('en-US');
 /** 满足率：小数位随"离 100% 多远"变化；dir < 0 向下取（下界），> 0 向上取（上界），保证写出来的不等式成立。 */
@@ -34,8 +35,12 @@ function perYear(frac: number): string {
 const secs = (s: number) => (s >= 90 ? `${+(s / 60).toFixed(1)} 分钟` : `${+s.toFixed(1)} 秒`);
 const delta = (x: number, base: number) => (Math.abs(x / base - 1) < 5e-5 ? '持平' : `${x > base ? '+' : '−'}${(100 * Math.abs(x / base - 1)).toFixed(2)}%`);
 
-const DOMAINS: [number, string][] = [[64, '一个计算柜'], [256, '4 个计算柜'], [512, '8 个计算柜'], [1024, '一个超节点'], [2048, '两个超节点共用'], [4096, '一个 POD（4 个超节点）共用']];
-const SITES: [number, string][] = [[16, '16 个'], [64, '64 个（当前园区）'], [128, '128 个'], [256, '256 个'], [488, '488 个（约 50 万卡）']];
+const DOMAINS: [number, string][] = [[64, '一个计算柜'], [256, '4 个计算柜'], [512, '8 个计算柜'], [1024, '一个超节点'], [2048, '两个超节点共用'], [4096, CAMPUS.layout === 'pod' ? '一个 POD（4 个超节点）共用' : '4 个超节点共用']];
+// 规模选项跟着园区模型走：一个分区、逐柜仿真的范围、一栋楼、一个组团、整个园区；另留几个整数档做对比。
+const SN_ZONE = CAMPUS.snPerPod, SN_BLD = SN_ZONE * CAMPUS.podsPerBuilding, SN_GRP = SN_BLD * CAMPUS.buildingsPerGroup, SN_SIM = SN_ZONE * CAMPUS.simulatedPods, SN_ALL = SN_GRP * CAMPUS.groups;
+const SITE_NAMES: [number, string][] = [[SN_ZONE, `一个${CAMPUS.zoneWord}`], [SN_BLD, '一栋机房楼'], [SN_GRP, '一个组团'], [SN_SIM, '逐柜仿真的范围'], [488, '约 50 万卡'], [SN_ALL, '整个园区']];
+const SITES: [number, string][] = [...new Set([SN_ZONE, 16, SN_BLD, 64, SN_GRP, SN_SIM, 128, 256, 488, SN_ALL])].sort((a, b) => a - b)
+  .map((n) => { const names = SITE_NAMES.filter(([m]) => m === n).map(([, t]) => t); return [n, `${n} 个${names.length ? `（${names.join('，')}）` : ''}`]; });
 const GROUPS: [number, string][] = [[1, '1 张（只换坏卡）'], [2, '2 张'], [4, '4 张'], [8, '8 张（整节点）'], [16, '16 张'], [64, '64 张（整柜）']];
 
 export function SpareTab() {
@@ -95,7 +100,7 @@ export function SpareTab() {
 
   return <div className="wb-two">
     <aside className="ck-par"><h4>集群和备份域</h4>
-      <label title="主训练卡总数 = 超节点数 × 1,024。默认场景是 2 栋楼 × 8 个 POD × 4 个超节点"><span>超节点数<i className="src" data-tag="假设">假设</i></span>
+      <label title={`主训练卡总数 = 超节点数 × 1,024。园区按图纸共 ${SN_ALL} 个超节点，其中 ${SN_SIM} 个逐柜仿真`}><span>超节点数<i className="src" data-tag="假设">假设</i></span>
         <select value={u.supernodes} onChange={(e) => { const n = +e.target.value; set({ supernodes: n, ...((n * CARDS_PER_SUPERNODE) % u.domain ? { domain: 1024 } : {}) }); }}>{SITES.map(([n, t]) => <option key={n} value={n}>{t} · {fmtN(n * CARDS_PER_SUPERNODE)} 卡</option>)}</select></label>
       <label title="备卡只在本域内使用，不跨域借。域越大，每域多配不了几组，域数却成倍减少；超过一个超节点就需要跨超节点借卡的能力"><span>备份域<i className="src" data-tag="假设">假设</i></span>
         <select value={u.domain} onChange={(e) => set({ domain: +e.target.value })}>{domains.map(([k, t]) => <option key={k} value={k}>{fmtN(k)} 卡 · {t}</option>)}</select></label>

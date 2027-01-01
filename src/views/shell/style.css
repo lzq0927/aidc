@@ -535,3 +535,57 @@ body:has(#story:not(.hidden)) { --r: 420px; }
 .cite-assumed { border-style: dashed; } .cite-user { color: #127a3d; border-color: #9fd3b4; }
 .cite-pop { position: absolute; z-index: 30; left: 0; top: 16px; width: 340px; padding: 8px 10px; font-size: 12px; line-height: 1.5; color: #27313b; background: #fff; border: 1px solid #c5ccd3; border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.12); white-space: normal; text-align: left; cursor: text; }
 .cite-pop b { display: block; margin-bottom: 2px; }
+
+/* ── 工作台打磨（2D）：两代对比页 ── */
+.gn .wb-chart text.gn-s { font-size: 11px; } .gn .wb-chart text.gn-x { font-size: 10.5px; }
+.gn .gn-note { font-size: 10.5px; } .gn .gn-note.l.mid { display: flex; align-items: center; height: 100%; font-size: 11.5px; }
+.gn .gn-tab td { padding-right: 6px; } .gn .gn-tab td:first-child { width: auto; } .gn .gn-tab td:not(:first-child) { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--ink); }
+.gn .wb-chart text.gn-flag { paint-order: stroke; stroke: #fff; stroke-width: 5px; stroke-linejoin: round; font-weight: 600; }
+
+/* ── 工作台打磨（2D）：每页一句话、薄弱点排序、设施侧故障域 ── */
+.wb-lead { margin: 0; padding: 6px 16px 7px; background: #fff; border-bottom: 1px solid var(--line); color: #4a5560; font-size: 12.5px; line-height: 1.5; flex: none; }
+.wb-lead b { margin-right: 10px; color: var(--ink); font-weight: 600; }
+.wb-page .wb-note, .wb-main .wb-note { color: #4a5560; line-height: 1.65; margin: 6px 0 10px; max-width: 1180px; }
+.wk .wb-cards em.sm { font-size: 15px; line-height: 1.35; } .wk .wb-cards span { line-height: 1.5; display: block; }
+#sn950 .wk .wk-t td:first-child, #sn950 .fd .wb-t td:first-child { width: auto; white-space: nowrap; color: var(--ink); }
+#sn950 .wk .wk-t th, #sn950 .wk .wk-t td { white-space: nowrap; vertical-align: middle; } #sn950 .wk .wk-t :is(th, td).r { text-align: right; font-variant-numeric: tabular-nums; }
+#sn950 .wk .wk-t td .sub { white-space: normal; max-width: 260px; } .wk .wk-t .wk-cell { width: 22%; min-width: 170px; }
+.wk .wk-bar { display: flex; align-items: center; gap: 8px; } .wk .wk-bar .wb-bar { flex: none; max-width: calc(100% - 52px); border-radius: 3px; } .wk .wk-bar em { font-style: normal; font-variant-numeric: tabular-nums; color: var(--ink); }
+.wk .wb-acts.rl-pick { align-items: center; }
+.fd { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.fd .fd-pick { flex: none; align-items: center; padding: 8px 16px; background: #fff; border-bottom: 1px solid var(--line); } .fd .fd-pick button.on { background: var(--ink); color: #fff; border-color: var(--ink); } .fd .fd-pick .hint { color: var(--muted); }
+.fd > .legacy { flex: 1; min-height: 0; display: flex; } .fd > .legacy > .body { flex: 1; }
+.fd .fd-svg { max-width: none; width: 100%; height: auto; margin-top: 8px; }
+.fd .wb-chart text.fd-h { font-size: 15px; font-weight: 700; fill: #27313b; } .fd .wb-chart text.fd-t { font-size: 12px; font-weight: 600; fill: #27313b; } .fd .wb-chart text.fd-s { font-size: 11px; fill: #5b6570; } .fd .wb-chart .fd-b { fill: #27313b; font-weight: 600; }
+.fd .fd-h4 { margin: 16px 0 4px; font-size: 13px; } .fd .pl-bar { display: flex; align-items: center; gap: 10px; }
+.fd .wb-chart .fd-n { font-size: 11px; font-weight: 400; fill: #5b6570; } .fd .wb-chart text.fd-s.fd-b { fill: #27313b; font-weight: 600; } .fd .fd-pick .fd-hint { color: var(--muted); margin-left: 6px; }
+/* 图上方那一行说明：不要 .hint 自带的上边线和上边距，否则会压到按钮上 */
+#sn950 .pl-bar .hint { margin: 0; padding: 0; border: 0; font-size: 12px; line-height: 1.5; min-width: 0; } #sn950 .pl-bar { flex-wrap: wrap; row-gap: 6px; } #sn950 .pl-bar > button, #sn950 .pl-bar > .wb-sel { flex: none; white-space: nowrap; }
+/* 总体架构图：框外的名称带白边；侧栏的层级表不折行；图太窄时不再缩小，横向滚动 */
+.ar .ar-halo text { paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoin: round; }
+.ar .ar-tab td, .ar .ar-tab th { white-space: nowrap; padding-right: 6px; } .ar .ar-tab td:not(:first-child), .ar .ar-tab th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; } .ar .pl-rows.ar-tab td:first-child { width: auto; }
+.ar .ar-svg, .gn .ar-svg, .pl .pl-svg, .fd .fd-svg { min-width: 1180px; }
+
+/* ---------- 加载提示、首次操作提示、管线图例 ---------- */
+#boot { position: absolute; inset: 0; z-index: 40; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: #e9edf0; color: var(--ink); transition: opacity 0.4s; }
+#boot b { font-size: 18px; font-weight: 600; } #boot span { font-size: 13px; color: var(--muted); }
+#boot.done { opacity: 0; pointer-events: none; }
+#guide { position: absolute; z-index: 11; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px 18px; flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 40px); padding: 8px 12px 8px 16px; font-size: 12.5px; color: #3a434c; transition: opacity 0.6s; }
+#guide b { font-weight: 600; color: var(--ink); margin-right: 3px; } #guide .x { margin-left: 4px; }
+#guide.fade { opacity: 0; pointer-events: none; }
+.legend.lines i { width: 16px; height: 4px; border-radius: 2px; vertical-align: middle; }
+/* 顶栏在窄窗口下：先收紧间距，再把状态文字缩成一个圆点，路径只留最后两级 */
+#topbar .brand, #topbar .tb, #status { white-space: nowrap; flex: none; }
+#crumbs { flex: 0 1 auto; white-space: nowrap; } #crumbs button { white-space: nowrap; }
+@media (max-width: 1500px) { #topbar { gap: 2px; } .tb { padding: 5px 7px; } .tbseg button { padding: 4px 6px; } #status span { max-width: 150px; overflow: hidden; text-overflow: ellipsis; } }
+@media (max-width: 1320px) { #status span { display: none; } #crumbs > :not(.up):not(:nth-last-child(-n+3)) { display: none; } }
+@media (max-width: 1100px) { #topbar .brand { display: none; } }
+.wb-two { min-width: 0; } .wb-body > * { min-width: 0; }
+.gn .gn-tab { table-layout: auto; } .gn .gn-tab td:first-child { white-space: normal; } .gn .gn-tab th { white-space: nowrap; }
+/* 指标抽屉和故障过程同时打开：宽屏并排（故障过程让到抽屉左边），窄屏抽屉盖在故障过程上面（关掉抽屉就回来）；标题条跟着让开 */
+#disp-menu { max-height: calc(100vh - 70px); overflow-y: auto; }
+body:has(#drawer.open) { --r: 356px; }
+@media (min-width: 1500px) { body:has(#drawer.open):has(#story:not(.hidden)) { --r: 766px; } body:has(#drawer.open) #story { right: 356px; } }
+#sn950 .gn .gn-tab { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12px; } #sn950 .gn .gn-tab td:first-child { white-space: normal; color: var(--muted); } #sn950 .gn .gn-tab :is(th, td):not(:first-child) { width: 64px; text-align: right; padding-right: 0; } #sn950 .gn .gn-tab td { padding: 4px 0; border-top: 1px solid var(--line); vertical-align: top; }
+/* 顶栏：窄屏时副标题让出位置、方案名输入框变窄，按钮不折到第二行 */
+@media (max-width: 1440px) { #sn950 > header > div:first-child { flex: 1 1 0; min-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } #sn950 > header .grow { display: none; } #sn950 > header .wb-name { width: 96px; } #sn950 > header { gap: 8px 10px; } }

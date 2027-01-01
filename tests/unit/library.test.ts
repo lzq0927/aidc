@@ -1,6 +1,7 @@
 // 故障模式库和可靠性机制库的结构检查
 import { describe, expect, it } from 'vitest';
 import { FAULT_MODES, MECHANISMS, MODE, MECH, MCLASS, LAYERS, MODE_OF_TYPE, tDemo } from '../../src/data/library.ts';
+import { FIELD } from '../../src/data/field-data.ts';
 
 const AT = ['core', 'npu', 'node', 'opt', 'l1', 'sfu', 'l2', 'rack', 'job', 'ic', 'sto', 'mgmt', 'ups', 'tx', 'utility', 'gen', 'cdu', 'pump', 'chiller', 'tower',
   'bat', 'bw', 'lvt', 'mvf', 'mvb', 'mvt', 'genbus', 'cups', 'fw', 'water'];   // 后一行是当前一代按图纸新增的设施部件
@@ -16,6 +17,17 @@ describe('故障模式库', () => {
   });
   it('亚健康模式的速度系数在 0 和 1 之间', () => { for (const m of FAULT_MODES) if (m.type === 'slow') { expect(m.slow).toBeGreaterThan(0); expect(m.slow).toBeLessThan(1); } });
   it('点设备注入时用的默认模式都存在，而且注入位置就是这种部件', () => { for (const [type, id] of Object.entries(MODE_OF_TYPE)) { expect(MODE[id]).toBeDefined(); expect(MODE[id].at).toBe(type); } });
+  it('设施级条目指向设施可靠性数据表：每台每年次数 / 按需失败概率 / 修复时间由表给出，和每卡等效 FIT 分开', () => {
+    const fac = FAULT_MODES.filter((m) => (m.layer === 'power' && m.at !== 'rack') || m.layer === 'cooling');
+    expect(fac).toHaveLength(20); expect(fac.filter((m) => m.field)).toHaveLength(19);   // UPS 并机系统没有查到公开数据
+    for (const m of FAULT_MODES) {
+      if (!m.field) { expect(m.perYear, m.id).toBeNull(); expect(m.onDemand).toBeNull(); expect(m.repairHours).toBeNull(); continue; }
+      expect(m.fit, m.id).toBeNull(); expect(FIELD[m.field], m.id).toBeTruthy();
+      expect(m.perYear).toBe(FIELD[m.field].ratePerYear); expect(m.onDemand).toBe(FIELD[m.field].failOnDemand); expect(m.perYear != null || m.onDemand != null, m.id).toBe(true);
+    }
+    expect(MODE['MVT-hard'].onDemand).toBeCloseTo(0.00397, 5); expect(MODE['MVT-hard'].perYear).toBeNull();   // 拒动：只有按需失败概率
+    expect(MODE['TX-hard'].perYear).toBe(0.00061); expect(MODE['UPSMOD-hard'].repairHours).toBe(6);
+  });
   it('每一条都写了现象和影响', () => { for (const m of FAULT_MODES) { expect(m.symptom, m.id).toBeTruthy(); expect(m.effect, m.id).toBeTruthy(); } });
 });
 

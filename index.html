@@ -7,6 +7,10 @@
 </head>
 <body>
   <div id="view"></div>
+  <!-- 场景还在生成时的提示（app.js 跑起来以后移除） -->
+  <div id="boot"><b>AIDC 数字孪生</b><span>正在生成场景…</span></div>
+  <!-- 第一次进来的操作提示：几秒后自己淡出，或者点一下关掉 -->
+  <div id="guide" class="glass hidden"><span><b>点击</b>楼体 / 设备逐级进入</span><span><b>Esc</b> 返回上一级</span><span><b>左键拖动</b>旋转 · <b>右键拖动</b>平移 · <b>滚轮</b>缩放</span><span><b>T</b> 俯视</span><span>悬停看说明和数据来源</span><button class="x" title="知道了">×</button></div>
 
   <!-- 顶栏：标题 · 层级路径 · 状态 · 三个按需弹出的入口 -->
   <header id="topbar" class="glass">
@@ -58,6 +62,9 @@
     <div id="assets-info" class="hint">正在读取…</div>
     <h4>状态图例</h4>
     <div class="legend" id="legend"></div>
+    <h4>管线和粒子的颜色</h4>
+    <div class="legend lines" id="legend-lines"></div>
+    <p class="hint">粒子在动 = 这一段有电 / 有水在流；粒子消失 = 断了。设备位置、尺寸、几用几备凡是图纸上没有的，悬停说明里都标了“示意 / 假设”。</p>
     <p class="hint"><span id="lv-hint">点击逐级进入：园区 → 机房楼 → POD → 超节点 → 机柜 / 设备内部；Esc 返回上一级。</span><br>左键拖动旋转，右键拖动平移，滚轮缩放。仿真按真实时间推进，等待的过程自动快进。</p>
   </div>
 

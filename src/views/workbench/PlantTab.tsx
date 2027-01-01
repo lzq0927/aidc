@@ -7,6 +7,7 @@ import { useEffect, useMemo, useReducer, useRef } from 'react';
 import { CAMPUS } from '../../model/campus.ts';
 import { FAN_WALLS, HM_SETS, TMU_PER_SN, coolingDiagram, genOf, mvGroupsOf, plantReadings, plantState, powerDiagram, trace, type Diagram, type Medium, type PEdge, type PNode, type SegState, type Sym } from '../../model/plant.ts';
 import { exportSvg } from './TopologyTab.tsx';
+import { Cite } from './Cite.tsx';
 import { hooks, setState, useStore } from './store.ts';
 
 const Z = CAMPUS.zoneWord, SIDES = ['A', 'B'] as const;
@@ -16,7 +17,7 @@ const LAT = /^[A-Za-z]/.test(Z), ZL = LAT ? ` ${Z}` : Z, ZR = LAT ? `${Z} ` : Z,
 const LINES: Sym[] = ['header', 'bus', 'main'];
 const M_COLOR: Record<Medium, string> = { mu: '#3aa7c9', cws: '#1fa870', cwr: '#6cc9a3', chs: '#1490d6', chr: '#e8691c', secS: '#1490d6', secR: '#e8691c', hv: '#5b6570', mv: '#b98a12', gen: '#9a6a00', aux: '#8a949e', A: '#d99a00', B: '#7a4fe0', bat: '#f08a00' };
 const M_NAME: Record<Medium, string> = { mu: '补水', cws: '冷却水供水（塔 → 板换）', cwr: '冷却水回水（板换 → 塔）', chs: '一次侧供水（板换 → TMU）', chr: '一次侧回水（TMU → 板换）', secS: '二次侧冷却液供液', secR: '二次侧冷却液回液', hv: '110kV', mv: '10kV', gen: '10kV 柴发', aux: '冷源 UPS 进出线', A: 'A 路（中压 A 段 → 0.4kV）', B: 'B 路（中压 B 段 → 0.4kV）', bat: '电池直流' };
-const OFF = '#b9c0c7', BAD = '#d93a3a', WARM = '#e0941a';
+const OFF = '#b9c0c7', BAD = '#d93a3a', WARM = '#e0941a', INK = '#27313b';
 const ST_COLOR: Record<string, string> = { ok: '#2f9e5b', warn: '#e0941a', fault: '#d93a3a', standby: '#8fa0b3', active: '#2f8cf0', off: '#596370' };
 const ST_TEXT: Record<string, string> = { ok: '正常', warn: '降级', fault: '故障', standby: '备用', active: '动作中', off: '停机' };
 const MODE: Record<string, string> = { online: '在线', battery: '电池放电', bypass: '旁路', unstable: '输出不稳', fault: '故障隔离', dead: '输出中断', standby: '备用', starting: '启动中', running: '运行', cooldown: '停机中', nopower: '失电' };
@@ -249,10 +250,32 @@ export function PlantTab({ sys }: { sys: 'cooling' | 'power' }) {
         {media.map((m) => <span key={m}><i style={{ background: M_COLOR[m] }} />{M_NAME[m]}</span>)}
         <span><i style={{ background: OFF }} />虚线灰色：没有流量 / 没有电（或仿真里还没有这个部件）</span>
         <span><i style={{ background: BAD }} />红色：{cool ? '回液超过 85°C 降频线' : 'UPS 输出不稳定'}</span>
-        {cool ? <span><svg width="14" height="10"><path d="M1 1L13 9L13 1L1 9Z" fill="#fff" stroke="#4a545e" /></svg>关断阀</span> : <span><svg width="14" height="10"><rect x="3" y="1" width="8" height="8" fill="#d99a00" /></svg>断路器 / 母联（实心 = 合）</span>}
-        {cool && <span><svg width="14" height="14"><circle cx="7" cy="7" r="6" fill="#fff" stroke="#27313b" /><path d="M1 7L13 7" stroke="#27313b" strokeWidth="0.8" /></svg>仪表（TT 温度 · FT 流量 · TI 结温）</span>}
         {cool ? <span>机柜格子的颜色 = NPU 结温；方块里是二次侧流量和最高结温</span> : <span>机柜格子上半 = A 路有电，下半 = B 路有电；方块底下两条 = 这个超节点的 A / B</span>}
       </div>
+
+      <h4>图形符号</h4>
+      <div className="pl-legend pl-syms">
+        {cool ? <>
+          <span><svg width="26" height="20" viewBox="0 0 26 20"><path d="M5 7L21 7L25 19L1 19Z" fill="#fff" stroke={INK} strokeWidth="1.4" /><ellipse cx="13" cy="4" rx="7" ry="2.4" fill="#fff" stroke={INK} strokeWidth="1.2" /></svg>冷却塔（开式，蒸发散热）</span>
+          <span><svg width="26" height="20" viewBox="0 0 26 20"><circle cx="13" cy="10" r="8" fill="#fff" stroke={INK} strokeWidth="1.4" /><path d="M9 6L9 14L18 10Z" fill={INK} /></svg>水泵（三角指流向）</span>
+          <span><svg width="26" height="20" viewBox="0 0 26 20"><rect x="2" y="2" width="22" height="16" rx="2" fill="#fff" stroke={INK} strokeWidth="1.4" /><path d="M7 4V16M11 4V16M15 4V16M19 4V16" stroke={INK} strokeWidth="1" /></svg>板式换热器（两侧的水不混）</span>
+          <span><svg width="26" height="20" viewBox="0 0 26 20"><path d="M5 5L21 15L21 5L5 15Z" fill="#fff" stroke={INK} strokeWidth="1.4" /></svg>关断阀</span>
+          <span><svg width="26" height="20" viewBox="0 0 26 20"><circle cx="13" cy="10" r="8" fill="#fff" stroke={INK} strokeWidth="1.2" /><path d="M5 10L21 10" stroke={INK} strokeWidth="0.8" /><text x="13" y="8.5" textAnchor="middle" fontSize="6" fill={INK}>TT</text></svg>仪表：TT 温度 · FT 流量 · TI 结温</span>
+          <span><svg width="26" height="20" viewBox="0 0 26 20"><rect x="2" y="2" width="22" height="16" rx="4" fill="#fff" stroke={INK} strokeWidth="1.4" /><circle cx="13" cy="11" r="4" fill="none" stroke={INK} /><path d="M11 9L15 9L13 13Z" fill={INK} /></svg>TMU（CDU）：板换 + 二次泵</span>
+          <span><svg width="26" height="20" viewBox="0 0 26 20"><rect x="2" y="3" width="22" height="14" rx="3" fill="#fff" stroke="#7b858f" strokeDasharray="4 2.5" /></svg>虚线框：图上没有展开的部分</span>
+        </> : <>
+          <span><svg width="26" height="20" viewBox="0 0 26 20"><path d="M7 1L13 8L19 1M13 8V19" fill="none" stroke={INK} strokeWidth="1.5" /></svg>电网进线（110kV）</span>
+          <span><svg width="26" height="20" viewBox="0 0 26 20"><circle cx="13" cy="7" r="5.5" fill="#fff" stroke={INK} strokeWidth="1.4" /><circle cx="13" cy="13" r="5.5" fill="none" stroke={INK} strokeWidth="1.4" /></svg>变压器（双圈）</span>
+          <span><svg width="26" height="20" viewBox="0 0 26 20"><circle cx="13" cy="10" r="8" fill="#fff" stroke={INK} strokeWidth="1.4" /><text x="13" y="13.5" textAnchor="middle" fontSize="10" fontWeight="700" fill={INK}>G</text></svg>柴油发电机组</span>
+          <span><svg width="26" height="20" viewBox="0 0 26 20"><rect x="2" y="5" width="9" height="9" fill="#d99a00" /><rect x="15" y="5" width="9" height="9" fill="#fff" stroke="#7b858f" strokeWidth="1.3" /></svg>断路器：实心 = 合，空心 = 分</span>
+          <span><svg width="26" height="20" viewBox="0 0 26 20"><rect x="7" y="4" width="12" height="12" fill="#fff" stroke="#7b858f" strokeWidth="1.3" strokeDasharray="3 2" /><path d="M1 10H7M19 10H25" stroke="#7b858f" strokeDasharray="3 2" /></svg>母联（平时分开，A、B 两段之间）</span>
+          <span><svg width="26" height="20" viewBox="0 0 26 20"><rect x="6" y="3" width="14" height="14" fill="#fff" stroke={INK} strokeWidth="1.3" /><path d="M8 5L18 15M18 5L8 15" stroke={INK} strokeWidth="1.1" /></svg>中压进线开关（市电 / 柴发二选一）</span>
+          <span><svg width="26" height="20" viewBox="0 0 26 20"><rect x="2" y="3" width="22" height="14" rx="3" fill="#fff" stroke={INK} strokeWidth="1.4" /><path d="M13 3V17M4 15L11 5M15 15L22 5" stroke={INK} strokeWidth="0.9" /><text x="6" y="9" fontSize="6" fill={INK}>~</text><text x="18" y="16" fontSize="6" fill={INK}>~</text></svg>UPS（整流 + 逆变，双变换）</span>
+          <span><svg width="26" height="20" viewBox="0 0 26 20"><rect x="2" y="3" width="22" height="14" rx="3" fill="#fff" stroke={INK} strokeWidth="1.4" /><path d="M8 5V15M18 5V15" stroke={INK} strokeWidth="1.5" /><path d="M12 7.5V12.5M22 7.5V12.5" stroke={INK} strokeWidth="2.6" /></svg>电池柜</span>
+          <span><svg width="26" height="20" viewBox="0 0 26 20"><rect x="2" y="3" width="22" height="14" rx="5" fill="#fff" stroke="#5b6570" strokeDasharray="4 2.5" /></svg>虚线框：图上没有展开的负载</span>
+        </>}
+      </div>
+      <p className="hint">{cool ? '符号参照暖通系统流程图（P&ID）的常用画法，做了简化。' : '符号参照电气单线图的常用画法（GB/T 4728、IEC 60617），做了简化：没有画隔离开关、接地开关、互感器和保护。'}</p>
 
       <h4>从源头到{cool ? '冷板' : '节点'}，一共这几段</h4>
       <ol className="pl-chain">{CHAIN[sys].map((s) => <li key={s}>{s}</li>)}</ol>
@@ -265,15 +288,15 @@ export function PlantTab({ sys }: { sys: 'cooling' | 'power' }) {
     <main className="wb-main">
       <div className="wb-cards">
         {cool ? <>
-          <div><b>一次侧供水温度</b><em style={{ color: P.tfws > 25.8 ? '#d98613' : undefined }}>{P.tfws.toFixed(1)} °C</em><span>设定 25 °C · 没有蓄冷罐，冷源全停后只靠管路里的水</span></div>
-          <div><b>散热能力 / 热负荷</b><em>{(P.capacity / 1000).toFixed(1)} / {(P.heat / 1000).toFixed(1)} MW</em><span>单台冷却塔 {(CAMPUS.pod.chillerKw / 1000).toFixed(1)} MW · 单组泵 {(CAMPUS.pod.pumpSetKw / 1000).toFixed(1)} MW（都是假设）</span></div>
-          <div><b>在运行的泵组 / 冷却塔</b><em>{P.nCH} / {P.nCT}</em><span>泵组 {HM_SETS} 组 2 用 1 备 · 冷却塔 {nCT} 台 {nCT - 1} 用 1 备（假设）· 冗余 {P.coolRed}</span></div>
-          <div><b>最热的超节点</b><em style={{ color: Math.max(...P.sns.map((s: any) => s.temp)) > 85 ? '#c0392b' : undefined }}>{Math.max(...P.sns.map((s: any) => s.temp)).toFixed(0)} °C</em><span>85 °C 降频 · 105 °C 保护下电 · 冷源 UPS：{coolUps}</span></div>
+          <div><b>一次侧供水温度<Cite level="assumed" text="设定 25 ℃ 是事件仿真的取值（假设），图纸上没有。读数来自仿真的简化模型（整个分区一个水温），不是实测。" /></b><em style={{ color: P.tfws > 25.8 ? '#d98613' : undefined }}>{P.tfws.toFixed(1)} °C</em><span>设定 25 °C · 没有蓄冷罐，冷源全停后只靠管路里的水</span></div>
+          <div><b>散热能力 / 热负荷<Cite level="assumed" text="冷却塔和水力模块的台数按华为公开图纸（暖通动力册）；单台冷却塔、单组泵带多少热量图纸上没有，是本项目按“留一台备用仍够用”反推的假设。热负荷 = 仿真里这个分区的 IT 功率。" /></b><em>{(P.capacity / 1000).toFixed(1)} / {(P.heat / 1000).toFixed(1)} MW</em><span>单台冷却塔 {(CAMPUS.pod.chillerKw / 1000).toFixed(1)} MW · 单组泵 {(CAMPUS.pod.pumpSetKw / 1000).toFixed(1)} MW（都是假设）</span></div>
+          <div><b>在运行的泵组 / 冷却塔<Cite level="drawing" text="台数按华为公开图纸：每栋楼屋面 52 台冷却塔、1F 12 个水力模块撬块，按象限共用。几用几备图纸上没有，是假设。" /></b><em>{P.nCH} / {P.nCT}</em><span>泵组 {HM_SETS} 组 2 用 1 备 · 冷却塔 {nCT} 台 {nCT - 1} 用 1 备（假设）· 冗余 {P.coolRed}</span></div>
+          <div><b>最热的超节点<Cite level="assumed" text="结温来自仿真的简化热模型；85 ℃ 降频、105 ℃ 保护下电是本项目的假设阈值，没有实测。" /></b><em style={{ color: Math.max(...P.sns.map((s: any) => s.temp)) > 85 ? '#c0392b' : undefined }}>{Math.max(...P.sns.map((s: any) => s.temp)).toFixed(0)} °C</em><span>85 °C 降频 · 105 °C 保护下电 · 冷源 UPS：{coolUps}</span></div>
         </> : <>
           <div><b>中压电源</b><em style={{ color: mvLive ? undefined : '#c0392b' }}>{({ utility: '市电', gen: '柴发', bess: '园区储能', none: '无' } as any)[mvSrc] ?? mvSrc}</em><span>{mvLive ? '母线带电' : '母线失电'} · 带这个{ZP}的柴发 G{gi}：{gen ? MODE[gen.mode] ?? gen.mode : '—'}</span></div>
           <div><b>{ZR}功率</b><em>{mw(P.power)}</em><span>{nSN} 个超节点：双路 {feedsCount[0]} · 单路 {feedsCount[1]} · 失电 {feedsCount[2]}{P.capFreq < 0.999 ? ` · 功率封顶 ${pct(P.capFreq)}` : ''}</span></div>
-          <div><b>单侧 UPS 容量</b><em>{mw(UPS_KW)}</em><span>{CAMPUS.pod.upsPerSide} × 600kVA（kVA 按 kW 算，假设）· 超节点峰值约 2.3 MW，单侧带得动</span></div>
-          <div><b>冷源 UPS</b><em style={{ color: g2 || (mvLive && !cups?.fault) ? undefined : coolSoc > 0 && !cups?.fault ? '#d98613' : '#c0392b' }}>{coolUps}</em><span>冷却塔、水泵、TMU 由它供电；电池约 10 分钟（假设）</span></div>
+          <div><b>单侧 UPS 容量<Cite level="drawing" text="华为公开图纸（强电册）：每个供电单元 A、B 两侧各 5 台 600kVA UPS 并联、2 台 3150kVA 变压器。kVA 按 kW 算、5 台全用是假设。" /></b><em>{mw(UPS_KW)}</em><span>{CAMPUS.pod.upsPerSide} × 600kVA（kVA 按 kW 算，假设）· 超节点峰值约 {mw((CAMPUS.cabsPerSn * CAMPUS.cabPeakKw + CAMPUS.icabsPerSn * CAMPUS.icabKw))}，单侧带得动</span></div>
+          <div><b>冷源 UPS<Cite level="assumed" text="图纸上冷却塔、水泵、TMU 接在 UPS 输出上；冷源 UPS 的容量、位置和电池时间（10 分钟）图纸上没有，是假设，和事件仿真一致。" /></b><em style={{ color: g2 || (mvLive && !cups?.fault) ? undefined : coolSoc > 0 && !cups?.fault ? '#d98613' : '#c0392b' }}>{coolUps}</em><span>冷却塔、水泵、TMU 由它供电；电池约 10 分钟（假设）</span></div>
           {(() => { const up: any[] = fsn.upss ?? []; return <div><b>超节点 {fid} 供电单元（放大的这个）</b>
             <em className="sm" style={{ color: up.every((u) => u.mode === 'online') ? undefined : up.some((u) => u.feedOK) ? '#d98613' : '#c0392b' }}>{up.map((u) => `${u.side} ${MODE[u.mode] ?? u.mode}`).join(' · ')}</em>
             <span>{up.map((u) => `${u.side} ${mw(u.load)}（${pct(u.load / UPS_KW)}）· 电池 ${pct(u.soc)}`).join('；')}</span></div>; })()}

@@ -12,8 +12,10 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 /** 把图存成独立的 SVG 文件：样式表里的样式逐个写到元素上，离开页面也能正常显示。 */
 export function exportSvg(svg: SVGSVGElement, name: string) {
   const clone = svg.cloneNode(true) as SVGSVGElement, src = svg.querySelectorAll('*'), dst = clone.querySelectorAll('*');
-  const PROPS = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'opacity', 'font-size', 'font-family', 'font-weight', 'text-anchor'];
-  src.forEach((el, i) => { const cs = getComputedStyle(el), t = dst[i] as SVGElement; for (const k of PROPS) t.style.setProperty(k, cs.getPropertyValue(k)); t.removeAttribute('class'); t.style.removeProperty('cursor'); });
+  // 样式表里的样式导出后就没有了，所以把用到的计算值写进每个元素：SVG 图元一组，foreignObject 里的 HTML 文字另一组（居中、行高、颜色）。
+  const PROPS = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linejoin', 'stroke-linecap', 'paint-order', 'opacity', 'font-size', 'font-family', 'font-weight', 'text-anchor', 'letter-spacing', 'white-space'];
+  const HTML_PROPS = ['color', 'font-size', 'font-family', 'font-weight', 'line-height', 'text-align', 'padding', 'margin', 'display', 'align-items', 'height', 'box-sizing'];
+  src.forEach((el, i) => { const cs = getComputedStyle(el), t = dst[i] as SVGElement; for (const k of el instanceof HTMLElement ? HTML_PROPS : PROPS) t.style.setProperty(k, cs.getPropertyValue(k)); t.removeAttribute('class'); t.style.removeProperty('cursor'); });
   const [, , w, h] = (svg.getAttribute('viewBox') ?? '0 0 1200 640').split(' ').map(Number);
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); clone.setAttribute('width', String(w)); clone.setAttribute('height', String(h)); clone.removeAttribute('class');
   const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); bg.setAttribute('width', String(w)); bg.setAttribute('height', String(h)); bg.setAttribute('fill', '#ffffff'); clone.insertBefore(bg, clone.firstChild);

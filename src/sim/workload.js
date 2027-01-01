@@ -35,7 +35,7 @@ const lostText = (lost, ck) => (lost > 0 ? `丢失 ${lost} step（约 ${fmtReal(
 // 整个超节点为什么不可用
 const lossWhy = (_pod, sn) => (sn.feeds === 0 ? `超节点 ${sn.id} 整个掉电` : sn.icUp === 0 ? `超节点 ${sn.id} 内部互联全部中断` : `超节点 ${sn.id} 的机柜全部下电`);
 // 一个 POD 此刻的供电情况（倒换时说明目标所在的供电域是好的）
-const feedWords = (pod) => (pod.feeds < 2 ? '目前一路 UPS 供电' : pod.upss.some((u) => u.mode === 'battery') ? 'A、B 两路 UPS 都正常，此刻同样在锂电放电，等柴发并上后转回在线' : pod.upss.some((u) => u.mode === 'bypass') ? '目前有一路 UPS 在旁路供电' : 'A、B 两路 UPS 都正常');
+const feedWords = (pod) => (pod.feeds < 2 ? '目前一路 UPS 供电' : pod.upss.some((u) => u.mode === 'battery') ? 'A、B 两路 UPS 都正常，此刻同样在电池放电，等柴发并上后转回在线' : pod.upss.some((u) => u.mode === 'bypass') ? '目前有一路 UPS 在旁路供电' : 'A、B 两路 UPS 都正常');
 const pct = (v) => `${Math.round(v * 100)}%`;
 const pad2 = (n) => String(n).padStart(2, '0');
 

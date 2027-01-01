@@ -116,6 +116,7 @@ export const siteMethods = {
         for (const sz of [-1, 1]) { this.box(core, m.white, 5.4, 24.8, 2 * HALF_D + 0.5, dx, FLOOR_Y[0], sz * 52); this.box(core, m.dark, 5.8, 0.3, 2 * HALF_D + 0.9, dx, FLOOR_Y[0] + 24.8, sz * 52); this.box(core, m.glass, 2, 20, 0.1, dx, FLOOR_Y[0] + 1.2, sz * (52 + HALF_D + 0.3)); }
         return;
       }
+      if (WUHU) return;   // 图纸布局的 2 号楼整栋画在园区外观里（buildPark 的 quadLook）
       for (const cz of [27, -27]) {
         this.box(core, m.white, LOOK.B_HALF * 2 + 0.6, 22.2, 29.5, dx, FLOOR_Y[0], cz); this.box(core, m.dark, LOOK.B_HALF * 2 + 1, 0.3, 30, dx, FLOOR_Y[0] + 22.2, cz);
         this.box(core, m.roof, LOOK.B_HALF * 2 - 0.4, 0.12, 28.6, dx, FLOOR_Y[0] + 22.5, cz);
@@ -217,13 +218,43 @@ export const siteMethods = {
         box(m.pipeCW, 21, 0.32, 0.32, x, yr + 0.5, f(0.95));
       }
     };
+    // 图纸布局下只画外观的楼：和 1 号楼同一个体量——中部通道和支持区 + 四个象限，每个象限屋面外侧 13 台冷却塔（3 列 × 4 排 + 1 台）、里侧三条电池间
+    // （下一代：干冷器和锂电集装箱）。塔和电池间的位置跟 1 号楼逐柜仿真的那一栋一致；立面分格是示意
+    const quadLook = (bx, gz) => {
+      const D = 2 * (52 - 14), QW = 64, QZ = 14.25, yr = FLOOR_Y[3], y0 = FLOOR_Y[0];
+      box(m.white, 134, H, D - 0.5, bx, y0, gz); box(sm.dark, 134.4, 0.3, D, bx, y0 + H, gz); box(m.roof, 133, 0.12, D - 1.4, bx, y0 + H + 0.3, gz);
+      for (let x = -45; x <= 45; x += 30) box(m.glass, 8, 0.5, 44, bx + x, y0 + H + 0.3, gz);
+      for (const e of [-1, 1]) for (const y of [3, 10.2, 17.2]) box(m.glass, 0.1, 1.4, 60, bx + e * 67.06, y, gz);
+      for (const sz of [-1, 1]) { box(m.white, 5.4, H + 2.6, 2 * 14 + 0.5, bx, y0, gz + sz * 52); box(sm.dark, 5.8, 0.3, 2 * 14 + 0.9, bx, y0 + H + 2.6, gz + sz * 52); box(sm.glass, 2, 20, 0.1, bx, y0 + 1.2, gz + sz * (52 + 14.3)); }
+      for (const sz of [1, -1]) for (const mx of [1, -1]) {
+        const qx = bx - mx * 35, qz = gz + sz * 52, zf = sz * (QZ + 0.06);
+        box(sm.clad, QW + 0.6, H, 2 * QZ, qx, y0, qz); box(sm.dark, QW + 1, 0.3, 2 * QZ + 0.6, qx, y0 + H, qz); box(m.roof, QW - 0.4, 0.12, 2 * QZ - 0.6, qx, y0 + H + 0.3, qz);
+        for (const y of [7, 14]) for (const k of [1, -1]) box(sm.trim, QW + 0.7, 0.3, 0.06, qx, y0 + y - 0.2, qz + k * (QZ + 0.04));
+        for (const e of [-1, 1]) box(sm.dark, 0.9, H, 0.25, qx + e * QW / 2, y0, qz + sz * (QZ + 0.12));
+        box(sm.louver, 49, 3.6, 0.08, qx - 1.2, y0 + 1.3, qz + zf); box(sm.dark, 2.4, 3.2, 0.1, qx + 26.4, y0, qz + zf);
+        box(sm.glass, 53, 0.9, 0.08, qx, y0 + 10.2, qz + zf); box(sm.louver, 32, 2.4, 0.08, qx + 2, y0 + 15.8, qz + zf);
+        box(sm.louver, 0.08, 3.2, 20, qx - mx * (QW / 2 + 0.36), y0 + 1.3, qz);   // 外侧山墙：水力模块间 / 风墙间的百叶
+        // 屋面外侧 13 台塔
+        for (let i = 0; i < 13; i++) {
+          const lx = i < 12 ? -28 + (i % 3) * 5.6 : -11.2, lz = i < 12 ? [10.5, 3.5, -3.5, -10.5][Math.floor(i / 3)] : 10.5, tx = qx + mx * lx, tz = qz + lz;
+          if (g2) { box(m.light, 5, 2.2, 5, tx, yr, tz); box(m.dark, 5.2, 0.3, 5.2, tx, yr, tz); for (const a of [-1.2, 1.2]) for (const b of [-1.2, 1.2]) cyl(m.steel, 1.0, 0.42, tx + a, yr + 2.2, tz + b, { seg: 10 }); }
+          else { box(m.light, 5, 3.2, 5, tx, yr, tz); box(m.dark, 5.2, 0.35, 5.2, tx, yr, tz); cyl(m.steel, 1.8, 0.95, tx, yr + 3.2, tz, { seg: 14 }); cyl(m.dark, 1.65, 0.06, tx, yr + 4.15, tz, { seg: 14 }); }
+        }
+        for (const zh of [7, -7]) box(m.pipeCW, 22, 0.32, 0.32, qx - mx * 21, yr + 0.5, qz + zh);   // 两条屋面冷却水集管
+        // 屋面里侧：当前一代三条电池间（每排超节点一条）；下一代是锂电集装箱
+        for (const rz of [8.6, 0, -8.6]) {
+          if (g2) for (const e of [-1, 1]) box(m.white, 12, 2.6, 2.4, qx + mx * (8.6 + e * 9), yr, qz + rz);
+          else { box(m.white, 37, 3.0, 3.6, qx + mx * 10.4, yr, qz + rz); box(m.dark, 37.3, 0.12, 3.9, qx + mx * 10.4, yr + 3.0, qz + rz); }
+        }
+      }
+    };
     const corridors = (bx, gz) => {
       for (const cz of [27, -27]) { box(m.white, LEN + 0.6, H, 29.5, bx, FLOOR_Y[0], gz + cz); box(sm.dark, LEN + 1, 0.3, 30, bx, FLOOR_Y[0] + H, gz + cz); box(m.roof, LEN - 0.4, 0.12, 28.6, bx, FLOOR_Y[0] + H + 0.3, gz + cz); for (let x = -45; x <= 45; x += 30) box(m.glass, 8, 0.5, 20, bx + x, FLOOR_Y[0] + H + 0.3, gz + cz); }
       for (const e of [-1, 1]) for (const cz of [27, -27]) { const ex = bx + e * (B_HALF + 3.6); box(m.white, 6.6, H + 2.6, 38, ex, FLOOR_Y[0], gz + cz); box(m.dark, 7, 0.3, 38.4, ex, FLOOR_Y[0] + H + 2.6, gz + cz); for (const y of [3, 10.2, 17.2]) box(m.glass, 6.7, 1.4, 34, ex, y, gz + cz); }
     };
     // 2 号楼的中排、北排不在逐柜仿真里，只画外观
-    rowLook(DC_X[1], 0, 1); rowLook(DC_X[1], -54, -1);
-    if (WUHU) rowLook(DC_X[1], 54, 1);   // 图纸布局只仿真 1 号楼，2 号楼整栋只画外观
+    if (WUHU) quadLook(DC_X[1], 0);   // 图纸布局只仿真 1 号楼，2 号楼整栋只画外观，和 1 号楼同一个体量
+    else { rowLook(DC_X[1], 0, 1); rowLook(DC_X[1], -54, -1); }
     if (WUHU) {
       this.hint(S, '2 号楼', `和 1 号楼同构，${num(L.building.cards)} 张 NPU 卡。图纸布局只逐柜仿真 1 号楼，这一栋只画了外观`, DC_X[1], 0, 0, 134, 26, 132);
       this.groupTags.push(this.tag(this.croot.g, 'bld-tag grp-tag', `<b>2 号楼</b><span>${num(L.building.cards)} 卡 · 只画外观</span>`, DC_X[1], 44, 0));
@@ -241,7 +272,7 @@ export const siteMethods = {
       // 两栋实心方形楼：南、中、北三排 POD + 排间通道 + 东西山墙
       for (const dx of CAMPUS.dcX) {
         const bx = gx + dx;
-        rowLook(bx, gz + 54, 1); rowLook(bx, gz, 1); rowLook(bx, gz - 54, -1); corridors(bx, gz);
+        if (WUHU) quadLook(bx, gz); else { rowLook(bx, gz + 54, 1); rowLook(bx, gz, 1); rowLook(bx, gz - 54, -1); corridors(bx, gz); }
         const id = g * 2 + CAMPUS.dcX.indexOf(dx) + 1;
         this.hint(S, `${id} 号楼`, `实心方形机房楼：${WUHU ? `${CAMPUS.podsPerBuilding} 个象限` : `南、中、北三排各 ${NPB} 个 POD，共 ${CAMPUS.podsPerBuilding} 个 POD`} · ${num(L.building.cards)} 张 NPU 卡 · 峰值 IT ${Math.round(L.building.itMw)} MW，屋面是${g2 ? '干冷器和储能电池' : '冷却塔和电池间'}。和 1 号楼同构，只画了外观，不逐柜仿真`, bx, 0, gz, 134, 26, 132);
         this.groupTags.push(this.tag(this.croot.g, 'bld-tag grp-tag', `<b>${id} 号楼</b><span>${num(L.building.cards)} 卡 · ${Math.round(L.building.itMw)} MW</span>`, bx, 44, gz));
@@ -257,13 +288,13 @@ export const siteMethods = {
     }
     // 柴发楼：南端 4 栋、北端 4 栋，长方形，各对着一列 DC。南端西边两栋（G1、G2）在 1 号组团的场景里已经画了
     for (const gb of GEN_SITES) {
-      if (gb.south && gb.x <= CAMPUS.dcX[1]) { this.groupTags.push(this.tag(this.croot.g, 'bld-tag grp-tag', `<b>柴发楼 G${gb.id}</b><span>${CAMPUS.genSetsPerBuilding} 组并机组</span>`, gb.x, 16, gb.z)); continue; }
+      if (gb.south && gb.x <= CAMPUS.dcX[1]) { this.groupTags.push(this.tag(this.croot.g, 'bld-tag grp-tag', `<b>柴发楼 G${gb.id}</b><span>${CAMPUS.genSetsPerBuilding} 组并机组 · 2 组逐台仿真</span>`, gb.x, 16, gb.z)); continue; }
       const W = CAMPUS.genBldW, D = CAMPUS.genBldD, h = 7.5;
       box(m.white, W, h, D, gb.x, 0, gb.z); box(m.dark, W + 0.8, 0.4, D + 0.8, gb.x, h, gb.z);
       for (const s of [-1, 1]) box(m.dark, W - 6, 1.8, 0.3, gb.x, 2.2, gb.z + s * (D / 2 + 0.1));
       for (const rz of GEN_ROW_Z) for (let i = 0; i < CAMPUS.gens.perSet; i++) cyl(m.steel, 0.35, 2.4, gb.x + (i - 5.5) * 4.8, h, gb.z + rz, { seg: 8 });   // 每台机组一根排烟管
       this.hint(S, `柴发楼 G${gb.id}`, `${CAMPUS.genSetsPerBuilding} 组 × ${CAMPUS.gens.perSet} 台柴发并机组。只画了外观，不参与仿真`, gb.x, 0, gb.z, W, h + 2, D);
-      this.groupTags.push(this.tag(this.croot.g, 'bld-tag grp-tag', `<b>柴发楼 G${gb.id}</b><span>${CAMPUS.genSetsPerBuilding} × ${CAMPUS.gens.perSet} 台</span>`, gb.x, 16, gb.z));
+      this.groupTags.push(this.tag(this.croot.g, 'bld-tag grp-tag', `<b>柴发楼 G${gb.id}</b><span>${CAMPUS.genSetsPerBuilding} 组 × ${CAMPUS.gens.perSet} 台</span>`, gb.x, 16, gb.z));
     }
     this.group1Tag = this.tag(this.croot.g, 'bld-tag grp-tag', `<b>${WUHU ? '1 号楼' : '1 号楼 + 2 号楼南排'}</b><span>${num(CAMPUS.simulatedPods * L.pod.cards)} 卡 · 逐柜仿真，点击进入</span>`, WUHU ? 0 : 80, 62, 0, () => { this.onUser(); this.overview(); });
     // 园区主干道：每两排 DC 之间一条东西向的路

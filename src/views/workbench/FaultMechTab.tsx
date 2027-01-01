@@ -1,46 +1,72 @@
 // 供电 / 制冷的“故障与机制”：这一层有哪些故障模式、哪些保护机制，各自的取值和出处；
 // 每条故障可以在一份独立的仿真里注入一次，把过程一步步列出来（不影响 3D 里正在跑的那份）。
-// 过程和耗时都是仿真估算，没有真机实测。
+// 过程和耗时都是仿真估算，没有真机实测。设施的故障率、按需失败概率、修复时间取设施可靠性数据表（src/data/field-data.ts），每个数旁边挂出处角标。
 import { useMemo, useState } from 'react';
-import { FAULT_MODES, MECHANISMS, MCLASS, FTYPE, fmtReal, type Layer } from '../../data/library.ts';
+import { FAULT_MODES, MECHANISMS, MCLASS, FTYPE, fmtReal, type FaultMode, type Layer, type Mechanism } from '../../data/library.ts';
+import { FIELD, LOGISTICS_HOURS, repairNoteOf } from '../../data/field-data.ts';
 import { Sim } from '../../sim/sim.js';
 import { buildSteps, CLS_NAME, type Step } from '../../sim/story.ts';
+import { Cite, FieldCite } from './Cite.tsx';
 
 const LNAME: Record<string, string> = { power: '供电', cooling: '制冷' };
 const clock = (s: number) => (s < 60 ? `${s.toFixed(1)} 秒` : s < 3600 ? `${(s / 60).toFixed(1)} 分钟` : `${(s / 3600).toFixed(1)} 小时`);
+const perYear = (v: number) => (v >= 0.1 ? `${v.toFixed(2)} 次/年` : `${v >= 0.01 ? (1 / v).toFixed(1) : Math.round(1 / v).toLocaleString('en-US')} 年一遇`);
+const pctOf = (v: number) => `${(v * 100).toFixed(v < 0.01 ? 2 : 1)}%`;
+/** 成功率接近 1 时多给两位，否则都显示成 100%。 */
+const okRate = (p: number) => (p > 0.99 && p < 1 ? `${(p * 100).toFixed(2)}%` : `${Math.round(p * 100)}%`);
+/** 这一页只讲当前一代：故障库里两代共用的条目，把写给下一代的那半句去掉。 */
+const g1 = (t?: string) => (t ?? '').replace(/（下一代[^（）]*）/g, '').replace('（或这台补冷冷机）', '').replace(/下一代[^。；]*[。；]/g, '').trim();
+const MODEL_SRC = '本项目的因果模型：现象和影响是按设施结构推出来的，过程由仿真算';
 
-/** 在一份新的仿真里注入一条故障（可以先关掉若干机制），跑 sec 秒，返回步骤。 */
-export function trial(modeId: string, off: string[] = [], sec = 3600): { steps: Step[]; start: number; target: string; state: string } {
+/** 在一份新的仿真里注入一条故障（可以先关掉若干机制、指定某些按需动作这一次失败），跑 sec 秒，返回步骤。 */
+export function trial(modeId: string, off: string[] = [], sec = 3600, fail: string[] = []): { steps: Step[]; start: number; target: string; state: string } {
   const sim: any = new (Sim as any)(42);
   for (const id of off) sim.mech[id] = false;
+  for (const id of fail) sim.forceFail(id, 1);
   sim.advance(60);
   const target = sim.pickTarget(modeId, { pod: '1' });
   sim.inject(target, modeId); sim.advance(sec);
   return { steps: buildSteps(sim), start: sim.ep.start, target: sim.comps[String(target).split('/')[0]]?.name ?? String(target), state: sim.ep.state };
 }
 
+/** 故障模式的出处角标：官方清单 / ReMAP / 本项目的因果模型。 */
+const modeCite = (m: FaultMode) => (m.src?.startsWith('官方') ? <Cite level="official" text={`华为云文档的故障快恢清单：${m.src}`} /> : m.fit != null ? <Cite level="remap" text="对象、现象和每卡等效 FIT 取自 ReMAP 故障事件库" /> : <Cite level="assumed" text={m.src ?? MODEL_SRC} />);
+/** 机制耗时的出处：ReMAP 给的标 R，其余是本仿真的假设。 */
+const timeCite = (m: Mechanism) => (m.src.startsWith('ReMAP') ? <Cite level="remap" text={m.src} /> : <Cite level="assumed" text="动作时间是本仿真模型的假设；图纸和公开数据里都没有" />);
+
 export function FaultMechTab({ layer }: { layer: Layer }) {
-  const modes = FAULT_MODES.filter((m) => m.layer === layer), mechs = MECHANISMS.filter((m) => m.layer === layer);
-  const [sel, setSel] = useState<string>(modes[0]?.id ?? ''), [off, setOff] = useState<Record<string, boolean>>({});
-  const offIds = Object.keys(off).filter((k) => off[k]);
-  const run = useMemo(() => (sel ? trial(sel, offIds) : null), [sel, offIds.join(',')]);
+  const modes = FAULT_MODES.filter((m) => m.layer === layer && m.gen !== 'gen2'), mechs = MECHANISMS.filter((m) => m.layer === layer && !m.name.includes('（下一代）'));
+  const [sel, setSel] = useState<string>(modes[0]?.id ?? ''), [off, setOff] = useState<Record<string, boolean>>({}), [fail, setFail] = useState<Record<string, boolean>>({});
+  const offIds = Object.keys(off).filter((k) => off[k]), failIds = Object.keys(fail).filter((k) => fail[k]);
+  const run = useMemo(() => (sel ? trial(sel, offIds, 3600, failIds) : null), [sel, offIds.join(','), failIds.join(',')]);
+  const hasFit = modes.some((m) => m.fit != null), nField = modes.filter((m) => m.field).length;
   return <div className="wb-page ar rl">
     <h2>{LNAME[layer]}：故障模式和保护机制</h2>
-    <p className="wb-note">左边选一条故障，右边是它在仿真里走出来的过程；下面的机制可以关掉再看结果差在哪。过程和耗时是仿真估算，没有真机实测；设施的结构按华为公开图纸，图纸上没有的取值是假设。</p>
+    <p className="wb-note">左边选一条故障，右边是它在仿真里走出来的过程；下面的机制可以关掉、或者指定“这一次动作失败”，再看结果差在哪。过程和耗时是仿真估算，没有真机实测。设施的结构按华为公开图纸；
+      故障率、按需动作的失败概率、修复时间取设施可靠性数据表（{modes.length} 条故障里 {nField} 条对得上表里的一行），数旁边的小角标写了来历，点开或悬停能看到出处；动作时间、备电时间这些图纸和公开数据里都没有的取值是假设。公开数据不是数据中心专有的，也不是芜湖现场的数。</p>
     <div className="rl-two">
       <div><h3>故障模式（{modes.length} 条）</h3>
-        <table className="wb-t"><thead><tr><th>对象</th><th>故障</th><th>类型</th><th>现象</th><th>影响</th><th>出处</th><th /></tr></thead>
-          <tbody>{modes.map((m) => <tr key={m.id} className={sel === m.id ? 'on' : ''}><td>{m.obj}</td><td>{m.name}</td><td>{FTYPE[m.type]}</td><td className="rl-n">{m.symptom}</td><td className="rl-n">{m.effect}</td><td className="rl-n">{m.src ?? (m.fit == null ? '本项目的因果模型' : 'ReMAP 故障事件库')}</td>
-            <td><button className={sel === m.id ? 'on' : ''} onClick={() => setSel(m.id)}>注入看过程</button></td></tr>)}</tbody></table></div>
+        <table className="wb-t"><thead><tr><th>对象</th><th>故障</th><th>类型</th><th>现象</th><th>影响</th><th>多久一次</th><th>现场修复</th>{hasFit && <th>每卡等效 FIT</th>}<th /></tr></thead>
+          <tbody>{modes.map((m) => <tr key={m.id} className={sel === m.id ? 'on' : ''}><td>{g1(m.obj)}</td><td>{g1(m.name)}{modeCite(m)}</td><td>{FTYPE[m.type]}</td><td className="rl-n">{g1(m.symptom)}</td><td className="rl-n">{g1(m.effect)}</td>
+            <td>{m.perYear != null ? <>每台 {perYear(m.perYear)}<FieldCite id={m.field!} /></> : m.onDemand != null ? <>每次动作 {pctOf(m.onDemand)}<FieldCite id={m.field!} /></> : '—'}</td>
+            <td>{m.repairHours != null ? <>{+m.repairHours.toFixed(1)} 小时<Cite level={FIELD[m.field!].level === 'original' || FIELD[m.field!].level === 'secondary' ? 'derived' : FIELD[m.field!].level} text={repairNoteOf(m.field!)} /></> : '—'}</td>
+            {hasFit && <td>{m.fit != null ? <>{m.fit}<Cite level="remap" text="ReMAP 故障事件库的每卡等效 FIT（每 10 亿卡小时几次）。和左边“多久一次”不是一个口径，不能直接比" /></> : '—'}</td>}
+            <td><button className={sel === m.id ? 'on' : ''} onClick={() => setSel(m.id)}>注入看过程</button></td></tr>)}</tbody></table>
+        <p className="wb-note">“多久一次”：写“每台”的是这种设备运行期的故障率；拒动、起动失败这类故障只在被用到的那一次才暴露，写的是“每次动作”失败的概率。“现场修复”= 公开数据的修理时间 + 到场和备件等待 {LOGISTICS_HOURS} 小时（假设），启用“现场维修更换”后仿真按它自动更换。“—”= 数据表里没有对应的数。</p></div>
       <div><h3>过程{run ? `：注入到 ${run.target}` : ''}</h3>
         {run && <table className="wb-t"><thead><tr><th>时刻</th><th>阶段</th><th>发生了什么</th><th>结果</th></tr></thead>
           <tbody>{run.steps.map((s) => <tr key={s.id}><td>{clock(Math.max(0, s.t - run.start))}</td><td>{CLS_NAME[s.cls]}</td><td><b>{s.title}</b><div className="rl-n">{s.desc}</div></td><td className="rl-n">{s.res}</td></tr>)}</tbody></table>}
         {run && !run.steps.length && <p className="wb-note">这条故障在仿真里没有产生可见的过程。</p>}
-        {offIds.length > 0 && <p className="wb-note">已关掉：{offIds.map((id) => MECHANISMS.find((m) => m.id === id)!.name).join('、')}。<button className="link" onClick={() => setOff({})}>全部恢复</button></p>}</div>
+        {offIds.length > 0 && <p className="wb-note">已关掉：{offIds.map((id) => MECHANISMS.find((m) => m.id === id)!.name).join('、')}。<button className="link" onClick={() => setOff({})}>全部恢复</button></p>}
+        {failIds.length > 0 && <p className="wb-note">指定这一次失败：{failIds.map((id) => MECHANISMS.find((m) => m.id === id)!.name).join('、')}（只有这条故障用到这个动作时才看得出差别）。<button className="link" onClick={() => setFail({})}>取消</button></p>}</div>
     </div>
     <h3>保护机制（{mechs.length} 条）</h3>
-    <table className="wb-t"><thead><tr><th>机制</th><th>类别</th><th>说明</th><th>耗时</th><th>成功率</th><th>出处</th><th>在右边的过程里</th></tr></thead>
-      <tbody>{mechs.map((m) => <tr key={m.id}><td>{m.name}</td><td>{MCLASS.find((c) => c.id === m.cls)!.name}</td><td className="rl-n">{m.desc}</td><td>{m.real != null ? fmtReal(m.real) : '—'}</td><td>{m.p != null ? `${Math.round(m.p * 100)}%` : '—'}</td><td className="rl-n">{m.src}</td>
-        <td><label><input type="checkbox" checked={!off[m.id]} onChange={(e) => setOff({ ...off, [m.id]: !e.target.checked })} /> 启用</label></td></tr>)}</tbody></table>
+    <table className="wb-t"><thead><tr><th>机制</th><th>类别</th><th>说明</th><th>耗时</th><th>成功率</th><th>在右边的过程里</th></tr></thead>
+      <tbody>{mechs.map((m) => <tr key={m.id}><td>{m.name}</td><td>{MCLASS.find((c) => c.id === m.cls)!.name}</td><td className="rl-n">{g1(m.desc)}</td>
+        <td>{m.real != null ? <>{fmtReal(m.real)}{timeCite(m)}</> : '—'}</td>
+        <td>{m.p != null ? <>{okRate(m.p)}{m.field ? <Cite level={FIELD[m.field].level === 'user' || FIELD[m.field].level === 'assumed' ? FIELD[m.field].level : 'derived'} text={m.src} /> : m.src.startsWith('ReMAP') ? <Cite level="remap" text={m.src} /> : <Cite level="assumed" text="本仿真模型的假设" />}</> : '—'}</td>
+        <td><label><input type="checkbox" checked={!off[m.id]} onChange={(e) => setOff({ ...off, [m.id]: !e.target.checked })} /> 启用</label>
+          {m.field && <div><label title="仿真里这个动作平时按数据表的失败概率抽样，绝大多数时候成功；勾上后这一次一定失败，用来看没接住时的过程"><input type="checkbox" checked={!!fail[m.id]} onChange={(e) => setFail({ ...fail, [m.id]: e.target.checked })} /> 这一次失败</label></div>}</td></tr>)}</tbody></table>
+    <p className="wb-note">成功率带角标的几项是按需动作（母联合闸、备机起动、柴发起动、转旁路）：成功率 = 1 − 数据表里这个动作一次失败的概率，仿真里每次动作按它抽样（同一个种子结果相同），失败时走“拒动 / 没接住”的过程，日志里写明这次失败和它的概率。这些概率多数来自美国核电站安全级设备的统计，是维护水平很高时的数；商用设备没有查到公开数据。</p>
   </div>;
 }

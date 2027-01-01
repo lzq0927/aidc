@@ -35,6 +35,59 @@ export { STATUS_COLOR, LEVELS };
 // 机柜电源框面板颜色：[A 路, B 路] × [失电, 正常分担, 独自带全部负载]
 const PSU_COL = [[0x2b2e33, 0xa58b2a, 0xffd94d], [0x2b2e33, 0x7460b8, 0xb9a2ff]];
 
+// ---------- 合批用的"烤进顶点"材质 ----------
+// 普通的不透明材质（没有贴图、不透明、不会在运行中单独改）不再各占一次绘制：颜色、粗糙度、金属度、自发光写进顶点，
+// 同一个父节点下的全部合成一个网格，用同一个材质画。顶点属性 pbr = (粗糙度, 金属度, 自发光系数, 是否跟随实例颜色)。
+const isPlain = (m) => m.isMeshStandardMaterial && !m.map && !m.alphaMap && !m.transparent && !m.wireframe && m.side === THREE.FrontSide && !m.userData.worldUV && !m.userData.own;
+const lum = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+function bake(geo, mat, tint = 0) {
+  // 合并要求各几何体的属性一致：只留 position / normal / uv，缺的补上，没有索引的补一个顺序索引
+  for (const k of Object.keys(geo.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') geo.deleteAttribute(k);
+  if (!geo.attributes.normal) geo.computeVertexNormals();
+  if (!geo.attributes.uv) geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 2), 2));
+  if (!geo.index) geo.setIndex([...Array(geo.attributes.position.count).keys()]);
+  const n = geo.attributes.position.count, col = new Float32Array(n * 3), pbr = new Float32Array(n * 4);
+  const c = tint ? _c.setRGB(1, 1, 1) : mat.color, ek = tint ? 0 : Math.min(1.5, (mat.emissiveIntensity * lum(mat.emissive)) / Math.max(0.02, lum(mat.color)));
+  for (let i = 0; i < n; i++) { col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; pbr[i * 4] = mat.roughness; pbr[i * 4 + 1] = mat.metalness; pbr[i * 4 + 2] = ek; pbr[i * 4 + 3] = tint; }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setAttribute('pbr', new THREE.BufferAttribute(pbr, 4));
+  return geo;
+}
+function multiMaterial() {
+  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = 'attribute vec4 pbr;\nvarying vec3 vPbr;\n' + sh.vertexShader.replace('#include <color_vertex>',
+      'vColor = vec4( color, 1.0 );\n vPbr = pbr.xyz;\n#ifdef USE_INSTANCING_COLOR\n vColor.rgb *= mix( vec3( 1.0 ), instanceColor.rgb, pbr.w );\n#endif');
+    sh.fragmentShader = 'varying vec3 vPbr;\n' + sh.fragmentShader
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vPbr.x;')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPbr.y;')
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * vPbr.z;');
+  };
+  m.customProgramCacheKey = () => 'aidc-multi';
+  return m;
+}
+// 细小零件（远看不到几个像素）：最长边不到 0.45 米，或者是细条（第二长的边不到 7 厘米）。镜头拉远以后整批不画
+const FINE_MAX = 0.45, FINE_MID = 0.07, FINE_DIST = 160;
+const _bb = new THREE.Box3(), _sz = new THREE.Vector3();
+function isFine(geo) {
+  geo.computeBoundingBox(); geo.boundingBox.getSize(_sz);
+  const d = [_sz.x, _sz.y, _sz.z].sort((x, y) => y - x);
+  return d[0] < FINE_MAX || d[1] < FINE_MID;
+}
+// 把一个合并过的几何体按"连在一起的零件"拆开，分成 [粗, 细] 两份（任一份可能是 null）
+function splitFine(geo) {
+  const pos = geo.attributes.position, idx = geo.index.array, n = pos.count, par = new Int32Array(n), key = new Map();
+  const find = (i) => { while (par[i] !== i) i = par[i] = par[par[i]]; return i; };
+  for (let i = 0; i < n; i++) { const k = `${Math.round(pos.getX(i) * 2000)},${Math.round(pos.getY(i) * 2000)},${Math.round(pos.getZ(i) * 2000)}`, j = key.get(k); if (j === undefined) { key.set(k, i); par[i] = i; } else par[i] = j; }
+  for (let t = 0; t < idx.length; t += 3) { const a = find(idx[t]), b = find(idx[t + 1]), c = find(idx[t + 2]); par[b] = a; par[c] = a; }
+  const box = new Map();
+  for (let i = 0; i < n; i++) { const r = find(i); let b = box.get(r); if (!b) box.set(r, (b = new THREE.Box3())); b.expandByPoint(_v.fromBufferAttribute(pos, i)); }
+  const fine = new Map(); let nf = 0;
+  for (const [r, b] of box) { b.getSize(_sz); const d = [_sz.x, _sz.y, _sz.z].sort((x, y) => y - x), f = d[0] < FINE_MAX || d[1] < FINE_MID; fine.set(r, f); if (f) nf++; }
+  if (!nf) return [geo, null]; if (nf === box.size) return [null, geo];
+  const pick = (want) => { const g = geo.clone(), out = []; for (let t = 0; t < idx.length; t += 3) if (fine.get(find(idx[t])) === want) out.push(idx[t], idx[t + 1], idx[t + 2]); g.setIndex(out); return g; };
+  return [pick(false), pick(true)];
+}
+
 export class Twin {
   constructor(container, sim) {
     this.container = container; this.sim = sim;
@@ -118,9 +171,14 @@ export class Twin {
     // 环境光遮蔽：设备和地面、设备之间的接缝处变暗，立体感更真。可以在"显示"里关掉
     this.overlay = new THREE.Scene();   // 粗线（倒换弧线、光纤走向）单独一层，最后画，不参与遮蔽计算
     for (const a of this.arcs) this.overlay.add(a.line);
-    this.composer = new EffectComposer(r, new THREE.WebGLRenderTarget(4, 4, { samples: 4, type: THREE.HalfFloatType }));
+    // 遮蔽直接用主画面那一遍留下的深度（法线由深度算出来），不再为它把整个场景多画一遍：开着遮蔽时绘制次数和三角形数减半
+    const rt = new THREE.WebGLRenderTarget(4, 4, { samples: 4, type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(4, 4) });
+    this.composer = new EffectComposer(r, rt);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.gtao = new GTAOPass(this.scene, this.camera, 4, 4);
+    this.gtao.setGBuffer(this.composer.readBuffer.depthTexture, undefined);
+    { const g = this.gtao, render = g.render.bind(g);
+      g.render = (renderer, wb, rb, ...rest) => { const d = rb.depthTexture; g.gtaoMaterial.uniforms.tDepth.value = d; g.pdMaterial.uniforms.tDepth.value = d; g.depthRenderMaterial.uniforms.tDepth.value = d; render(renderer, wb, rb, ...rest); }; }
     this.gtao.updateGtaoMaterial({ radius: 0.7, distanceExponent: 1.4, thickness: 1.2, scale: 1.15, samples: 12 });
     this.gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
     this.composer.addPass(this.gtao); this.composer.addPass(new OutputPass());
@@ -182,25 +240,29 @@ export class Twin {
     for (const k of ['ground', 'pad', 'asphalt', 'grass', 'slab', 'concrete']) this.m[k].userData.worldUV = true;   // 这几种材质的贴图按现实里的米数铺，不跟着方块的大小拉伸
     this.m.cabGlass.userData.noCast = true; this.m.cabDoor.userData.noCast = true; this.m.meshDoor.userData.noCast = true; this.m.lamp.userData.noCast = true;
     this.ledMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+    this.multi = multiMaterial(); this.fineObjs = []; this.fineFar = false;
     this.riserMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.45, roughness: 0.45 });
     // 楼体外壳材质每栋楼一套，便于单独淡出
     this.shells = [];
     this.shellMats = () => { const s = {
       clad: Object.assign(M(0xe3e6e9, { roughness: 0.6, metalness: 0.25 }), { userData: { worldUV: true } }), trim: M(0xbfc5cb, { roughness: 0.6, metalness: 0.25 }, true), dark: M(0x59626c, { roughness: 0.7 }),
       louver: M(0x77808a, { roughness: 0.6, metalness: 0.3 }, true), glass: M(0x4f83ad, { metalness: 0.5, roughness: 0.15, ...glow(0x2a5e8a, 0.3) }),
-    }; this.shells.push(s); return s; };
+    }; for (const k in s) s[k].userData.own = true; this.shells.push(s); return s; };
   }
 
   // 每类设备的几何体与材质（各实例共享）
   kindGeo(kind) {
     if (this.kg[kind]) return this.kg[kind];
     const K = KIND[kind], [w, h, d] = K.size;
-    return (this.kg[kind] = {
-      body: K.body ? K.body() : gBox(w, h, d),
-      led: K.led ? K.led() : ledStrips(w, h, d),
-      deco: (K.deco ? K.deco() : []).map(([mk, geo]) => [geo, this.m[mk]]),
-      bodyMat: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: K.rough ?? 0.6, metalness: K.metal ?? 0.25 }),
-    });
+    // 外壳和普通材质的零件合成两个网格：main（外壳 + 大件，外壳部分跟随实例颜色）和 fine（细小零件，拉远不画）；带贴图 / 透明的零件仍各画各的
+    const plainC = [bake(K.body ? K.body() : gBox(w, h, d), { color: _c, roughness: K.rough ?? 0.6, metalness: K.metal ?? 0.25, emissive: _c, emissiveIntensity: 0 }, 1)], plainF = [], special = [];
+    for (const [mk, geo] of K.deco ? K.deco() : []) {
+      const mat = this.m[mk];
+      if (!isPlain(mat)) { special.push([geo, mat]); continue; }
+      const [c, f] = splitFine(geo);
+      if (c) plainC.push(bake(c, mat)); if (f) plainF.push(bake(f, mat));
+    }
+    return (this.kg[kind] = { main: mg(plainC), fine: plainF.length ? mg(plainF) : null, led: K.led ? K.led() : ledStrips(w, h, d), special });
   }
 
   // ---------- 静态几何合批：同一父节点 + 同一材质合并为一个网格 ----------
@@ -229,11 +291,21 @@ export class Twin {
   }
 
   flush() {
-    for (const [parent, m] of this.batches) for (const [mat, geos] of m) {
-      const geo = mg(geos); if (mat.userData.worldUV) worldUV(geo);
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.castShadow = !mat.userData.noCast; mesh.receiveShadow = true;
-      parent.add(mesh);
+    for (const [parent, m] of this.batches) {
+      // 普通材质的合成最多三个网格：投影的、不投影的、细小零件（拉远不画）
+      const plain = { cast: [], flat: [], fine: [] };
+      const put = (geo, mat, cast, fine) => {
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.castShadow = cast; mesh.receiveShadow = true; parent.add(mesh);
+        if (fine) { mesh.visible = !this.fineFar; this.fineObjs.push(mesh); }
+      };
+      for (const [mat, geos] of m) {
+        if (!isPlain(mat)) { const geo = mg(geos); if (mat.userData.worldUV) worldUV(geo); put(geo, mat, !mat.userData.noCast, false); continue; }
+        for (const g of geos) plain[isFine(g) ? 'fine' : mat.userData.noCast ? 'flat' : 'cast'].push(bake(g, mat));
+      }
+      if (plain.cast.length) put(mg(plain.cast), this.multi, true, false);
+      if (plain.flat.length) put(mg(plain.flat), this.multi, false, false);
+      if (plain.fine.length) put(mg(plain.fine), this.multi, false, true);
     }
     this.batches.clear();
   }
@@ -302,9 +374,9 @@ export class Twin {
     const K = KIND[kind], G = this.kindGeo(kind), parent = this.node(root, f, sys), turn = !!(extra && extra.ry);
     const q = turn ? new THREE.Quaternion().setFromAxisAngle(UP, extra.ry) : extra && extra.face < 0 ? Q_BACK : _qI;
     const put = (mat, geo) => { _m.compose(_p.set(x, y, z), q, _one); this.add(parent, mat, geo.clone()); };
-    put(((this.ghostMat ||= {})[K.color] ||= new THREE.MeshStandardMaterial({ color: K.color, roughness: K.rough ?? 0.6, metalness: K.metal ?? 0.25 })), G.body);
+    put(((this.ghostMat ||= {})[K.color] ||= new THREE.MeshStandardMaterial({ color: K.color, roughness: K.rough ?? 0.6, metalness: K.metal ?? 0.25 })), K.body ? K.body() : gBox(...K.size));
     put(this.m.light, G.led);
-    for (const [geo, mat] of G.deco) put(mat, geo);
+    for (const [mk, geo] of K.deco ? K.deco() : []) put(this.m[mk], geo);
     if (name) this.hint(parent, name, desc, x, y, z, K.size[turn ? 2 : 0], K.size[1], K.size[turn ? 0 : 2], root.bld ? root.bld.pods.find((p) => Math.abs(x - podLX(p)) <= PITCH / 2) || null : null);
     return null;
   }
@@ -315,9 +387,10 @@ export class Twin {
       const K = KIND[b.kind], n = b.items.length, node = this.node(b.root, b.f, b.sys), G = this.kindGeo(b.kind);
       const cast = true;   // 阴影图是静态的（只在布局变化时重算），室内设备也投影，机柜之间、设备脚下才有接触阴影
       const mk = (geo, mat, c) => { const o = new THREE.InstancedMesh(geo, mat, n); o.castShadow = c; o.receiveShadow = true; node.add(o); return o; };
-      b.body = mk(G.body, G.bodyMat, cast); b.body.receiveShadow = true;
+      b.body = mk(G.main, this.multi, cast);
       b.led = mk(G.led, this.ledMat, false);
-      b.deco = G.deco.map(([geo, mat]) => mk(geo, mat, false));
+      b.deco = G.special.map(([geo, mat]) => mk(geo, mat, false));
+      if (G.fine) { b.fine = mk(G.fine, this.multi, false); b.fine.visible = !this.fineFar; b.deco.push(b.fine); this.fineObjs.push(b.fine); }
       // 机柜底部的 A / B 电源框面板：逐实例着色（哪一路失电、哪一路在带全部负载，从外面就能看出来）
       if (K.psu) { b.psu = K.psu().map((geo) => mk(geo, (this.psuMat ||= new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.4, roughness: 0.55 })), false)); b.deco.push(...b.psu); }
       b.body.userData.batch = b; this.pickables.push(b.body);
@@ -775,7 +848,11 @@ export class Twin {
     if (this.top) { this.top = false; this.onTop(false); }
     this.setActive(R.id); this.selected = id; this.onSelect(id);
     let target, dist, dir;
-    if (k === 'cdu') { target = this.wT(R, v.x, 1.25, v.z, v.f); dist = 7.2; dir = new THREE.Vector3(0.5 * v.side * (v.f === 0 ? -1 : 1), 0.32, 0.8); }   // 图纸布局的 TMU 在 1F，外侧紧挨着柱子，从里侧看
+    if (k === 'cdu') {
+      // 当前一代：镜头对准整组（公共部分 + 4 台 TMU）的中间，拉远一点把 4 台都收进来
+      const us = this.cab.g === this.tmuG ? this.cab.hide : [v], cx = us.reduce((t, o) => t + o.x, 0) / us.length, cz = us.reduce((t, o) => t + o.z, 0) / us.length;
+      target = this.wT(R, cx, 1.15, cz, v.f); dist = us.length > 1 ? 9.2 : 7.2; dir = new THREE.Vector3(0.5 * v.side * (v.f === 0 ? -1 : 1), 0.36, 0.8);
+    }   // 图纸布局的 TMU 在 1F，外侧紧挨着柱子，从里侧看
     else if (k === 'sto') { target = this.wT(R, v.x, 1.32, v.z, 1); dist = 5.6; dir = new THREE.Vector3(0.42, 0.3, 0.86); }
     else if (k === 'ups') { target = this.wT(R, v.x, 1.4, v.z, 2); dist = Math.max(11 * v.sc[0], this.fit(12.5 * v.sc[0], 5)); dir = new THREE.Vector3(0.28 * Math.sign(v.x - podLX(v.pod)), 0.42, 0.92); }   // 一个超节点的 A、B 两排 UPS 前后挨着，镜头抬高一点，不被前排挡住
     else { target = this.wT(R, v.x, 1.32, v.z, 1); dist = 6.3; dir = new THREE.Vector3(0.44 * v.face, 0.3, 0.85 * v.face); }
@@ -933,6 +1010,9 @@ export class Twin {
     if (Math.abs(near - this.camera.near) > 0.02) { this.camera.near = near; this.camera.updateProjectionMatrix(); }
 
     if (!this.tween) this.trackView(dist);
+    // 细小零件按镜头远近整批显隐（留一点回差，免得在临界距离上来回闪）
+    const far = this.fineFar ? dist > FINE_DIST * 0.92 : dist > FINE_DIST;
+    if (far !== this.fineFar) { this.fineFar = far; for (const o of this.fineObjs) if (!o.userData.off) o.visible = !far; }
 
     if (this.aoOn && this.composer) this.composer.render(); else this.renderer.render(this.scene, this.camera);
     // 粗线叠在最上面
@@ -1159,8 +1239,9 @@ export class Twin {
       p.x += dx * ease; p.z += dz * ease; p.y = _v.y + Math.min(4, far * 0.2);
       const moving = far > 0.5, sel = this.selected === j.id;
       const inHere = this.view.level === 'rack' && j.sn === this.view.sn;   // 已在这个超节点的设备内部：不再罩任务框，避免挡视线
-      tk.g.visible = R.e > 0.3 && !inHere && (j.status !== 'ok' || moving || sel || (this.story && this.story.id === j.id));
-      tk.card.visible = tk.g.visible && (j.state !== 'running' || moving || sel) && !(this.story && this.story.job === j.id && this.story.from);   // 故障过程在讲这个业务的倒换时，用源 / 目标两块标牌代替
+      // 注意要落成布尔值：CSS2DRenderer 只认 visible === false，null 会被当成“显示”，正常运行的业务牌就全冒出来了
+      tk.g.visible = !!(R.e > 0.3 && !inHere && (j.status !== 'ok' || moving || sel || (this.story && this.story.id === j.id)));
+      tk.card.visible = !!(tk.g.visible && (j.state !== 'running' || moving || sel) && !(this.story && this.story.job === j.id && this.story.from));   // 故障过程在讲这个业务的倒换时，用源 / 目标两块标牌代替
       tk.card.position.y = 3.4 + snRaise(sn.k); tk.card.position.z = Math.sign(cz) * 3.4 * R.pl * R.cos;
       const col = STATUS_COLOR[j.status];
       tk.mat.color.setHex(col); tk.lmat.color.setHex(col);
@@ -1262,6 +1343,7 @@ export class Twin {
       case 'cups': { const md = { online: '市电供电', battery: '电池放电', bypass: '旁路', fault: '故障', dead: '输出中断', unstable: '输出不稳' }[comp.mode] || (comp.fault ? '故障' : '正常'); return `${md}${comp.soc != null ? ` · SOC ${Math.round(comp.soc * 100)}%` : ''}`; }
       case 'fw': { const t = this.sim.pods[comp.pod] && this.sim.pods[comp.pod].tair; return `${comp.fault ? '故障停机' : MODE_SHORT[comp.mode] || '运行'}${t != null ? ` · 机房送风 ${t.toFixed(1)}°C` : ''}`; }
       case 'water': { const lv = comp.level ?? comp.soc ?? comp.tank; return `${comp.fault ? '补水中断，靠蓄水池' : '市政补水正常'}${lv != null ? ` · 蓄水 ${Math.round(lv * 100)}%` : ''}`; }
+      case 'bess': return comp.fault ? '故障，退出' : `电量 ${Math.round((comp.soc ?? 1) * 100)}%`;
       case 'mv': return { utility: '市电供电', gen: '柴发供电', none: '失电' }[comp.source];
       case 'tx': return comp.fault ? '故障跳闸' : comp.live ? '带电' : '失电';
       case 'utility': return comp.fault ? '失压' : '正常供电';
@@ -1345,6 +1427,19 @@ export class Twin {
     }
 
     for (const g of this.groupTags) g.o.visible = lv === 'campus';
+    // 园区全景里标签多（12 栋楼 + 8 栋柴发楼 + 变电站）：按屏幕位置排一遍，楼的标签优先，和已经放下的标签重叠的柴发楼 / 变电站标签先不显示（拉近就出来）
+    if (lv === 'campus') {
+      const W = this.container.clientWidth, H = this.container.clientHeight, placed = [];
+      const pri = (g) => (g._pri ??= /号楼/.test(g.el.textContent) ? 0 : /变电站/.test(g.el.textContent) ? 1 : 2);
+      for (const g of [this.group1Tag, ...this.groupTags].filter((g) => g.o.visible || g === this.group1Tag).sort((x, y) => pri(x) - pri(y))) {
+        if (g === this.group1Tag && !(vw.zone === 'park')) continue;
+        g.o.getWorldPosition(_v).project(this.camera);
+        const w = (g._w ||= g.el.textContent.length * 9.5 + 30), x = (_v.x * 0.5 + 0.5) * W, y = (-_v.y * 0.5 + 0.5) * H, r = [x - w / 2, y - 13, x + w / 2, y + 13];
+        if (_v.z > 1) continue;
+        const hit = placed.some((q) => r[0] < q[2] && q[0] < r[2] && r[1] < q[3] && q[1] < r[3]);
+        if (hit && pri(g) > 0) g.o.visible = false; else placed.push(r);
+      }
+    }
     if (this.g2Tags) for (const g of this.g2Tags) g.o.visible = lv === 'campus' && vw.zone !== 'park';
     this.group1Tag.o.visible = lv === 'campus' && vw.zone === 'park';
     for (const B of WINGS) {
