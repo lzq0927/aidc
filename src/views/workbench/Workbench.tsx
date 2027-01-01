@@ -1,5 +1,5 @@
-// 2D 设计仿真工作台的外壳：顶栏（形态、失效、方案、导入导出）+ 页签。
-// 地址是 #/workbench/<页签>，可以直接打开和收藏。
+// 可靠性分析（原 2D 设计仿真工作台）的外壳：顶栏（形态、失效、方案、导入导出）+ 页签。
+// 地址是 #/analyze/<主页签>/<子页>，可以直接打开和收藏；旧地址 #/workbench/… 仍然能打开。
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { derive } from '../../model/profile.ts';
@@ -20,9 +20,14 @@ import { SourcesTab } from './Cite.tsx';
 import { WeakTab } from './WeakTab.tsx';
 import { FaultDomainTab } from './FaultDomainTab.tsx';
 import { CAMPUS } from '../../model/campus.ts';
+import { parse, go } from '../../platform/route.ts';
+import { StageBar } from '../stage/StageBar.tsx';
+import { Inbox } from '../stage/Inbox.tsx';
+import { useFeedback } from '../../platform/feedback.ts';
+import { RiskTab } from '../stage/RiskTab.tsx';
 import { GROUPS, TABS, groupOf, failedCount, getState, hooks, profileOf, saveScheme, setState, useStore, type PlantHooks, type Tab } from './store.ts';
 
-const pathOf = (tab: string) => `#/workbench/${groupOf(tab)[0]}/${tab}`;
+const pathOf = (tab: string) => `#/analyze/${groupOf(tab)[0]}/${tab}`;
 const download = (name: string, text: string) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
 
 /** 每个子页一句话：这一页回答什么问题。放在子页签下面，所有页面同一个位置、同一种写法。 */
@@ -31,6 +36,8 @@ const LEAD: Record<Tab, string> = {
   arch: `从园区到一张卡，分五张图画出当前一代的整体结构：每层有什么、各几个、谁给谁供电供冷。`,
   sum: '把计算、供电、制冷放在一起算：一个训练任务在整座 AIDC 上的可用度是多少，达不达标。',
   weak: '把整座的故障损失拆到模块，从大到小排出来，回答“先改哪里”。',
+  risk: '交给可靠性设计的那份清单：每条风险现在多少损失、有哪些机制兜着、有哪些措施可选、评测跑不跑得了。',
+  inbox: '设计、评测、现网反馈送回来的条目：要改什么、改成多少，由这一环决定采纳还是退回。',
   spec: 'Atlas 950 超节点的官方规格，以及每个数出自哪份公开资料、哪些是推算。',
   src: '页面上每个数的出处：华为公开图纸、官方资料、ReMAP、二手报道、推算还是假设。',
   rela: '把整座的可用度目标分四步（现状、分配、设计、验证）落到每一层、每个模块。',
@@ -62,6 +69,7 @@ const LEAD: Record<Tab, string> = {
 function Workbench({ onClose }: { onClose: () => void }) {
   const tab = useStore((s) => s.tab), group = groupOf(tab), cabinets = useStore((s) => s.cabinets), l2PerIcab = useStore((s) => s.l2PerIcab), failed = useStore((s) => s.failed), schemes = useStore((s) => s.schemes), remap = useStore((s) => s.remap);
   const [name, setName] = useState(''), [msg, setMsg] = useState(''), file = useRef<HTMLInputElement>(null);
+  const openFb = useFeedback().filter((f) => f.to === 'analyze' && f.status === 'open').length;
   const d = derive(profileOf(getState()));
   const say = (t: string) => { setMsg(t); setTimeout(() => setMsg((m) => (m === t ? '' : m)), 6000); };
   const exportEvidence = async () => {
@@ -80,7 +88,8 @@ function Workbench({ onClose }: { onClose: () => void }) {
   };
   return <>
     <header>
-      <div><b>设计仿真工作台</b><span>Atlas 950 SuperPoD · {d.npus} 卡 · {cabinets} 计算柜{d.interconnectCabinets ? ` + ${d.interconnectCabinets} 互联柜 · ${d.planes} 个超平面` : ''}</span></div>
+      <StageBar cur="analyze" />
+      <div><b>01 可靠性分析</b><span>Atlas 950 SuperPoD · {d.npus} 卡 · {cabinets} 计算柜{d.interconnectCabinets ? ` + ${d.interconnectCabinets} 互联柜 · ${d.planes} 个超平面` : ''}</span></div>
       <label className="wb-sel" title="超节点规模。官方支持 64 / 256 / 512 / 1024 卡，按柜扩展">规模
         <select value={cabinets} onChange={(e) => setState({ cabinets: +e.target.value })}>{[16, 8, 4, 1].map((c) => <option key={c} value={c}>{c * 64} 卡</option>)}</select></label>
       <label className="wb-sel" title="互联柜数量官方有两种说法：官网规格和两张图是每柜 4 台互联设备（1024 卡时 4 个互联柜）；华为云正文按每柜 8 台算（2 个互联柜）">互联柜
@@ -92,7 +101,10 @@ function Workbench({ onClose }: { onClose: () => void }) {
       <button onClick={exportEvidence} title="把当前参数的仿真结果导出成 ReMAP 能读的文件">导出证据包</button>
       <button onClick={() => file.current?.click()} title="读入 ReMAP 的统一模型文件（remap-core.v1），用它的取值做对照">{remap ? '重新导入 ReMAP 模型' : '导入 ReMAP 模型'}</button>
       <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => importRemap(e.target.files?.[0])} />
-      <button className="x" title="关闭（Esc）" onClick={onClose}>×</button>
+      <button className={'wb-inbox' + (openFb ? ' on' : '')} onClick={() => setState({ tab: 'inbox' })} title="设计、评测、现网反馈送过来的条目">
+        收到的回馈{openFb > 0 && <i>{openFb}</i>}
+      </button>
+      <button className="x" title="关闭回 3D（Esc）" onClick={onClose}>×</button>
     </header>
     <nav className="wb-tabs">{GROUPS.map(([id, n, subs]) => <button key={id} className={(group[0] === id ? 'on' : '') + (id === 'next' ? ' next' : '')} onClick={() => setState({ tab: subs[0] })}>{n}</button>)}{msg && <span className="wb-msg">{msg}</span>}</nav>
     <nav className="wb-subtabs">{group[2].map((id) => <button key={id} className={tab === id ? 'on' : ''} onClick={() => setState({ tab: id })}>{TABS.find((t) => t[0] === id)![1]}</button>)}{group[0] !== 'next' && <span className="wb-note">这一页只讲当前一代；下一代在最后一个页签</span>}</nav>
@@ -102,6 +114,7 @@ function Workbench({ onClose }: { onClose: () => void }) {
         : tab === 'sum' ? <RelTab scope="aidc" view="summary" key="s" /> : tab === 'rela' ? <RelTab scope="aidc" view="steps" key="a" /> : tab === 'relc' ? <RelTab scope="compute" key="c" />
         : tab === 'prel' ? <RelTab scope="aidc" view="facility" groups={['fac-grid', 'fac-backup', 'fac-power']} key="p" /> : tab === 'crel' ? <RelTab scope="aidc" view="facility" groups={['fac-cooling']} key="cr" />
         : tab === 'g2risk' ? <RelTab scope="aidc" view="gens" gen="gen2" key="gr" /> : tab === 'g2rel' ? <RelTab scope="aidc" view="steps" gen="gen2" key="g2" />
+        : tab === 'risk' ? <RiskTab /> : tab === 'inbox' ? <div className="wb-page"><Inbox stage="analyze" /></div>
         : tab === 'src' ? <SourcesTab /> : tab === 'weak' ? <WeakTab /> : tab === 'fault' ? <FaultDomainTab />
         : tab === 'pfm' ? <FaultMechTab layer="power" key="pf" /> : tab === 'cfm' ? <FaultMechTab layer="cooling" key="cf" /> : tab === 'g2pfm' ? <FaultMechTab layer="power" gen="gen2" key="gpf" /> : tab === 'g2cfm' ? <FaultMechTab layer="cooling" gen="gen2" key="gcf" /> : tab === 'net' ? <TopologyTab /> : tab === 'flow' ? <FlowTab /> : tab === 'comm' ? <CommTab /> : tab === 'spare' ? <SpareTab /> : tab === 'serve' ? <ServeTab /> : tab === 'train' ? <TrainTab /> : tab === 'cool' ? <PlantTab sys="cooling" /> : tab === 'power' ? <PlantTab sys="power" /> : tab === 'compare' ? <CompareTab /> : <LegacyTab tab={tab} />}
     </div>
@@ -114,8 +127,8 @@ export function mountWorkbench(host: HTMLElement) {
   let open = false, onToggle: ((on: boolean) => void) | null = null;
   const ids = TABS.map((t) => t[0]) as readonly string[];
   const api = {
-    open(tab?: Tab) { if (tab) setState({ tab }); open = true; host.classList.remove('hidden'); root.render(<Sync onClose={api.close} />); if (!location.hash.startsWith('#/workbench')) history.replaceState(null, '', pathOf(getState().tab)); onToggle?.(true); },
-    close() { open = false; host.classList.add('hidden'); root.render(null); if (location.hash.startsWith('#/workbench')) history.replaceState(null, '', location.pathname + location.search); onToggle?.(false); },
+    open(tab?: Tab) { if (tab) setState({ tab }); open = true; host.classList.remove('hidden'); root.render(<Sync onClose={api.close} />); if (parse().view !== 'stage') history.replaceState(null, '', pathOf(getState().tab)); onToggle?.(true); },
+    close() { open = false; host.classList.add('hidden'); root.render(null); if (parse().view === 'stage') history.replaceState(null, '', location.pathname + location.search + '#/twin'); onToggle?.(false); },
     get isOpen() { return open; },
     set onToggle(f: ((on: boolean) => void) | null) { onToggle = f; },
     set onLocate(f: null | ((kind: 'rack' | 'ic', index: number) => void)) { hooks.locate = f; },
@@ -125,8 +138,12 @@ export function mountWorkbench(host: HTMLElement) {
     set arch(f: typeof hooks.arch) { hooks.arch = f; },
     get state() { return getState(); }, setState,
   };
-  // 地址可以是 #/workbench/<子页> 或 #/workbench/<主页签>/<子页>；只写主页签时进它的第一个子页
-  const fromHash = () => { const m = /^#\/workbench(?:\/(\w+))?(?:\/(\w+))?/.exec(location.hash); if (m) { const leaf = ids.includes(m[2]) ? m[2] : ids.includes(m[1]) ? m[1] : GROUPS.find((g) => g[0] === m[1])?.[2][0]; api.open(leaf as Tab | undefined); } else if (open) api.close(); };
+  // 地址可以是 #/analyze/<子页> 或 #/analyze/<主页签>/<子页>；只写主页签时进它的第一个子页。别的环节和首页由外壳管。
+  const fromHash = () => {
+    const r = parse();
+    if (r.view === 'stage' && r.stage === 'analyze') { const [a, b] = r.rest; const leaf = ids.includes(b) ? b : ids.includes(a) ? a : GROUPS.find((g) => g[0] === a)?.[2][0]; api.open(leaf as Tab | undefined); }
+    else if (open) api.close();
+  };
   addEventListener('hashchange', fromHash); fromHash();
   return api;
 }

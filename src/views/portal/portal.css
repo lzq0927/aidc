@@ -1,0 +1,117 @@
+/* 首页：压在 3D 场景上的一层。背景是透明的，底下的园区一直在慢慢转。
+   配色和其余页面相反——其余页面是浅色底上的深色字，首页是深色罩上的浅色字，为的是让底下的 3D 透出来还看得清字。
+   只用两个强调色：金色 = 往前走的一步，青色 = 往回馈的一条。 */
+#portal {
+  --pink: #f3f6f9; --pmuted: rgba(243, 246, 249, 0.62); --pfaint: rgba(243, 246, 249, 0.38);
+  --pline: rgba(255, 255, 255, 0.13); --pcard: rgba(255, 255, 255, 0.055);
+  --fwd: #e9b949; --back: #58cbe6;
+  position: absolute; inset: 0; z-index: 30; color: var(--pink);
+  display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain;
+  background:
+    radial-gradient(118% 78% at 50% 36%, rgba(8, 14, 22, 0.2) 0%, rgba(8, 14, 22, 0.58) 52%, rgba(6, 10, 17, 0.9) 100%),
+    linear-gradient(180deg, rgba(6, 11, 18, 0.86) 0%, rgba(6, 11, 18, 0.26) 26%, rgba(6, 11, 18, 0.46) 62%, rgba(5, 9, 15, 0.93) 100%);
+  animation: portal-in 0.5s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+@keyframes portal-in { from { opacity: 0; } to { opacity: 1; } }
+#portal * { box-sizing: border-box; }
+#portal a { color: inherit; text-decoration: none; }
+
+/* ---------- 顶栏 ---------- */
+.pt-top { flex: none; display: flex; align-items: center; gap: 14px; padding: 16px 30px; }
+.pt-brand { display: flex; align-items: baseline; gap: 9px; }
+.pt-brand b { font-size: 15px; font-weight: 600; letter-spacing: 0.16em; }
+.pt-brand i { font-style: normal; font-size: 11px; color: var(--pfaint); letter-spacing: 0.04em; }
+.pt-mark { width: 16px; height: 16px; margin-right: 2px; flex: none; align-self: center; }
+.pt-top .grow { flex: 1; }
+.pt-top nav { display: flex; align-items: center; gap: 4px; }
+.pt-link { border: 0; background: transparent; color: var(--pmuted); font: inherit; padding: 6px 11px; border-radius: 8px; cursor: pointer; transition: color 0.18s, background 0.18s; }
+.pt-link:hover { color: var(--pink); background: rgba(255, 255, 255, 0.07); }
+.pt-3d { display: flex; align-items: center; gap: 8px; border: 1px solid var(--pline); background: rgba(255, 255, 255, 0.06);
+  color: var(--pink); font: inherit; padding: 7px 15px 7px 13px; border-radius: 9px; cursor: pointer; backdrop-filter: blur(10px);
+  transition: background 0.2s, border-color 0.2s, transform 0.2s; }
+.pt-3d:hover { background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.28); transform: translateY(-1px); }
+.pt-3d svg { opacity: 0.8; }
+
+/* ---------- 标题区 ---------- */
+.pt-hero { flex: none; padding: 18px 30px 0; max-width: 1560px; width: 100%; margin: 0 auto; }
+.pt-eyebrow { display: inline-flex; align-items: center; gap: 8px; font-size: 11px; letter-spacing: 0.14em; color: var(--pfaint); text-transform: uppercase; }
+.pt-eyebrow::before { content: ''; width: 18px; height: 1px; background: var(--fwd); opacity: 0.8; }
+.pt-hero h1 { margin: 10px 0 0; font-size: 31px; line-height: 1.3; font-weight: 600; letter-spacing: -0.012em; max-width: 30em; word-break: keep-all; }
+.pt-hero h1 em { font-style: normal; color: var(--fwd); }
+.pt-sub { margin: 10px 0 0; font-size: 13.5px; line-height: 1.75; color: var(--pmuted); max-width: 54em; }
+
+/* 三个关键数 */
+.pt-stats { display: flex; gap: 0; margin: 16px 0 0; border-top: 1px solid var(--pline); }
+.pt-stat { padding: 11px 30px 11px 0; margin-right: 30px; border-right: 1px solid var(--pline); }
+.pt-stat:last-child { border-right: 0; }
+.pt-stat b { display: block; font-size: 26px; font-weight: 600; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.pt-stat b small { font-size: 13px; font-weight: 400; color: var(--pmuted); margin-left: 3px; letter-spacing: 0; }
+.pt-stat span { display: block; margin-top: 3px; font-size: 11.5px; color: var(--pfaint); }
+
+/* ---------- 四个环节 ---------- */
+.pt-flow { flex: 1 0 auto; padding: 18px 30px 0; max-width: 1560px; width: 100%; margin: 0 auto; }
+.pt-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; position: relative; }
+/* 卡片是 button，全局样式给 button 设了 white-space: nowrap，这里要放开，否则卡里的文字不折行会溢到邻卡上 */
+.pt-card { position: relative; display: flex; flex-direction: column; text-align: left; gap: 0; min-width: 0; white-space: normal;
+  padding: 18px 18px 16px; border: 1px solid var(--pline); border-radius: 13px;
+  background: var(--pcard); backdrop-filter: blur(18px) saturate(1.15); color: inherit; font: inherit; cursor: pointer;
+  transition: background 0.22s, border-color 0.22s, transform 0.22s, box-shadow 0.22s; }
+.pt-card:hover, .pt-card.lit { background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.3);
+  transform: translateY(-3px); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.34); }
+.pt-cards.dim .pt-card:not(.lit):not(:hover) { opacity: 0.46; }
+.pt-card-h { display: flex; align-items: baseline; gap: 9px; min-width: 0; }
+.pt-card h2 + .pt-en { flex: none; }
+.pt-no { font-size: 11px; color: var(--fwd); font-variant-numeric: tabular-nums; letter-spacing: 0.06em; }
+.pt-card h2 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.005em; }
+.pt-en { margin-left: auto; font-size: 9.5px; letter-spacing: 0.17em; color: var(--pfaint); }
+.pt-q { margin: 9px 0 0; font-size: 12.5px; line-height: 1.7; color: var(--pmuted); min-height: 3.4em; }
+.pt-io { margin: 11px 0 0; padding-top: 11px; border-top: 1px solid var(--pline); display: grid; gap: 5px; font-size: 11.5px; }
+.pt-io div { display: flex; gap: 7px; color: var(--pfaint); }
+.pt-io div b { font-weight: 400; color: var(--pfaint); flex: none; width: 3.1em; white-space: nowrap; }
+/* 四张卡的宽度不一样，"要什么/给什么"这两行最多两行，超出用省略号收掉，不许挤到邻卡上去 */
+.pt-io div span { color: var(--pmuted); min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.pt-foot { margin-top: 13px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pt-tag { font-size: 10.5px; padding: 2px 8px; border-radius: 9px; border: 1px solid var(--pline); color: var(--pfaint); white-space: nowrap; }
+.pt-tag.local { border-color: rgba(233, 185, 73, 0.4); color: #f0c868; }
+.pt-tag.partial { border-color: rgba(88, 203, 230, 0.36); color: #7ed6ea; }
+.pt-tag.embed { border-color: rgba(255, 255, 255, 0.2); }
+.pt-badge { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--back); white-space: nowrap; }
+.pt-badge i { width: 5px; height: 5px; border-radius: 50%; background: var(--back); box-shadow: 0 0 0 3px rgba(88, 203, 230, 0.18); }
+
+/* 环节之间的前进箭头：画在两张卡之间的缝上 */
+.pt-arrows { position: relative; height: 0; }
+.pt-arrow { position: absolute; top: -50%; transform: translate(-50%, -50%); color: var(--fwd); opacity: 0.55; transition: opacity 0.2s; }
+.pt-arrow.lit { opacity: 1; }
+
+/* 回馈弧线 */
+.pt-arcs { width: 100%; height: 132px; margin-top: -2px; display: block; overflow: visible; }
+.pt-arcs path { fill: none; stroke: var(--back); stroke-width: 1.2; opacity: 0.3; transition: opacity 0.22s, stroke-width 0.22s; }
+.pt-arcs path.lit { opacity: 0.95; stroke-width: 1.8; }
+.pt-arcs .head { fill: var(--back); opacity: 0.3; transition: opacity 0.22s; }
+.pt-arcs .head.lit { opacity: 0.95; }
+.pt-arcs text { fill: var(--pfaint); font-size: 10.5px; opacity: 0; transition: opacity 0.22s; }
+.pt-arcs text.lit { fill: var(--back); opacity: 0.92; }
+.pt-arcs-cap { display: flex; align-items: center; gap: 18px; margin-top: 2px; font-size: 11.5px; color: var(--pfaint); }
+.pt-arcs-cap span { display: inline-flex; align-items: center; gap: 7px; }
+.pt-arcs-cap i { width: 16px; height: 0; border-top: 1.4px solid currentColor; }
+.pt-arcs-cap .f { color: rgba(233, 185, 73, 0.85); }
+.pt-arcs-cap .b { color: rgba(88, 203, 230, 0.85); }
+
+/* ---------- 故事线 ---------- */
+.pt-story { margin: 4px 0 0; padding: 12px 16px; border: 1px solid var(--pline); border-radius: 12px; background: rgba(255, 255, 255, 0.035);
+  display: flex; align-items: flex-start; gap: 14px; }
+.pt-story b { flex: none; font-size: 11.5px; font-weight: 600; color: var(--pfaint); letter-spacing: 0.04em; padding-top: 1px; }
+.pt-story p { margin: 0; font-size: 12.5px; line-height: 1.8; color: var(--pmuted); }
+.pt-story p em { font-style: normal; color: var(--pink); }
+
+/* ---------- 底部声明 ---------- */
+.pt-note { flex: none; max-width: 1560px; width: 100%; margin: 0 auto; padding: 14px 30px 18px; font-size: 11px; line-height: 1.85; color: var(--pfaint); }
+.pt-note p { margin: 0; }
+.pt-note b { font-weight: 600; color: var(--pmuted); }
+
+@media (max-width: 1080px) {
+  .pt-cards { grid-template-columns: repeat(2, 1fr); }
+  .pt-arcs, .pt-arrows { display: none; }
+  .pt-hero h1 { font-size: 26px; }
+  .pt-stats { flex-wrap: wrap; }
+}

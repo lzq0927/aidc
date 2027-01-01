@@ -18,6 +18,13 @@ h4 small, summary small { font-weight: 400; color: var(--faint); margin-left: 4p
 .glass { position: absolute; z-index: 10; background: var(--glass); backdrop-filter: blur(14px) saturate(1.2); border: 1px solid rgba(255, 255, 255, 0.7); border-radius: 12px; box-shadow: var(--shadow); }
 .x { border: 0; padding: 0 6px; font-size: 17px; line-height: 1; color: var(--muted); }
 
+/* 首页打开时：3D 照常在后面跑，前台只留首页这一层 */
+body.on-portal #topbar, body.on-portal #scale, body.on-portal #guide, body.on-portal #lib,
+body.on-portal #drawer, body.on-portal #inspector, body.on-portal #story, body.on-portal #disp-menu { display: none !important; }
+body.on-portal .label-layer { display: none !important; }   /* 场景上的文字标注会透过首页显出来，首页上不要 */
+/* 顶栏左上角的品牌按钮兼作"回首页" */
+#topbar .home { font-size: 13px; letter-spacing: 0.1em; font-weight: 600; margin-right: 6px; padding: 5px 10px; }
+
 #view { position: absolute; inset: 0; }
 #view canvas { display: block; }
 .label-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 1; }
@@ -290,6 +297,11 @@ body:has(#story:not(.hidden)) { --r: 420px; }
 #sn950 > header { display: flex; align-items: center; gap: 18px; padding: 10px 14px 10px 18px; background: #fff; border-bottom: 1px solid var(--line); }
 #sn950 > header div b { font-size: 15px; margin-right: 10px; } #sn950 > header div span { color: var(--muted); }
 #sn950 > header .x { font-size: 22px; padding: 0 10px; }
+#sn950 > header .stage-bar { margin-right: 4px; }
+.wb-inbox { display: inline-flex; align-items: center; gap: 6px; }
+.wb-inbox i { font-style: normal; font-size: 10px; min-width: 15px; height: 15px; line-height: 15px; text-align: center; padding: 0 3px;
+  border-radius: 8px; background: rgba(43, 127, 217, 0.16); color: #1c5fa8; font-variant-numeric: tabular-nums; }
+.wb-inbox.on { border-color: rgba(43, 127, 217, 0.4); }
 #sn950 .body { flex: 1; display: flex; min-height: 0; }
 #sn950 .stage { flex: 1; min-width: 0; overflow: auto; display: flex; padding: 6px 10px; }
 #sn950 .info { width: 348px; flex: none; background: #fff; border-left: 1px solid var(--line); padding: 16px 16px 24px; overflow: auto; }

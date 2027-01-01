@@ -3,18 +3,18 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>AIDC 数字孪生 · 故障注入仿真 Demo</title>
+  <title>ReMAP-AIDC · AIDC 端到端可靠性平台</title>
 </head>
 <body>
   <div id="view"></div>
   <!-- 场景还在生成时的提示（app.js 跑起来以后移除） -->
-  <div id="boot"><b>AIDC 数字孪生</b><span>正在生成场景…</span></div>
+  <div id="boot"><b>ReMAP-AIDC</b><span>正在生成场景…</span></div>
   <!-- 第一次进来的操作提示：几秒后自己淡出，或者点一下关掉 -->
   <div id="guide" class="glass hidden"><span><b>点击</b>楼体 / 设备逐级进入</span><span><b>Esc</b> 返回上一级</span><span><b>左键拖动</b>旋转 · <b>右键拖动</b>平移 · <b>滚轮</b>缩放</span><span><b>T</b> 俯视</span><span>悬停看说明和数据来源</span><button class="x" title="知道了">×</button></div>
 
   <!-- 顶栏：标题 · 层级路径 · 状态 · 三个按需弹出的入口 -->
   <header id="topbar" class="glass">
-    <b class="brand">AIDC 数字孪生</b>
+    <button id="btn-home" class="tb home" title="回首页：四个环节的总览">ReMAP-AIDC</button>
     <nav id="crumbs"></nav>
     <span class="grow"></span>
     <button id="status" title="打开 / 收起运行指标"><i></i><span></span></button>
@@ -108,8 +108,14 @@
     <div id="events" class="hidden"></div>
   </section>
 
-  <!-- 2D 设计仿真工作台（React，按需打开；地址 #/workbench/<页签>） -->
+  <!-- 可靠性分析（原 2D 设计仿真工作台，React，地址 #/analyze/<主页签>/<子页>） -->
   <section id="sn950" class="hidden"></section>
+
+  <!-- 可靠性设计 / 评测 / 现网反馈（React，地址 #/design、#/verify、#/field） -->
+  <section id="stages" class="hidden"></section>
+
+  <!-- 首页：压在 3D 上的一层（地址 #/） -->
+  <div id="portal" class="hidden"></div>
 
   <script type="module" src="/src/main.ts"></script>
 </body>

@@ -3,6 +3,10 @@ import { Sim, PRESETS, PRESETS_GEN2, PODS, BUILDINGS, SN_PER_POD, RACKS_PER_SN, 
 import { LAYERS, FTYPE, FAULT_MODES as ALL_MODES, MODE, MCLASS, MECHANISMS as ALL_MECHS, MECH as ALL_MECH, fmtReal, forGen, modeFor, mechFor, modeOfType } from '../../data/library.ts';
 import { CAMPUS, capacity, levels } from '../../model/campus.ts';
 import { mountWorkbench } from '../workbench/Workbench.tsx';
+import { mountPortal } from '../portal/Portal.tsx';
+import { mountStages } from '../stage/Stage.tsx';
+import { parse as parseRoute, go as goRoute } from '../../platform/route.ts';
+import { init as initDesign } from '../../platform/design.ts';
 import { mountServeHud, overlayAt } from '../workbench/ServeHud.tsx';
 import { parseUnit, JOB_STATE, NODES_PER_SN, CORES_PER_NPU, STEP_SEC } from '../../sim/workload.js';
 import { buildSteps } from '../../sim/story.ts';
@@ -208,7 +212,36 @@ sn950.arch = (lv) => { sn950.close(); userMoved(); ({ park: () => twin.park(), g
 const openPlant = (sys, comp) => { const c = sim.comps[comp]; sn950.setState({ plant: { pod: c?.pod || view.pod || sn950.state.plant.pod, sel: comp } }); sn950.open(sys === 'power' ? 'power' : 'cool'); };
 // 在机柜内部打开时直接看计算柜内部那一页，其余层级看整机组网
 $('#btn-950').onclick = () => (sn950.isOpen ? sn950.close() : sn950.open(view.level === 'rack' && sim.comps[view.rack]?.type === 'rack' ? 'cab' : undefined));
+
+// ---------- 平台的四个环节和首页 ----------
+// 地址：#/ 首页（3D 在后面当背景）· #/twin 3D · #/analyze/… 可靠性分析（工作台，它自己接地址）· #/design、#/verify、#/field 另外三环
+initDesign(GEN);
+const stages = mountStages($('#stages'), GEN);
+const portal = mountPortal($('#portal'), {
+  onTwin: () => goRoute({ view: 'twin', rest: [] }),
+  onStage: (s, rest = []) => goRoute({ view: 'stage', stage: s, rest }),
+});
+window.portal = portal;
+/** 首页显示时让园区慢慢自转当背景；进 3D 以后停掉，镜头交还给人。 */
+function cinematic(on) {
+  twin.controls.autoRotate = on;
+  twin.controls.autoRotateSpeed = 0.16;
+  if (on) { follow = true; twin.park(); }
+}
+function applyRoute() {
+  const r = parseRoute();
+  if (r.view === 'portal') { sn950.close(); stages.close(); portal.open(); cinematic(true); return; }
+  portal.close(); cinematic(false);
+  if (r.view === 'stage' && r.stage !== 'analyze') { sn950.close(); stages.open(r.stage); return; }
+  stages.close();
+  // 分析环（工作台）和 3D 由工作台自己的 hashchange 处理，这里只负责把另外两层收掉
+}
+addEventListener('hashchange', applyRoute);
+$('#btn-home').onclick = () => goRoute({ view: 'portal' });
+applyRoute();
 addEventListener('keydown', (e) => {
+  if (portal.isOpen) return;                                                      // 首页上不接快捷键
+  if (stages.current) { if (e.key === 'Escape') goRoute({ view: 'portal' }); return; }
   if (sn950.isOpen) { if (e.key === 'Escape') sn950.close(); return; }
   if (e.key === 'Escape') { userMoved(); closePop(); twin.up(); }
   else if ((e.key === 't' || e.key === 'T') && !e.ctrlKey && !e.metaKey && !e.target.closest?.('input')) { userMoved(); twin.setTop(!twin.top); }

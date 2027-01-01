@@ -1,0 +1,96 @@
+/* 可靠性设计 / 评测 / 现网反馈三环的页面，以及四环共用的那条导航。
+   这三页和可靠性分析一样是浅色工作面——首页是唯一的深色面，进了环节就回到看数的界面。 */
+
+/* ---------- 四环共用的导航 ---------- */
+.stage-bar { display: flex; align-items: center; gap: 10px; flex: none; }
+.sb-home { border: 0; padding: 5px 9px; font-size: 12.5px; font-weight: 600; letter-spacing: 0.08em; border-radius: 7px; }
+.sb-home:hover { background: var(--hover); }
+.sb-nav { display: flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 9px; background: #f6f8fa; }
+.sb-nav button { border: 0; border-radius: 7px; padding: 4px 11px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+.sb-nav button:hover { background: #fff; color: var(--ink); }
+.sb-nav button.on { background: var(--ink); color: #fff; }
+.sb-dot { font-style: normal; font-size: 10px; min-width: 15px; height: 15px; line-height: 15px; text-align: center; padding: 0 3px;
+  border-radius: 8px; background: rgba(43, 127, 217, 0.16); color: #1c5fa8; font-variant-numeric: tabular-nums; }
+.sb-nav button.on .sb-dot { background: rgba(255, 255, 255, 0.24); color: #fff; }
+.sb-3d { border: 1px solid var(--line); padding: 4px 11px; border-radius: 7px; color: var(--muted); }
+.sb-3d:hover { color: var(--ink); background: var(--hover); }
+
+/* ---------- 三个环节页的外框 ---------- */
+#stages { position: absolute; inset: 0; z-index: 30; background: #f3f5f7; display: flex; flex-direction: column; color: var(--ink);
+  font: 12.5px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+#stages > header { display: flex; align-items: center; gap: 18px; padding: 10px 14px 10px 18px; background: #fff; border-bottom: 1px solid var(--line); flex: none; }
+#stages > header .st-title { display: flex; align-items: baseline; gap: 9px; min-width: 0; }
+#stages > header .st-title b { font-size: 15px; }
+#stages > header .st-title span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#stages > header .grow { flex: 1; }
+#stages .st-body { flex: 1; overflow: auto; }
+#stages .page { max-width: 1320px; margin: 0 auto; padding: 18px 28px 56px; }
+#stages h3 { margin: 26px 0 8px; font-size: 14px; } #stages h3:first-child { margin-top: 0; }
+#stages h4 { margin: 18px 0 6px; font-size: 12px; color: var(--ink); }
+#stages p { margin: 8px 0; color: #3a434c; line-height: 1.7; }
+#stages .lead { color: #3a434c; margin: 0 0 16px; font-size: 13px; line-height: 1.75; max-width: 70em; }
+#stages table { width: 100%; border-collapse: collapse; }
+#stages td, #stages th { padding: 6px 10px 6px 0; border-top: 1px solid var(--line); vertical-align: top; text-align: left; line-height: 1.55; }
+#stages th { font-weight: 600; color: var(--muted); font-size: 11.5px; }
+#stages tbody tr:hover { background: rgba(20, 26, 34, 0.025); }
+#stages .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+#stages .hint { color: var(--faint); font-size: 11.5px; line-height: 1.75; }
+
+/* 卡片 */
+.st-cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(235px, 1fr)); margin: 12px 0 0; }
+.st-card { background: #fff; border: 1px solid var(--line); border-radius: 11px; padding: 13px 15px; }
+.st-card b { display: block; font-size: 21px; font-variant-numeric: tabular-nums; }
+.st-card b small { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 3px; }
+.st-card span { display: block; margin-top: 3px; color: var(--muted); font-size: 11.5px; }
+.st-card.good b { color: #21814a; } .st-card.bad b { color: #b33636; }
+
+/* 两栏：左选右看 */
+.st-split { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; gap: 16px; align-items: start; margin-top: 12px; }
+.st-pane { background: #fff; border: 1px solid var(--line); border-radius: 11px; padding: 14px 16px 16px; }
+.st-pane > h4:first-child { margin-top: 0; }
+
+/* 可选项（风险、机制、措施）一行一条 */
+.st-pick { display: block; width: 100%; text-align: left; border: 1px solid var(--line); background: #fff; border-radius: 9px; padding: 9px 11px; margin-bottom: 7px; white-space: normal; }
+.st-pick:hover { border-color: #b9c2cb; background: #fbfcfd; }
+.st-pick.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.st-pick .r1 { display: flex; align-items: baseline; gap: 8px; }
+.st-pick .r1 b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.st-pick .r1 .num { flex: none; }
+.st-pick .r1 b { font-weight: 600; } .st-pick .r1 .num { margin-left: auto; color: var(--muted); }
+.st-pick .r2 { display: block; color: var(--faint); font-size: 11.5px; margin-top: 3px; line-height: 1.55; }
+.st-opt { display: flex; gap: 9px; align-items: flex-start; padding: 9px 0; border-top: 1px solid var(--line); }
+.st-opt:first-of-type { border-top: 0; }
+.st-opt input { margin: 2px 0 0; }
+.st-opt b { font-weight: 600; } .st-opt .d { color: var(--muted); display: block; margin-top: 2px; line-height: 1.6; }
+.st-opt .e { color: #1c5fa8; white-space: nowrap; font-size: 11.5px; }
+
+/* 结论条 */
+.st-verdict { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 10px; margin: 12px 0; font-size: 13px; }
+.st-verdict.ok { background: rgba(47, 158, 91, 0.1); color: #1c6e3f; }
+.st-verdict.no { background: rgba(217, 58, 58, 0.1); color: #a32f2f; }
+.st-verdict.wait { background: rgba(20, 26, 34, 0.05); color: var(--muted); }
+.st-verdict b { font-weight: 600; }
+
+/* 回馈条目 */
+.st-fb { border: 1px solid var(--line); border-radius: 10px; background: #fff; padding: 11px 13px; margin-bottom: 9px; }
+.st-fb .h { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.st-fb .h b { font-size: 12.5px; }
+.st-fb .k { font-size: 10.5px; padding: 1px 7px; border-radius: 8px; background: rgba(43, 127, 217, 0.12); color: #1c5fa8; white-space: nowrap; }
+.st-fb .k.defect, .st-fb .k.fail { background: rgba(217, 58, 58, 0.12); color: #a32f2f; }
+.st-fb .k.gap { background: rgba(217, 134, 19, 0.15); color: #8a5200; }
+.st-fb .w { color: var(--faint); font-size: 11px; margin-left: auto; white-space: nowrap; }
+.st-fb p { margin: 6px 0 0; color: #3a434c; font-size: 12px; line-height: 1.65; max-width: 92ch; }
+.st-fb .chg { margin-top: 6px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.st-fb .chg em { font-style: normal; color: var(--ink); font-weight: 600; }
+.st-fb .acts { margin-top: 9px; display: flex; gap: 7px; align-items: center; }
+.st-fb.done { opacity: 0.62; }
+.st-fb .st { font-size: 11px; color: var(--muted); }
+
+/* 接入位 */
+.st-embed { border: 1px dashed #c3cad1; border-radius: 11px; background: #fbfcfd; padding: 18px 20px; margin-top: 14px; }
+.st-embed h4 { margin-top: 0; }
+.st-embed pre { margin: 8px 0 0; padding: 11px 13px; background: #f3f5f7; border-radius: 8px; overflow: auto; font-size: 11px; line-height: 1.65;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #2c343c; }
+.st-embed iframe { width: 100%; height: 72vh; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
+.st-embed .row { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+.st-embed input { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 7px; min-width: 220px; }
