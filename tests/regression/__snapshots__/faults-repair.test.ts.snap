@@ -1,5 +1,20 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`故障回归 · 启用现场更换 > BAT-hard 1`] = `
+{
+  "alarms": 0,
+  "contained": 0,
+  "events": 4,
+  "mechs": [
+    "D-FAC",
+    "M-REPAIR",
+  ],
+  "podOk": 16,
+  "recovered": 7200,
+  "state": "recovered",
+}
+`;
+
 exports[`故障回归 · 启用现场更换 > BOXIO-hard 1`] = `
 {
   "alarms": 0,
@@ -16,6 +31,22 @@ exports[`故障回归 · 启用现场更换 > BOXIO-hard 1`] = `
 }
 `;
 
+exports[`故障回归 · 启用现场更换 > BUSWAY-hard 1`] = `
+{
+  "alarms": 0,
+  "contained": 0,
+  "events": 5,
+  "mechs": [
+    "D-FAC",
+    "M-REPAIR",
+    "P-PSU",
+  ],
+  "podOk": 16,
+  "recovered": 7200,
+  "state": "recovered",
+}
+`;
+
 exports[`故障回归 · 启用现场更换 > CDU-hard 1`] = `
 {
   "alarms": 0,
@@ -25,6 +56,7 @@ exports[`故障回归 · 启用现场更换 > CDU-hard 1`] = `
     "D-DEGR",
     "D-FAC",
     "D-SLA",
+    "I-THERM",
     "M-REPAIR",
     "R-CKPT",
     "R-MIGRATE",
@@ -117,6 +149,21 @@ exports[`故障回归 · 启用现场更换 > CPU-hard 1`] = `
 }
 `;
 
+exports[`故障回归 · 启用现场更换 > CUPS-hard 1`] = `
+{
+  "alarms": 0,
+  "contained": 0,
+  "events": 4,
+  "mechs": [
+    "D-FAC",
+    "M-REPAIR",
+  ],
+  "podOk": 16,
+  "recovered": 7200,
+  "state": "recovered",
+}
+`;
+
 exports[`故障回归 · 启用现场更换 > DDR-hard 1`] = `
 {
   "alarms": 0,
@@ -152,11 +199,42 @@ exports[`故障回归 · 启用现场更换 > FABRIC-hard 1`] = `
 }
 `;
 
+exports[`故障回归 · 启用现场更换 > FANWALL-hard 1`] = `
+{
+  "alarms": 0,
+  "contained": 0,
+  "events": 4,
+  "mechs": [
+    "C-FW",
+    "D-FAC",
+    "M-REPAIR",
+  ],
+  "podOk": 16,
+  "recovered": 7200,
+  "state": "recovered",
+}
+`;
+
 exports[`故障回归 · 启用现场更换 > GEN-hard 1`] = `
 {
   "alarms": 0,
   "contained": 0,
-  "events": 3,
+  "events": 4,
+  "mechs": [
+    "D-FAC",
+    "M-REPAIR",
+  ],
+  "podOk": 16,
+  "recovered": 7200,
+  "state": "recovered",
+}
+`;
+
+exports[`故障回归 · 启用现场更换 > GENBUS-hard 1`] = `
+{
+  "alarms": 0,
+  "contained": 0,
+  "events": 4,
   "mechs": [
     "D-FAC",
     "M-REPAIR",
@@ -194,6 +272,21 @@ exports[`故障回归 · 启用现场更换 > L2DEV-hard 1`] = `
     "D-SLA",
     "M-REPAIR",
     "N-IC",
+  ],
+  "podOk": 16,
+  "recovered": 7200,
+  "state": "recovered",
+}
+`;
+
+exports[`故障回归 · 启用现场更换 > LVT-hard 1`] = `
+{
+  "alarms": 0,
+  "contained": 0,
+  "events": 4,
+  "mechs": [
+    "D-FAC",
+    "M-REPAIR",
   ],
   "podOk": 16,
   "recovered": 7200,
@@ -266,6 +359,55 @@ exports[`故障回归 · 启用现场更换 > MODULE-hard 1`] = `
   ],
   "podOk": 16,
   "recovered": 7250,
+  "state": "recovered",
+}
+`;
+
+exports[`故障回归 · 启用现场更换 > MVB-hard 1`] = `
+{
+  "alarms": 0,
+  "contained": 0,
+  "events": 7,
+  "mechs": [
+    "D-FAC",
+    "M-REPAIR",
+    "P-2N",
+    "P-LVTIE",
+  ],
+  "podOk": 16,
+  "recovered": 7200,
+  "state": "recovered",
+}
+`;
+
+exports[`故障回归 · 启用现场更换 > MVF-hard 1`] = `
+{
+  "alarms": 0,
+  "contained": 10,
+  "events": 6,
+  "mechs": [
+    "D-FAC",
+    "M-REPAIR",
+    "P-2N",
+    "P-MVTIE",
+  ],
+  "podOk": 16,
+  "recovered": 7200,
+  "state": "recovered",
+}
+`;
+
+exports[`故障回归 · 启用现场更换 > MVT-hard 1`] = `
+{
+  "alarms": 0,
+  "contained": 0,
+  "events": 4,
+  "mechs": [
+    "D-FAC",
+    "M-REPAIR",
+  ],
+  "podOk": 16,
+  "recovered": 7200,
   "state": "recovered",
 }
 `;
@@ -502,13 +644,13 @@ exports[`故障回归 · 启用现场更换 > TOWER-hard 1`] = `
 exports[`故障回归 · 启用现场更换 > TX-hard 1`] = `
 {
   "alarms": 0,
-  "contained": 1670,
-  "events": 8,
+  "contained": 0,
+  "events": 6,
   "mechs": [
     "D-FAC",
     "M-REPAIR",
     "P-2N",
-    "P-PSU",
+    "P-LVTIE",
   ],
   "podOk": 16,
   "recovered": 7200,
@@ -563,12 +705,28 @@ exports[`故障回归 · 启用现场更换 > UPSINV-hard 1`] = `
 }
 `;
 
+exports[`故障回归 · 启用现场更换 > UPSMOD-hard 1`] = `
+{
+  "alarms": 0,
+  "contained": 0,
+  "events": 4,
+  "mechs": [
+    "D-FAC",
+    "M-REPAIR",
+  ],
+  "podOk": 16,
+  "recovered": 7200,
+  "state": "recovered",
+}
+`;
+
 exports[`故障回归 · 启用现场更换 > UTIL-hard 1`] = `
 {
   "alarms": 0,
   "contained": 30,
   "events": 13,
   "mechs": [
+    "C-CUPS",
     "D-FAC",
     "M-REPAIR",
     "P-2N",
@@ -580,12 +738,28 @@ exports[`故障回归 · 启用现场更换 > UTIL-hard 1`] = `
 }
 `;
 
-exports[`故障回归 · 启用现场更换 > 组合：市电中断 + 柴发 G2 无法启动 1`] = `
+exports[`故障回归 · 启用现场更换 > WATER-hard 1`] = `
+{
+  "alarms": 0,
+  "contained": 0,
+  "events": 4,
+  "mechs": [
+    "D-FAC",
+    "M-REPAIR",
+  ],
+  "podOk": 16,
+  "recovered": 7200,
+  "state": "recovered",
+}
+`;
+
+exports[`故障回归 · 启用现场更换 > 组合：市电中断 + 柴发 G2 一台机组起机失败 1`] = `
 {
   "alarms": 0,
   "contained": 30,
-  "events": 16,
+  "events": 17,
   "mechs": [
+    "C-CUPS",
     "D-FAC",
     "M-REPAIR",
     "P-2N",
@@ -603,6 +777,7 @@ exports[`故障回归 · 启用现场更换 > 组合：市电中断，电池放�
   "contained": 750,
   "events": 31,
   "mechs": [
+    "C-CUPS",
     "D-FAC",
     "D-HARD",
     "M-REPAIR",

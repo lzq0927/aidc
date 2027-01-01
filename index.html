@@ -15,7 +15,8 @@
     <span class="grow"></span>
     <button id="status" title="打开 / 收起运行指标"><i></i><span></span></button>
     <button id="btn-top" class="tb" title="俯视 / 透视切换（T）：俯视时各楼层平铺展开，看整体布局">俯视</button>
-    <button id="btn-gen" class="tb" title="切换设施架构：当前一代（交流 + UPS，冷机 + 冷却塔 + CDU）/ 下一代（800V 直流 + 侧柜，空冷岛 + TMU）。切换会重新加载场景"></button>
+    <span id="seg-layout" class="seg tbseg" title="园区布局：芜湖图纸 = 按华为公开图纸，1 号楼 4 个象限、每个象限 13 个超节点；POD = 本项目原来的划分，一栋楼 12 个 POD、每个 POD 4 个超节点。切换会重新加载场景"><button data-v="wuhu">芜湖图纸</button><button data-v="pod">POD</button></span>
+    <span id="seg-gen" class="seg tbseg" title="设施架构：当前一代（交流 + UPS，水力模块 + 冷却塔 + TMU）/ 下一代（800V 直流 + 侧柜，空冷岛 + TMU）。切换会重新加载场景"><button data-v="gen1">当前一代</button><button data-v="gen2">下一代</button></span>
     <button id="btn-950" class="tb" title="设计仿真工作台：组网详图、标失效、检查点流量、训练通信、备份容量、方案对比、导入导出 ReMAP">设计工作台</button>
     <button id="btn-fault" class="tb">故障注入</button>
     <button id="btn-mech" class="tb">机制库</button>
@@ -57,7 +58,7 @@
     <div id="assets-info" class="hint">正在读取…</div>
     <h4>状态图例</h4>
     <div class="legend" id="legend"></div>
-    <p class="hint">点击逐级进入：园区 → 机房楼 → POD → 超节点 → 机柜 / 设备内部；Esc 返回上一级。<br>左键拖动旋转，右键拖动平移，滚轮缩放。仿真按真实时间推进，等待的过程自动快进。</p>
+    <p class="hint"><span id="lv-hint">点击逐级进入：园区 → 机房楼 → POD → 超节点 → 机柜 / 设备内部；Esc 返回上一级。</span><br>左键拖动旋转，右键拖动平移，滚轮缩放。仿真按真实时间推进，等待的过程自动快进。</p>
   </div>
 
   <!-- 运行指标（右侧抽屉，默认收起） -->
@@ -65,13 +66,13 @@
     <div class="drawer-head"><b>运行指标</b><button class="x" id="drawer-close" title="收起">×</button></div>
     <div class="drawer-body">
       <div id="kpis"></div>
-      <h4>POD 状态 <small>点击进入</small></h4>
+      <h4><span id="podgrid-title">POD 状态 </span><small>点击进入</small></h4>
       <div id="podgrid"></div>
       <div id="impact-wrap" class="hidden"><h4>本次故障影响</h4><div id="impact"></div></div>
       <h4>园区 <small>最近一段时间</small></h4>
       <div id="charts-global" class="charts"></div>
       <details id="pod-detail">
-        <summary><span id="pod-title">POD-1</span> 曲线 <small>随当前 POD 切换</small></summary>
+        <summary><span id="pod-title">POD-1</span> 曲线 <small>随当前所在的分区切换</small></summary>
         <div id="charts-pod" class="charts"></div>
       </details>
     </div>

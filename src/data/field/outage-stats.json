@@ -1,0 +1,300 @@
+[
+ {
+  "id": "uptime-primary-cause-2025",
+  "metric": "最近一次有影响宕机的主因（单选）",
+  "dataYear": 2025,
+  "values": {
+   "供电": 45,
+   "制冷": 14,
+   "网络": 11,
+   "IT系统(软硬件)": 9,
+   "消防灭火系统": 6,
+   "信息安全": 5,
+   "未知": 4,
+   "第三方供应商": 2,
+   "火灾": 2,
+   "托管服务商": 1
+  },
+  "source": "Uptime Institute, Annual Outage Analysis 2026 (Keynote Report 201, May 2026), Figure 4, p.11（Uptime Global Data Center Survey 2025, n=96）",
+  "url": "https://datacenter.uptimeinstitute.com/rs/711-RIA-145/images/2026.AnnualOutageAnalysis.pdf",
+  "verified": "original",
+  "note": "单位 %。环图中 1%/2%/2% 三个小扇区与图例的对应关系靠颜色判读，可能互换；供电 45、制冷 14、网络 11、IT 9、灭火系统 6、信息安全 5、未知 4 是确定的。正文：灭火系统导致的宕机同比上升 6 个百分点。上一轮转引的“2026 报告 56%/13%/11%”与原文不符。"
+ },
+ {
+  "id": "uptime-primary-cause-2024",
+  "metric": "最近一次有影响宕机的主因（单选）",
+  "dataYear": 2024,
+  "values": {
+   "供电": 54,
+   "制冷": 13,
+   "网络": 12,
+   "IT系统(软硬件)": 11,
+   "托管服务商": 3,
+   "其余合计（火灾/第三方/信息安全/灭火系统/未知）": 6
+  },
+  "source": "Uptime Institute, Annual Outage Analysis 2025, Figure 3, p.10（Uptime Global Data Center Survey 2024, n=97）",
+  "url": "https://datacenter.uptimeinstitute.com/rs/711-RIA-145/images/2025.AnnualOutageAnalysis.pdf",
+  "verified": "original",
+  "note": "单位 %。小扇区 2/1/2/1 未逐个对应。正文：制冷故障常年约占有影响宕机的八分之一。"
+ },
+ {
+  "id": "uptime-power-subcauses-2026",
+  "metric": "重大供电类宕机的最常见原因（最多选三项，不加总）",
+  "dataYear": 2026,
+  "values": {
+   "UPS 故障": 39,
+   "市电侧转换开关(如ATS)故障": 34,
+   "发电机故障": 28,
+   "PDU 故障": 19,
+   "A/B 路间转换开关故障": 16,
+   "单电源 IT 设备": 16,
+   "控制系统故障": 8
+  },
+  "source": "Uptime Institute, Annual Outage Analysis 2026 (Keynote Report 201, May 2026), Figure 10, p.17（Uptime Data Center Resiliency Survey 2026）",
+  "url": "https://datacenter.uptimeinstitute.com/rs/711-RIA-145/images/2026.AnnualOutageAnalysis.pdf",
+  "verified": "original",
+  "note": "单位 %。"
+ },
+ {
+  "id": "uptime-power-subcauses-2025",
+  "metric": "重大供电类宕机的最常见原因（最多选三项，不加总）",
+  "dataYear": 2025,
+  "values": {
+   "UPS 故障": 42,
+   "市电侧转换开关故障": 36,
+   "发电机故障": 28,
+   "A/B 路间转换开关故障": 23,
+   "控制系统故障": 15,
+   "单电源 IT 设备": 11,
+   "PDU 故障": 11
+  },
+  "source": "Uptime Institute, Annual Outage Analysis 2025, Figure 9, p.15（Uptime Data Center Resiliency Survey 2025, n=409）",
+  "url": "https://datacenter.uptimeinstitute.com/rs/711-RIA-145/images/2025.AnnualOutageAnalysis.pdf",
+  "verified": "original",
+  "note": "单位 %。同一问题：28% 的受访者过去三年发生过重大供电类宕机，67% 没有，5% 不知道。报告正文列出静态 UPS 最常见问题：风扇、缓冲电容、电池老化、逆变器功率模块（最少见）。"
+ },
+ {
+  "id": "uptime-it-service-outage-causes-2025",
+  "metric": "过去三年 IT 服务中断的最常见原因（单选）",
+  "dataYear": 2025,
+  "values": {
+   "网络/连接": 30,
+   "IT系统/软件": 23,
+   "供电": 18,
+   "无IT服务中断": 10,
+   "第三方IT服务": 8,
+   "制冷": 7,
+   "其他": 4
+  },
+  "source": "Uptime Institute, Annual Outage Analysis 2025, Figure 4, p.10（Resiliency Survey 2025, n=412）",
+  "url": "https://datacenter.uptimeinstitute.com/rs/711-RIA-145/images/2025.AnnualOutageAnalysis.pdf",
+  "verified": "original",
+  "note": "单位 %。"
+ },
+ {
+  "id": "uptime-it-service-outage-causes-2026",
+  "metric": "过去三年 IT 服务中断的最常见原因（单选）",
+  "dataYear": 2026,
+  "values": {
+   "网络/连接": 23,
+   "供电": 21,
+   "无IT服务中断": 19,
+   "IT系统/软件": 18,
+   "第三方IT服务": 10,
+   "制冷": 8,
+   "其他": 2
+  },
+  "source": "Uptime Institute, Annual Outage Analysis 2026 (Keynote Report 201, May 2026), Figure 5, p.12（Resiliency Survey 2026, n=403）",
+  "url": "https://datacenter.uptimeinstitute.com/rs/711-RIA-145/images/2026.AnnualOutageAnalysis.pdf",
+  "verified": "original",
+  "note": "单位 %。"
+ },
+ {
+  "id": "uptime-human-error-2026",
+  "metric": "人为失误对宕机的贡献",
+  "dataYear": 2026,
+  "values": {
+   "主要因素": 31,
+   "中等因素": 31,
+   "次要因素": 30,
+   "无贡献": 8
+  },
+  "source": "Uptime Institute, Annual Outage Analysis 2026 (Keynote Report 201, May 2026), Figure 13, p.20；正文称 92% 认为人为失误至少是因素之一",
+  "url": "https://datacenter.uptimeinstitute.com/rs/711-RIA-145/images/2026.AnnualOutageAnalysis.pdf",
+  "verified": "original",
+  "note": "单位 %。人为失误类宕机最常见原因（Figure 14）：未遵守规程 59、规程本身不当 36、安装问题 25、人手不足 25、在役问题 23、预防性维护频次 16、设计缺陷 16。"
+ },
+ {
+  "id": "uptime-outage-frequency-trend",
+  "metric": "过去三年发生过有影响宕机的运营方占比",
+  "dataYear": 2025,
+  "values": {
+   "2020": 74,
+   "2021": 69,
+   "2022": 60,
+   "2023": 55,
+   "2024": 53,
+   "2025": 50
+  },
+  "source": "Uptime Institute, Annual Outage Analysis 2026 (Keynote Report 201, May 2026), Figure 2, p.8（Global Data Center Survey 各年, n=494~781）",
+  "url": "https://datacenter.uptimeinstitute.com/rs/711-RIA-145/images/2026.AnnualOutageAnalysis.pdf",
+  "verified": "original",
+  "note": "单位 %。"
+ },
+ {
+  "id": "uptime-severity-2025",
+  "metric": "最近一次宕机的严重度分级（调查）",
+  "dataYear": 2025,
+  "values": {
+   "5 严重": 3,
+   "4 重大": 7,
+   "3 显著": 18,
+   "2 轻微": 34,
+   "1 可忽略": 39
+  },
+  "source": "Uptime Institute, Annual Outage Analysis 2026 (Keynote Report 201, May 2026), Figure 1, p.8（n=754）；正文：严重/重大合计 10%（2024 年为 9%）",
+  "url": "https://datacenter.uptimeinstitute.com/rs/711-RIA-145/images/2026.AnnualOutageAnalysis.pdf",
+  "verified": "original",
+  "note": "单位 %。分母为过去三年有过宕机的 50% 受访者。"
+ },
+ {
+  "id": "uptime-public-outage-duration-2025",
+  "metric": "公开报道宕机的持续时间分布",
+  "dataYear": 2025,
+  "values": {
+   "0-4h": 36,
+   "4-12h": 30,
+   "12-24h": 21,
+   "24-48h": 6,
+   ">48h": 28,
+   "n": 122
+  },
+  "source": "Uptime Institute, Annual Outage Analysis 2026 (Keynote Report 201, May 2026), Figure 15, p.21",
+  "url": "https://datacenter.uptimeinstitute.com/rs/711-RIA-145/images/2026.AnnualOutageAnalysis.pdf",
+  "verified": "original",
+  "note": "数值是“起数”不是百分比（合计 121≈n=122）；折合 30% / 25% / 17% / 5% / 23%。正文：55% 在 12 h 内解决；>48 h 的占比连续两年上升。公开报道的宕机偏向大型、长时事件，且含网络/软件/网络攻击，不是设施故障专属分布。"
+ },
+ {
+  "id": "uptime-public-outage-duration-2020-2025avg",
+  "metric": "公开报道宕机的持续时间分布（2020–2025 年均起数）",
+  "dataYear": 2025,
+  "values": {
+   "0-4h": 39,
+   "4-12h": 38,
+   "12-24h": 12,
+   "24-48h": 8,
+   ">48h": 20,
+   "n_total": 695
+  },
+  "source": "Uptime Institute, Annual Outage Analysis 2026 (Keynote Report 201, May 2026), Figure 15, p.21",
+  "url": "https://datacenter.uptimeinstitute.com/rs/711-RIA-145/images/2026.AnnualOutageAnalysis.pdf",
+  "verified": "original",
+  "note": "年均起数（合计 117≈695/6）；折合 33% / 32% / 10% / 7% / 17%。"
+ },
+ {
+  "id": "uptime-public-outage-duration-2024",
+  "metric": "公开报道宕机的持续时间分布",
+  "dataYear": 2024,
+  "values": {
+   "0-4h": 40,
+   "4-12h": 36,
+   "12-24h": 6,
+   "24-48h": 8,
+   ">48h": 26,
+   "n": 116
+  },
+  "source": "Uptime Institute, Annual Outage Analysis 2025, Figure 14, p.20",
+  "url": "https://datacenter.uptimeinstitute.com/rs/711-RIA-145/images/2025.AnnualOutageAnalysis.pdf",
+  "verified": "original",
+  "note": "起数（合计 116）；折合 34% / 31% / 5% / 7% / 22%。正文：66% 在 12 h 内解决。2020–2024 年均：39/39/10/8/18（n=567）。"
+ },
+ {
+  "id": "uptime-outage-cost-2025",
+  "metric": "最近一次有影响宕机的总损失",
+  "dataYear": 2025,
+  "values": {
+   "<10万美元": 43,
+   "10万–100万美元": 37,
+   ">100万美元": 20
+  },
+  "source": "Uptime Institute, Annual Outage Analysis 2026 (Keynote Report 201, May 2026), Figure 16, p.23（Global Data Center Survey 2025, n=94）",
+  "url": "https://datacenter.uptimeinstitute.com/rs/711-RIA-145/images/2026.AnnualOutageAnalysis.pdf",
+  "verified": "original",
+  "note": "单位 %。2024 年（n=91）：46 / 34 / 20。"
+ },
+ {
+  "id": "uptime-preventable-2025",
+  "metric": "认为宕机本可通过更好的管理/流程/配置避免",
+  "dataYear": 2025,
+  "values": {
+   "是": 87
+  },
+  "source": "Uptime Institute, Annual Outage Analysis 2026 (Keynote Report 201, May 2026), p.21 正文（n=98）",
+  "url": "https://datacenter.uptimeinstitute.com/rs/711-RIA-145/images/2026.AnnualOutageAnalysis.pdf",
+  "verified": "original",
+  "note": "单位 %；2024 年为 80%（2025 报告图）。"
+ },
+ {
+  "id": "uptime-lithium-fire-2026",
+  "metric": "锂电池与数据中心火灾",
+  "dataYear": 2026,
+  "values": {},
+  "source": "Uptime Institute, Annual Outage Analysis 2026 (Keynote Report 201, May 2026), Key findings, p.2",
+  "url": "https://datacenter.uptimeinstitute.com/rs/711-RIA-145/images/2026.AnnualOutageAnalysis.pdf",
+  "verified": "original",
+  "note": "定性结论：近年数据中心重大火灾频次逐步上升，UPS 锂离子电池是明确的促成因素；但也可能部分源于新建规模快速增长而非锂电池固有风险。报告未给失效率。"
+ },
+ {
+  "id": "ponemon-2016-root-cause",
+  "metric": "非计划宕机主因（63 个美国数据中心）",
+  "dataYear": 2016,
+  "values": {
+   "UPS 系统故障": 25,
+   "网络犯罪(DDoS)": 22,
+   "意外/人为失误": 22,
+   "水/热/CRAC 故障": 11,
+   "天气": 10,
+   "发电机故障": 6,
+   "IT 设备故障": 4
+  },
+  "source": "Ponemon Institute / Emerson Network Power, 2016 Cost of Data Center Outages, Bar Chart 9",
+  "url": "https://pagertree.com/assets/pdf/2016-Cost-of-Data-Center-Outages.pdf",
+  "verified": "original",
+  "note": "单位 %。2013 年：24/18/22/12/12/7/4；2010 年：29/2/24/15/12/10/5。"
+ },
+ {
+  "id": "ponemon-2016-duration",
+  "metric": "非计划宕机时长（分钟）",
+  "dataYear": 2016,
+  "values": {
+   "平均": 95,
+   "最长": 415,
+   "最短": 13,
+   "全面宕机平均": 130,
+   "局部宕机平均": 64
+  },
+  "source": "Ponemon Institute / Emerson Network Power, 2016 Cost of Data Center Outages, Table 2 与 Bar Chart 6",
+  "url": "https://pagertree.com/assets/pdf/2016-Cost-of-Data-Center-Outages.pdf",
+  "verified": "original",
+  "note": "63 个样本。全面宕机比局部长 66 min。2013 年总体平均 86 min，2010 年 97 min。样本为 2015 年发生过宕机的美国数据中心，平均面积 14,090 sq ft，规模偏小。"
+ },
+ {
+  "id": "cn-nea-2024-reliability",
+  "metric": "中国供电可靠性（全国）",
+  "dataYear": 2024,
+  "values": {
+   "用户平均停电时间_小时每户": 6.71,
+   "用户平均停电频率_次每户": 2.12,
+   "供电可靠率_%": 99.924,
+   "城市电网供电可靠率_%": 99.977,
+   "农村电网供电可靠率_%": 99.915,
+   "变压器可用系数_%": 99.414,
+   "断路器可用系数_%": 99.769,
+   "架空线路可用系数_%": 99.677
+  },
+  "source": "国家能源局、中电联 2024 年度全国电力可靠性指标发布会通稿（2025-03），新浪财经转载",
+  "url": "https://finance.sina.cn/2025-03-28/detail-inerfcmm7090437.d.html",
+  "verified": "secondary",
+  "note": "同比：停电时间 -1.12 h、频率 -0.18 次（即 2023 年 7.83 h、2.30 次）。含计划停电。城市/农村的小时数和次数通稿未给；城市≈2.0 h/户 是由可靠率换算。国家能源局官网与年报全文本轮未能打开。"
+ }
+]

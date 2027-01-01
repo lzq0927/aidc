@@ -1,4 +1,5 @@
-// 3D 数字孪生场景：露天园区 → 机房楼（逐柜仿真 2 栋，每栋南北两翼）→ POD（每翼 4 个）→ 超节点（每 POD 4 个）→ 机柜 / 设备内部
+// 3D 数字孪生场景：露天园区 → 机房楼 → 冷源分区（POD / 象限）→ 超节点 → 机柜 / 设备内部
+// 两种园区布局（pod / wuhu，见 common.js 开头）共用这一套场景代码：“体块（根）”是能单独剖开的一块楼体，pod 布局是楼的一排，wuhu 布局是一个象限。
 // 本文件是场景核心（渲染、合批、交互、镜头、标注）；园区与建筑见 site.js，设备内部见 interior.js，公共常量见 common.js。
 // 楼层分工参考华为「3D 数据中心」公开图纸：1F 水力模块、2F IT、3F 变压器 + UPS、屋面 冷却塔 + 电池间。
 // 外观模式看到真实楼体；进入某栋楼后外墙隐去、楼层竖向拉开；逐级点击下钻，镜头慢速环绕推进到机柜内部。
@@ -16,9 +17,9 @@ import { loadAssets, worldUV } from './assets.js';
 import { HV_SITES } from '../../model/campus.ts';
 // 整个园区的取景范围：从西端的 220kV 站到东端的 220kV 站
 const PARK = (() => { const x0 = HV_SITES[0].x - 90, x1 = Math.max(...HV_SITES.map((s) => s.x)) + 90, z0 = Math.min(...HV_SITES.map((s) => s.z)) - 80, z1 = 215; return { cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, w: x1 - x0, d: z1 - z0 }; })();
-import { RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, SN_PER_POD, UPS_CAP } from '../../sim/sim.js';
-import { WINGS as BUILDINGS, wingOf as bldOf } from './common.js';   // 3D 里的“楼”这一层按翼来（一翼 4 个 POD）
-import { PLAN_Y, PLAN_Z, PLAN_MID, PLAN_PITCH, DIR_TOP, DIR_TOP_SIDE, HALF_D, grainTexture, LED_OK, STATUS_COLOR, PITCH, NPB, B_HALF, FLOOR_Y, GAP, podLX, SN_POS, C_SUPPLY, MODE_SHORT, DIR_CAMPUS, DIR_IN, DIR_SN, LEVELS, _m, _a, _one, _c, clamp01, mix, smooth, pctS, gBox, mg, ledStrips, KIND, dotTexture, terrainTexture, skyTexture, pcbTexture, _e, _q, _qI, _b, _p, _s, _v, UP, _c2, C_RETURN } from './common.js';
+import { RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, SN_PER_POD, UPS_CAP, ZONE_WORD } from '../../sim/sim.js';
+import { ROOTS as BUILDINGS, WINGS, wingOf as bldOf, rootIdOf, WUHU, snLocal, snSide, snRaise } from './common.js';   // BUILDINGS = 体块（根）的清单；WINGS = 层级里“楼”这一级
+import { PLAN_Y, PLAN_Z, PLAN_MID, PLAN_PITCH, DIR_TOP, DIR_TOP_SIDE, DIR_TOP_SIDE2, DIR_BLD, DIR_QUAD, DC_X, HALF_D, grainTexture, LED_OK, STATUS_COLOR, PITCH, NPB, B_HALF, FLOOR_Y, GAP, podLX, C_SUPPLY, MODE_SHORT, DIR_CAMPUS, DIR_IN, DIR_SN, LEVELS, _m, _a, _one, _c, clamp01, mix, smooth, pctS, gBox, mg, ledStrips, KIND, dotTexture, terrainTexture, skyTexture, pcbTexture, _e, _q, _qI, _b, _p, _s, _v, UP, _c2, C_RETURN } from './common.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -90,6 +91,7 @@ export class Twin {
     this.croot = this.mkRoot('c', 0, 0, 0, null);
     this.buildCampus();
     for (const b of BUILDINGS) this.buildBuilding(b);
+    this.buildBldTags();
     this.buildBiz();
     this.buildInteriors();
     this.flush(); this.flushInst(); this.flushFlows(); this.flushRisers(); this.buildGauges();
@@ -240,7 +242,7 @@ export class Twin {
   mkRoot(id, x, z, rot, bld) {
     const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = rot; this.scene.add(g);
     const dynWrap = new THREE.Group(); g.add(dynWrap);
-    return { id, g, x, z, rot, cos: Math.cos(rot), sin: Math.sin(rot), bld, floors: {}, nodes: {}, dyn: {}, dynWrap, risers: [], flows: [], floorTags: [], gauges: [], e: 0, eT: 0, pl: 0, plT: 0 };
+    return { id, g, x, z, rot, cos: Math.cos(rot), sin: Math.sin(rot), bld, ps: bld ? bld.ps : 1, mx: bld ? bld.mx : 1, backOn: true, floors: {}, nodes: {}, dyn: {}, dynWrap, risers: [], flows: [], floorTags: [], gauges: [], e: 0, eT: 0, pl: 0, plT: 0 };
   }
 
   floor(root, f) {
@@ -262,7 +264,7 @@ export class Twin {
   // 根内局部坐标（x, 相对楼面的 y, z, 楼层）→ 世界坐标
   // 俯视模式（pl = 1）下各楼层平铺：同一高度、沿进深方向错开
   world(root, x, y, z, f = 0, e = root.e, out = new THREE.Vector3(), pl = e === root.e ? root.pl : 0) {
-    const lz = z + pl * PLAN_Z[f], ly = FLOOR_Y[f] + y + e * GAP * f;
+    const lz = z + pl * root.ps * PLAN_Z[f], ly = FLOOR_Y[f] + y + e * GAP * f;
     return out.set(root.x + x * root.cos + lz * root.sin, ly + (PLAN_Y + y - ly) * pl, root.z - x * root.sin + lz * root.cos);
   }
   // 镜头目标用：布局动画结束后的位置
@@ -273,11 +275,14 @@ export class Twin {
   // ---------- 设备（实例化）----------
   equip(id, root, f, sys, kind, x, z, y = 0, extra = null) {
     if (this.sim.gen === 'gen2' && G2_KIND[kind]) kind = G2_KIND[kind];   // 下一代：同一个位置换外形
-    const K = KIND[kind], sc = CAB_SCALE[kind] || [1, 1, 1], w = K.size[0] * sc[0], h = K.size[1] * sc[1], d = K.size[2] * sc[2], comp = this.sim.comps[id];
+    const K = KIND[kind], sc = (extra && extra.sc) || CAB_SCALE[kind] || [1, 1, 1], turn = !!(extra && extra.ry), comp = this.sim.comps[id];
+    // ry = 绕竖轴转 ±90°（水力模块撬块、风墙沿进深方向摆）：占地的宽和深对调
+    const w = K.size[turn ? 2 : 0] * sc[turn ? 2 : 0], h = K.size[1] * sc[1], d = K.size[turn ? 0 : 2] * sc[turn ? 0 : 2];
     const key = `${root.id}|${f}|${sys}|${kind}`;
     let b = this.instB.get(key); if (!b) this.instB.set(key, (b = { root, f, sys, kind, items: [] }));
     const v = { id, kind, comp, root, f, sys, x, y, z, w, h, d, sc, batch: b, idx: b.items.length, pod: comp.pod, auto: K.auto, lift: K.lift ?? 1,
-      ring: Math.max(w, d) * 0.7, last: '', lc: -1, bc: -1, sy: 1, label: null, ...extra };
+      ring: Math.max(w, d) * 0.7, last: '', lc: -1, bc: -1, sy: 1, label: null, ...extra, sc };
+    if (turn) v.q = new THREE.Quaternion().setFromAxisAngle(UP, extra.ry);
     b.items.push(v); this.vis[id] = v; this.visList.push(v);
     return v;
   }
@@ -285,10 +290,23 @@ export class Twin {
   setInst(v) {
     const b = v.batch;
     const k = v.sy < 0.01 ? 0.001 : 1;   // 进入设备内部时原外壳整体隐去
-    _m.compose(_p.set(v.x, v.y, v.z), v.face < 0 ? Q_BACK : _qI, _s.set(k * v.sc[0], v.sy * v.sc[1], k * v.sc[2]));
+    _m.compose(_p.set(v.x, v.y, v.z), v.q || (v.face < 0 ? Q_BACK : _qI), _s.set(k * v.sc[0], v.sy * v.sc[1], k * v.sc[2]));
     b.body.setMatrixAt(v.idx, _m); b.led.setMatrixAt(v.idx, _m);
     for (const d of b.deco) d.setMatrixAt(v.idx, _m);
     b.dirtyM = true;
+  }
+
+  // 第 3 步新增的部件，仿真那边可能还没有：部件存在就画成可点的实例；不存在就只画同样的外形（不可点、不随状态变），悬停有说明
+  equipOpt(id, root, f, sys, kind, x, z, y = 0, extra = null, name = '', desc = '') {
+    if (this.sim.comps[id]) return this.equip(id, root, f, sys, kind, x, z, y, extra);
+    const K = KIND[kind], G = this.kindGeo(kind), parent = this.node(root, f, sys), turn = !!(extra && extra.ry);
+    const q = turn ? new THREE.Quaternion().setFromAxisAngle(UP, extra.ry) : extra && extra.face < 0 ? Q_BACK : _qI;
+    const put = (mat, geo) => { _m.compose(_p.set(x, y, z), q, _one); this.add(parent, mat, geo.clone()); };
+    put(((this.ghostMat ||= {})[K.color] ||= new THREE.MeshStandardMaterial({ color: K.color, roughness: K.rough ?? 0.6, metalness: K.metal ?? 0.25 })), G.body);
+    put(this.m.light, G.led);
+    for (const [geo, mat] of G.deco) put(mat, geo);
+    if (name) this.hint(parent, name, desc, x, y, z, K.size[turn ? 2 : 0], K.size[1], K.size[turn ? 0 : 2], root.bld ? root.bld.pods.find((p) => Math.abs(x - podLX(p)) <= PITCH / 2) || null : null);
+    return null;
   }
 
   flushInst() {
@@ -360,7 +378,7 @@ export class Twin {
     f.cum = [0];
     f.pts.forEach((p, i) => {
       const y = FLOOR_Y[p[3]] + p[1] + e * GAP * p[3];
-      f.P[i].set(p[0], y + (PLAN_Y + p[1] - y) * pl, p[2] + pl * PLAN_Z[p[3]]);
+      f.P[i].set(p[0], y + (PLAN_Y + p[1] - y) * pl, p[2] + pl * f.root.ps * PLAN_Z[p[3]]);
       if (i) f.cum.push(f.cum[i - 1] + f.P[i].distanceTo(f.P[i - 1]));
     });
     f.total = f.cum[f.cum.length - 1];
@@ -418,6 +436,14 @@ export class Twin {
   }
 
 
+  // “楼”这一级的标签（点击进入）。pod 布局每排一个，跟着这一排的屋面走；wuhu 布局整栋 1 号楼一个
+  buildBldTags() {
+    for (const B of WINGS) {
+      const go = () => { this.onUser(); this.building(B.id); };
+      this.bldTags[B.id] = WUHU ? this.tag(this.croot.g, 'bld-tag', '<b></b><span></span>', DC_X[0], 44, 0, go) : this.tag(this.roots[B.id].g, 'bld-tag', '<b></b><span></span>', 0, 40, 0, go);
+    }
+  }
+
   // ---------- 业务：平时不画框；业务异常、倒换或被选中时，才在超节点上罩一个任务框，倒换时飞向目标超节点 ----------
   buildBiz() {
     this.biz = new THREE.Group(); this.scene.add(this.biz); this.sys.business.push(this.biz);
@@ -459,13 +485,13 @@ export class Twin {
     const inside = e > 0.01;
     const fy = (f) => { const y = FLOOR_Y[f] + e * GAP * f; return y + (PLAN_Y - y) * pl; };
     for (const f in root.floors) {
-      const g = root.floors[f]; g.position.y = fy(+f); g.position.z = pl * PLAN_Z[f];
+      const g = root.floors[f]; g.position.y = fy(+f); g.position.z = pl * root.ps * PLAN_Z[f];
       if (root.bld && f < 3) g.visible = inside;
     }
     if (root.bld) root.dynWrap.visible = inside;
     for (const g of root.risers) {
       g.list.forEach(({ a, b, r }, i) => {
-        _a.set(a[0], fy(a[3]) + a[1], a[2] + pl * PLAN_Z[a[3]]); _b.set(b[0], fy(b[3]) + b[1], b[2] + pl * PLAN_Z[b[3]]);
+        _a.set(a[0], fy(a[3]) + a[1], a[2] + pl * root.ps * PLAN_Z[a[3]]); _b.set(b[0], fy(b[3]) + b[1], b[2] + pl * root.ps * PLAN_Z[b[3]]);
         const len = _a.distanceTo(_b);
         _q.setFromUnitVectors(UP, _v.subVectors(_b, _a).normalize());
         _m.compose(_p.addVectors(_a, _b).multiplyScalar(0.5), len > 1e-4 ? _q : _qI, _s.set(r, Math.max(len, 1e-4), r)); g.mesh.setMatrixAt(i, _m);
@@ -479,10 +505,10 @@ export class Twin {
       for (const mt of [...Object.values(root.sm), root.signMat]) { mt.transparent = op < 1; mt.opacity = op; mt.depthWrite = op > 0.5; }
       // 俯视时相邻超节点靠得近：标签向两侧错开，避免互相压住
       for (const p of root.bld.pods) for (const sn of this.sim.pods[p].sns) { const t = this.snTags[sn.id]; if (t) t.o.position.z = t.cz + Math.sign(t.cz) * 3.4 * pl; }
-      for (const tg of root.floorTags) { tg.o.position.set(-B_HALF - 9, fy(tg.f) + 2.4 * (1 - pl), HALF_D * (1 - pl) + pl * PLAN_Z[tg.f]); tg.show = e > 0.6; if (!tg.show) tg.o.visible = false; }
-      this.bldTags[root.id].o.position.y = FLOOR_Y[3] + e * GAP * 3 + 14;
+      for (const tg of root.floorTags) { tg.o.position.set(-B_HALF - 9, fy(tg.f) + 2.4 * (1 - pl), HALF_D * (1 - pl) + pl * root.ps * PLAN_Z[tg.f]); tg.show = e > 0.6; if (!tg.show) tg.o.visible = false; }
+      if (!WUHU) this.bldTags[root.id].o.position.y = FLOOR_Y[3] + e * GAP * 3 + 14;
       const bh = FLOOR_Y[3] + e * GAP * 3 + 7;
-      root.back.visible = e > 0.05 && pl < 0.98; root.back.scale.y = bh; root.back.position.y = bh / 2; root.back.material.opacity = Math.min(0.97, e * 1.4) * (1 - pl);
+      root.back.visible = e > 0.05 && pl < 0.98 && root.backOn; root.back.scale.y = bh; root.back.position.y = bh / 2; root.back.material.opacity = Math.min(0.97, e * 1.4) * (1 - pl);
       root.planBack.visible = pl > 0.01; root.planBack.material.opacity = Math.min(1, pl * 1.2);
     }
     this.renderer.shadowMap.needsUpdate = true;
@@ -502,7 +528,7 @@ export class Twin {
         if (pt) return { part: pt.object.userData.part };
       }
       const hit = ray.intersectObjects(this.pickables.filter((o) => this.isVisible(o)), false)[0];
-      const ph = ray.intersectObjects(this.podHits.filter((o) => !!o.userData.plan === o.userData.root.pl > 0.5), false)[0], hp = ph && ph.object.userData.pod;
+      const ph = ray.intersectObjects(this.podHits.filter((o) => !!o.userData.plan === o.userData.root.pl > 0.5 && o.userData.root.g.visible), false)[0], hp = ph && ph.object.userData.pod;
       const sh = ray.intersectObjects(this.siteHits.filter((o) => this.isVisible(o)), false)[0];
       let v = null;
       if (hit) {
@@ -582,22 +608,24 @@ export class Twin {
     const sim = this.sim, num = (n) => n.toLocaleString('en-US'), mw = (kw) => (kw / 1000).toFixed(1);
     let title = '', sub = '', hint = '', box = false;
     if (a.act === 'bld') {
-      const B = BUILDINGS.find((b) => b.id === a.bld), R = this.roots[a.bld];
+      const B = WINGS.find((b) => b.id === a.bld), R = this.roots[B.roots[0]];
       title = B.name; hint = '点击进入';
-      sub = `${B.pods.length} 个 POD · ${num(B.pods.length * SN_PER_POD * RACKS_PER_SN * NPU_PER_RACK)} 张 NPU 卡 · ${mw(B.pods.reduce((s, p) => s + sim.pods[p].power, 0))} MW`;
-      this.hovBox.box.setFromCenterAndSize(this.world(R, 0, 13.4, 0, 0, 0, _a), _s.set(B_HALF * 2 + 15, 27, 26)); box = true;
+      sub = `${B.pods.length} 个 ${ZONE_WORD} · ${num(B.pods.length * SN_PER_POD * RACKS_PER_SN * NPU_PER_RACK)} 张 NPU 卡 · ${mw(B.pods.reduce((s, p) => s + sim.pods[p].power, 0))} MW`;
+      if (WUHU) this.hovBox.box.setFromCenterAndSize(_a.set(0, 13.8, 0), _s.set(136, 27, 134));   // 整栋 1 号楼
+      else this.hovBox.box.setFromCenterAndSize(this.world(R, 0, 13.4, 0, 0, 0, _a), _s.set(B_HALF * 2 + 15, 27, 26));
+      box = true;
     } else if (a.act === 'pod') {
-      const pod = sim.pods[a.pod], R = this.roots[bldOf(a.pod)], top = FLOOR_Y[3] + R.e * GAP * 3 + 5.5;
+      const pod = sim.pods[a.pod], R = this.rootOf(a.pod), top = FLOOR_Y[3] + R.e * GAP * 3 + 5.5;
       title = pod.name; hint = '点击进入';
       sub = `${SN_PER_POD} 个超节点 · ${num(SN_PER_POD * RACKS_PER_SN * NPU_PER_RACK)} 张 NPU 卡 · ${mw(pod.power)} MW`;
-      if (R.pl > 0.5) this.hovBox.box.setFromCenterAndSize(this.local(R, podLX(a.pod), PLAN_Y + 2.5, PLAN_MID, _a), _s.set(PITCH - 0.5, 6, 4 * PLAN_PITCH - 3));
-      else this.hovBox.box.setFromCenterAndSize(this.world(R, podLX(a.pod), top / 2 - FLOOR_Y[0], 0, 0, 0, _a), _s.set(PITCH - 0.5, top, 24.8));
+      if (R.pl > 0.5) this.hovBox.box.setFromCenterAndSize(this.local(R, podLX(a.pod), PLAN_Y + 2.5, R.ps * PLAN_MID, _a), _s.set(PITCH - 0.5, 6, 4 * PLAN_PITCH - 3));
+      else this.hovBox.box.setFromCenterAndSize(this.world(R, podLX(a.pod), top / 2 - FLOOR_Y[0], 0, 0, 0, _a), _s.set(PITCH - 0.5, top, 2 * HALF_D + 0.8));
       box = true;
     } else if (a.act === 'sn') {
-      const sn = sim.sns[a.sn], R = this.roots[bldOf(sn.pod)], j = sim.jobs.find((x) => x.sn === a.sn), [cx, cz] = SN_POS[sn.k];
+      const sn = sim.sns[a.sn], R = this.rootOf(sn.pod), j = sim.jobs.find((x) => x.sn === a.sn), [cx, cz] = snLocal(sn.pod, sn.k);
       title = sn.name; hint = '点击进入';
       sub = `${j ? j.name : '热备'} · ${RACKS_PER_SN} 计算柜 + ${ICS_PER_SN} 互联柜 · ${num(RACKS_PER_SN * NPU_PER_RACK)} 张 NPU 卡`;
-      this.hovBox.box.setFromCenterAndSize(this.world(R, podLX(sn.pod) + cx, 1.5, cz, 1, R.e, _a), _s.set(9.1, 3.1, 5.1)); box = true;
+      this.hovBox.box.setFromCenterAndSize(this.world(R, cx, 1.5, cz, 1, R.e, _a), _s.set(WUHU ? 7.3 : 9.1, 3.1, 5.1)); box = true;
     } else if (a.act === 'open' || a.act === 'sel') {
       const v = a.v;
       title = v.comp.name; sub = this.metricOf(v.comp);
@@ -662,8 +690,22 @@ export class Twin {
     this.labelAcc = 1; this.labelRenderer.domElement.dataset.lv = this.view.level; this.setHover(null); this.onView(this.view);
   }
 
-  // 进到中排时，挡在前面的南排整排隐去
-  setActive(b) { if (this.coreG) this.coreG.visible = !b; if (this.roots['1']) this.roots['1'].g.visible = b !== '2'; for (const B of BUILDINGS) { const R = this.roots[B.id]; R.eT = B.id === b ? 1 : 0; R.plT = this.top && B.id === b ? 1 : 0; } }
+  rootOf(p) { return this.roots[rootIdOf(p)]; }
+
+  // 剖开哪几个体块（ids = 体块编号，可以是一个或一组；空 = 都合上，看外观）。
+  // 进到后面的体块里看时，挡在它前面的那个体块整个隐去（pod 布局：看中排时隐去南排；wuhu 布局：看北边象限时隐去它南边的那个）。
+  // 同时剖开几个体块（wuhu 的整栋楼视图）时，南边两个象限不立背板，否则挡住北边两个
+  setActive(ids) {
+    ids = ids ? [].concat(ids) : [];
+    if (this.coreG) this.coreG.visible = !ids.length;
+    for (const B of BUILDINGS) {
+      const R = this.roots[B.id], on = ids.includes(B.id);
+      R.eT = on ? 1 : 0; R.plT = this.top && on ? 1 : 0;
+      R.g.visible = on || !(B.hideFor || []).some((x) => ids.includes(x));
+      R.backOn = !(ids.length > 1 && B.front);
+      R.back.visible = R.e > 0.05 && R.pl < 0.98 && R.backOn;
+    }
+  }
 
   // 楼内局部坐标 → 世界坐标（不含楼层偏移）
   local(root, x, y, z, out = new THREE.Vector3()) { return out.set(root.x + x * root.cos + z * root.sin, y, root.z - x * root.sin + z * root.cos); }
@@ -696,29 +738,33 @@ export class Twin {
   // 一排的全景（4 个 POD）：透视时是剖面，俯视时是四层平面
   building(b) {
     b = b || this.view.bld || '1';
-    const R = this.roots[b];
-    this.closeCabinet(); this.setActive(b);
-    if (this.top) this.go(this.local(R, 0, PLAN_Y, PLAN_MID), Math.min(900, this.fit(B_HALF * 2 + 30, 4 * PLAN_PITCH + 10)), this.dirOf(R, DIR_TOP));
+    const B = WINGS.find((x) => x.id === b), R = this.roots[B.roots[0]];
+    this.closeCabinet(); this.setActive(B.roots);
+    if (WUHU) {
+      // 整栋 1 号楼：四个象限一起剖开，镜头抬高，北边两个象限从南边两个的上方露出来。俯视时南北象限的楼层各往外排开
+      if (this.top) this.go(new THREE.Vector3(DC_X[0], PLAN_Y, 0), Math.min(1100, this.fit(2 * (52 + 3.5 * PLAN_PITCH) + 16, 150)), DIR_TOP_SIDE);
+      else this.go(new THREE.Vector3(DC_X[0], 20, -6), Math.min(1000, this.fit(158, 150)), DIR_BLD);
+    } else if (this.top) this.go(this.local(R, 0, PLAN_Y, PLAN_MID), Math.min(900, this.fit(B_HALF * 2 + 30, 4 * PLAN_PITCH + 10)), this.dirOf(R, DIR_TOP));
     else this.go(this.world(R, 0, 22, 0, 0, 0), Math.min(880, this.fit(B_HALF * 2 + 32, 84)), this.dirOf(R, DIR_IN));
     this.setView({ level: 'building', bld: b, pod: null, sn: null, rack: null });
   }
 
   // 进入某个 POD；shift=true 时视野向楼中部偏半个开间，便于同时看到相邻 POD 的热备超节点
   focusPod(p, shift = false) {
-    const b = bldOf(p), R = this.roots[b], px = podLX(p);
-    this.closeCabinet(); this.setActive(b);
+    const b = bldOf(p), R = this.rootOf(p), px = podLX(p);
+    this.closeCabinet(); this.setActive(R.id);
     // 俯视：镜头转 90°，四个楼层从左到右排开（1F 冷源 → 2F IT → 3F 供电 → 屋面），正好铺满横向画面
-    if (this.top) this.go(this.local(R, px, PLAN_Y, PLAN_MID), this.fit(4 * PLAN_PITCH + 8, PITCH + 4), this.dirOf(R, DIR_TOP_SIDE));
-    else this.go(this.world(R, px + (shift ? -Math.sign(px) * PITCH * 0.5 : 0), 24, 1, 0, 0), this.fit(shift ? 76 : 58, 66), this.dirOf(R, DIR_IN));
+    if (this.top) this.go(this.local(R, px, PLAN_Y, R.ps * PLAN_MID), this.fit(4 * PLAN_PITCH + 8, PITCH + 4), this.dirOf(R, R.ps > 0 ? DIR_TOP_SIDE : DIR_TOP_SIDE2));
+    else this.go(this.world(R, px + (shift && !WUHU ? -Math.sign(px) * PITCH * 0.5 : 0), 24, 1, 0, 0), this.fit(shift && !WUHU ? 76 : PITCH + 28, WUHU ? 76 : 66), this.dirOf(R, WUHU ? DIR_QUAD : DIR_IN));
     this.setView({ level: 'pod', bld: b, pod: p, sn: null, rack: null });
   }
 
   // 进入某个超节点（20 个机柜 + CDU）
   focusSn(id) {
-    const sn = this.sim.sns[id], b = bldOf(sn.pod), R = this.roots[b], [cx, cz] = SN_POS[sn.k];
-    this.closeCabinet(); this.setActive(b);
-    if (this.top) this.go(this.wT(R, podLX(sn.pod) + cx + Math.sign(cx) * 1.6, 1.2, cz, 1), this.fit(15.5, 9.4), this.dirOf(R, DIR_TOP), 2.2);
-    else this.go(this.wT(R, podLX(sn.pod) + cx + Math.sign(cx) * 1.2, 1.2, cz, 1), this.fit(17.5, 11.5), this.dirOf(R, DIR_SN), 2.2);
+    const sn = this.sim.sns[id], b = bldOf(sn.pod), R = this.rootOf(sn.pod), [cx, cz] = snLocal(sn.pod, sn.k), side = snSide(sn.pod, sn.k);
+    this.closeCabinet(); this.setActive(R.id);
+    if (this.top) this.go(this.wT(R, cx + side * 1.6, 1.2, cz, 1), this.fit(15.5, 9.4), this.dirOf(R, DIR_TOP), 2.2);
+    else this.go(this.wT(R, cx + side * 1.2, 1.2, cz, 1), this.fit(17.5, 11.5), this.dirOf(R, DIR_SN), 2.2);
     this.setView({ level: 'sn', bld: b, pod: sn.pod, sn: id, rack: null });
   }
 
@@ -729,13 +775,13 @@ export class Twin {
     if (this.top) { this.top = false; this.onTop(false); }
     this.setActive(R.id); this.selected = id; this.onSelect(id);
     let target, dist, dir;
-    if (k === 'cdu') { target = this.wT(R, v.x, 1.25, v.z, 1); dist = 7.2; dir = new THREE.Vector3(0.5 * v.side, 0.32, 0.8); }
+    if (k === 'cdu') { target = this.wT(R, v.x, 1.25, v.z, v.f); dist = 7.2; dir = new THREE.Vector3(0.5 * v.side * (v.f === 0 ? -1 : 1), 0.32, 0.8); }   // 图纸布局的 TMU 在 1F，外侧紧挨着柱子，从里侧看
     else if (k === 'sto') { target = this.wT(R, v.x, 1.32, v.z, 1); dist = 5.6; dir = new THREE.Vector3(0.42, 0.3, 0.86); }
-    else if (k === 'ups') { target = this.wT(R, v.x, 1.4, v.z, 2); dist = Math.max(11, this.fit(12.5, 5)); dir = new THREE.Vector3(0.28 * Math.sign(v.x - podLX(v.pod)), 0.42, 0.92); }   // 一个超节点的 A、B 两排 UPS 前后挨着，镜头抬高一点，不被前排挡住
+    else if (k === 'ups') { target = this.wT(R, v.x, 1.4, v.z, 2); dist = Math.max(11 * v.sc[0], this.fit(12.5 * v.sc[0], 5)); dir = new THREE.Vector3(0.28 * Math.sign(v.x - podLX(v.pod)), 0.42, 0.92); }   // 一个超节点的 A、B 两排 UPS 前后挨着，镜头抬高一点，不被前排挡住
     else { target = this.wT(R, v.x, 1.32, v.z, 1); dist = 6.3; dir = new THREE.Vector3(0.44 * v.face, 0.3, 0.85 * v.face); }
     this.cab.exit = dist * 2.6;
     this.go(target, dist, this.dirOf(R, dir.normalize()), 2.8);
-    this.setView({ level: 'rack', bld: R.id, pod: v.pod, sn: k === 'ups' ? null : v.sn || v.comp.sn || null, rack: id, node: null });   // UPS 在 3F 电力室，返回时回到 POD，不回 2F 的超节点
+    this.setView({ level: 'rack', bld: bldOf(v.pod), pod: v.pod, sn: k === 'ups' || v.f !== 1 ? null : v.sn || v.comp.sn || null, rack: id, node: null });   // UPS 在 3F 电力室，返回时回到 POD，不回 2F 的超节点
   }
 
   // 返回上一级（节点被抽出时先推回）
@@ -747,7 +793,9 @@ export class Twin {
 
   // 把几个超节点一起放进画面（业务倒换时：源和目标）；已经都在画面里就不动。俯视模式下不自动移动镜头
   frameSns(ids) {
-    const sns = ids.map((id) => this.sim.sns[id]), b = bldOf(sns[0].pod), R = this.roots[b];
+    const sns = ids.map((id) => this.sim.sns[id]), b = bldOf(sns[0].pod), R = this.rootOf(sns[0].pod);
+    // 图纸布局下源和目标不在同一个象限：看整栋楼
+    if (sns.some((s) => this.rootOf(s.pod) !== R)) { if (!(this.view.level === 'building' && this.view.bld === b)) this.building(b); return; }
     // 俯视：同一个 POD 就看这个 POD 的平面，跨 POD 看整栋楼的平面
     if (this.top) {
       const same = sns.every((s) => s.pod === sns[0].pod);
@@ -755,9 +803,9 @@ export class Twin {
       return;
     }
     // 透视：镜头压到 IT 机房这一层，只框住这几个超节点，源和目标各占画面一侧
-    const here = sns.filter((s) => bldOf(s.pod) === b), xs = here.map((s) => podLX(s.pod) + SN_POS[s.k][0]), zs = here.map((s) => SN_POS[s.k][1]);
+    const here = sns, xs = here.map((s) => snLocal(s.pod, s.k)[0]), zs = here.map((s) => snLocal(s.pod, s.k)[1]);
     const lo = Math.min(...xs), hi = Math.max(...xs), mid = (lo + hi) / 2, zmid = (Math.min(...zs) + Math.max(...zs)) / 2, dist = this.fit(hi - lo + 36, 22);
-    this.closeCabinet(); this.setActive(b);
+    this.closeCabinet(); this.setActive(R.id);
     this.go(this.wT(R, mid, 1.6, zmid, 1), dist, this.dirOf(R, DIR_SN), 2.4);
     const pods = [...new Set(sns.map((s) => s.pod))];
     this.setView({ level: pods.length > 3 ? 'building' : 'pod', bld: b, pod: pods.length > 3 ? null : sns[0].pod, sn: null, rack: null });
@@ -783,13 +831,14 @@ export class Twin {
       return;
     }
     // 变压器、UPS、电池柜现在也挂在超节点下面（comp.sn），但设备在 3F / 屋面（下一代的侧柜在 2F 超节点旁），镜头去设备所在的位置
+    // TMU 在图纸布局下在 1F 的平台上，同样去设备所在的位置
     const sn = v.sn || v.comp.sn;
-    if (sn && !(v.comp.layer === 'power' && v.f !== 1)) { this.focusSn(sn); return; }
+    if (sn && v.f === 1) { this.focusSn(sn); return; }
     if (this.top) { this.focusPod(v.pod); return; }   // 俯视：POD 四层平面里能同时看到这台设备和它的上下游
     const R = v.root;
     this.closeCabinet(); this.setActive(R.id);
     this.go(this.wT(R, v.x, v.h / 2, v.z, v.f), 52, this.dirOf(R, DIR_IN));
-    this.setView({ level: 'pod', bld: R.id, pod: v.pod, sn: null, rack: null });
+    this.setView({ level: 'pod', bld: bldOf(v.pod), pod: v.pod, sn: null, rack: null });
   }
 
   resize() {
@@ -913,7 +962,7 @@ export class Twin {
     else if (lv === 'sn' && dist > 75) this.setView({ level: 'pod', sn: null });
     else if (lv === 'pod' && dist > 250) this.setView({ level: 'building', pod: null });
     else if (lv === 'pod') {
-      const R = this.roots[vw.bld], t = this.controls.target;
+      const R = this.rootOf(vw.pod), t = this.controls.target;
       const lx = (t.x - R.x) * R.cos - (t.z - R.z) * R.sin;
       if (Math.abs(lx - podLX(vw.pod)) > PITCH * 0.75) {
         const i = Math.max(0, Math.min(NPB - 1, Math.round(lx / PITCH + (NPB - 1) / 2)));
@@ -971,7 +1020,7 @@ export class Twin {
         if (st !== v.last) { v.last = st; if (v.el) v.el.dataset.st = st; this.labelAcc = 1; }
         if (b.psu) {
           // 0 = 失电，1 = 正常分担，2 = 独自带全部负载
-          const us = this.sim.sns[v.comp.sn].upss, a = us[0].feedOK, bb = us[1].feedOK, on = v.comp.powered && !v.comp.fault;
+          const sO = this.sim.sns[v.comp.sn], us = sO.upss, bw = sO.bws, a = us[0].feedOK && !(bw && bw.A && bw.A.fault), bb = us[1].feedOK && !(bw && bw.B && bw.B.fault), on = v.comp.powered && !v.comp.fault;
           const pk = (on && a ? (bb ? 1 : 2) : 0) * 3 + (on && bb ? (a ? 1 : 2) : 0);
           if (pk !== v.pk) { v.pk = pk; b.psu[0].setColorAt(v.idx, _c.setHex(PSU_COL[0][(pk / 3) | 0])); b.psu[1].setColorAt(v.idx, _c.setHex(PSU_COL[1][pk % 3])); psuDirty = true; }
         }
@@ -1009,10 +1058,10 @@ export class Twin {
       ring.visible = true;
     } else ring.visible = false;
     [this.story && this.story.from, this.story && this.story.to].forEach((id, i) => {
-      const box = this.storyBox[i], fill = this.storyFill[i], tag = this.storyTags[i], sn = id && sim.sns[id], R = sn && this.roots[bldOf(sn.pod)];
+      const box = this.storyBox[i], fill = this.storyFill[i], tag = this.storyTags[i], sn = id && sim.sns[id], R = sn && this.rootOf(sn.pod);
       if (!sn || R.e < 0.5) { box.visible = fill.visible = false; tag.o.visible = false; return; }
-      const [cx, cz] = SN_POS[sn.k];
-      box.box.setFromCenterAndSize(this.world(R, podLX(sn.pod) + cx, 1.5, cz, 1, R.e, _a), _s.set(7.1, CAB_H + 0.7, 4.5)); box.visible = true;
+      const [cx, cz] = snLocal(sn.pod, sn.k);
+      box.box.setFromCenterAndSize(this.world(R, cx, 1.5, cz, 1, R.e, _a), _s.set(7.1, CAB_H + 0.7, 4.5)); box.visible = true;
       fill.position.copy(_a); fill.rotation.y = R.rot || 0; fill.visible = true;
       fill.material.opacity = i === 1 && takeSn.has(sn.id) ? 0.1 + 0.06 * Math.sin(T * 5) : 0.09;
       tag.o.position.set(_a.x, _a.y + 3.0, _a.z);
@@ -1056,7 +1105,7 @@ export class Twin {
         const key = sunk ? -2 : over ? -1 : Math.round(k * 300) + (g.u.feedOK ? 0 : 1000);
         if (key === g.key && !over) return;
         g.key = key; dirty = true;
-        const len = sunk ? 0 : 8.6 * Math.max(0.003, Math.min(1, k / 1.5)), x0 = g.x - 4.3 + len / 2;
+        const gs = g.v.sc[0], len = sunk ? 0 : 8.6 * gs * Math.max(0.003, Math.min(1, k / 1.5)), x0 = g.x - 4.3 * gs + len / 2;
         _m.compose(_p.set(x0, 2.82, g.z), _qI, _s.set(len, 0.03, 0.44)); mesh.setMatrixAt(i * 2, _m);
         _m.compose(_p.set(x0, 2.37, g.z + 0.94), _qI, _s.set(len, 0.15, 0.02)); mesh.setMatrixAt(i * 2 + 1, _m);
         if (over) _c.setHex(0xe5383b).multiplyScalar(0.7 + 0.3 * Math.sin(T * 10) ** 2); else _c.setHex(k > 0.8 ? 0xf5a020 : 0x35c46a);
@@ -1102,8 +1151,8 @@ export class Twin {
     const sim = this.sim, ease = 1 - Math.exp(-dt * 1.6);
     if (this._rc !== sim.resetCount) { this._rc = sim.resetCount; for (const id in this.tokens) this.tokens[id].init = false; }
     for (const j of sim.jobs) {
-      const tk = this.tokens[j.id], sn = sim.sns[j.sn], R = this.roots[bldOf(sn.pod)], [cx, cz] = SN_POS[sn.k];
-      this.world(R, podLX(sn.pod) + cx, 1.75, cz, 1, R.e, _v);
+      const tk = this.tokens[j.id], sn = sim.sns[j.sn], R = this.rootOf(sn.pod), [cx, cz] = snLocal(sn.pod, sn.k);
+      this.world(R, cx, 1.75, cz, 1, R.e, _v);
       const p = tk.g.position;
       if (!tk.init) { p.copy(_v); tk.init = true; }
       const dx = _v.x - p.x, dz = _v.z - p.z, far = Math.hypot(dx, dz);
@@ -1112,7 +1161,7 @@ export class Twin {
       const inHere = this.view.level === 'rack' && j.sn === this.view.sn;   // 已在这个超节点的设备内部：不再罩任务框，避免挡视线
       tk.g.visible = R.e > 0.3 && !inHere && (j.status !== 'ok' || moving || sel || (this.story && this.story.id === j.id));
       tk.card.visible = tk.g.visible && (j.state !== 'running' || moving || sel) && !(this.story && this.story.job === j.id && this.story.from);   // 故障过程在讲这个业务的倒换时，用源 / 目标两块标牌代替
-      tk.card.position.y = 3.4 + (sn.k > 2 ? 2.6 : 0); tk.card.position.z = Math.sign(cz) * 3.4 * R.pl * R.cos;
+      tk.card.position.y = 3.4 + snRaise(sn.k); tk.card.position.z = Math.sign(cz) * 3.4 * R.pl * R.cos;
       const col = STATUS_COLOR[j.status];
       tk.mat.color.setHex(col); tk.lmat.color.setHex(col);
       tk.mat.opacity = j.status === 'fault' ? 0.25 + 0.2 * Math.sin(T * 9) : j.status === 'active' ? 0.22 + 0.12 * Math.sin(T * 6) : 0.04;   // 降级运行时只留边框，不给机柜罩上一层颜色
@@ -1128,8 +1177,8 @@ export class Twin {
       else if (j.state === 'migrating' && j.from && j.from !== j.sn) links.push([j.from, j.sn, 1]);
     }
     const end = (id, out) => {
-      const sn = sim.sns[id], R = this.roots[bldOf(sn.pod)], [cx, cz] = SN_POS[sn.k];
-      this.world(R, podLX(sn.pod) + cx, 3.3, cz, 1, R.e, out);
+      const sn = sim.sns[id], R = this.rootOf(sn.pod), [cx, cz] = snLocal(sn.pod, sn.k);
+      this.world(R, cx, 3.3, cz, 1, R.e, out);
       if (R.e < 0.5) out.y = 30;   // 楼体未剖开时，连线画在屋面上方
       return out;
     };
@@ -1198,9 +1247,21 @@ export class Twin {
   metricOf(comp) {
     const c = this.sim.comps, st = comp.status;
     switch (comp.type) {
-      case 'ups': return comp.mode === 'fault' ? '故障隔离 0V' : comp.mode === 'dead' ? '输出中断' : `${comp.volt.toFixed(0)}V · 负载 ${Math.round((comp.load / UPS_CAP) * 100)}%${comp.mode === 'battery' ? (this.sim.gen === 'gen2' ? ' · BBU 放电' : ' · 电池放电') : comp.mode === 'bypass' ? ' · 旁路供电' : comp.mode === 'unstable' ? ' · 电压波动' : ''}`;
-      case 'bat': { const u = c[comp.ups]; return `SOC ${Math.round(u.soc * 100)}%${u.mode === 'battery' ? ' · 放电' : u.soc < 0.995 ? ' · 回充' : ''}`; }
-      case 'gen': case 'chiller': case 'tower': return MODE_SHORT[comp.mode];
+      case 'ups': if (comp.modsOut > 0 && comp.mode === 'online') return `${comp.volt.toFixed(0)}V · 负载 ${Math.round((comp.load / UPS_CAP) * 100)}% · ${comp.modsOut} 台模块退出`;
+        return comp.mode === 'fault' ? '故障隔离 0V' : comp.mode === 'dead' ? '输出中断' : `${comp.volt.toFixed(0)}V · 负载 ${Math.round((comp.load / UPS_CAP) * 100)}%${comp.mode === 'battery' ? (this.sim.gen === 'gen2' ? ' · BBU 放电' : ' · 电池放电') : comp.mode === 'bypass' ? ' · 旁路供电' : comp.mode === 'unstable' ? ' · 电压波动' : ''}`;
+      case 'bat': { const u = c[comp.ups]; return `SOC ${Math.round(u.soc * 100)}%${u.mode === 'battery' ? ' · 放电' : u.soc < 0.995 ? ' · 回充' : ''}${comp.cabsOut > 0 ? ` · ${comp.cabsOut} 个柜故障` : ''}`; }
+      case 'gen': return `${MODE_SHORT[comp.mode] || ''}${comp.setsOut > 0 ? ` · ${comp.setsOut} 台起机失败` : ''}`;
+      case 'chiller': case 'tower': return MODE_SHORT[comp.mode];
+      // —— 第 3 步新增的部件：字段按规格读，读不到按正常显示 ——
+      case 'mvf': return comp.fault ? '进线回路故障' : comp.live === false ? '失电' : '带电';
+      case 'mvb': return comp.fault ? '母线段故障' : comp.live === false ? '失电' : '带电';
+      case 'mvt': return comp.fault ? '拒动' : comp.closed ? '合闸（一侧进线失电，自投）' : '分闸（平时分列运行）';
+      case 'lvt': return comp.fault ? '拒动' : comp.closed ? '合闸（由另一台变压器带两侧）' : '分闸（电气联锁）';
+      case 'bw': { const u = c[`ups_${comp.pod}_${String(comp.sn).split('-')[1]}_${comp.side}`]; return comp.fault ? '故障，这一路到机柜的电断了' : u && !u.feedOK ? '失电' : '带电'; }
+      case 'genbus': return comp.fault ? '故障：这一组并不上' : '正常';
+      case 'cups': { const md = { online: '市电供电', battery: '电池放电', bypass: '旁路', fault: '故障', dead: '输出中断', unstable: '输出不稳' }[comp.mode] || (comp.fault ? '故障' : '正常'); return `${md}${comp.soc != null ? ` · SOC ${Math.round(comp.soc * 100)}%` : ''}`; }
+      case 'fw': { const t = this.sim.pods[comp.pod] && this.sim.pods[comp.pod].tair; return `${comp.fault ? '故障停机' : MODE_SHORT[comp.mode] || '运行'}${t != null ? ` · 机房送风 ${t.toFixed(1)}°C` : ''}`; }
+      case 'water': { const lv = comp.level ?? comp.soc ?? comp.tank; return `${comp.fault ? '补水中断，靠蓄水池' : '市政补水正常'}${lv != null ? ` · 蓄水 ${Math.round(lv * 100)}%` : ''}`; }
       case 'mv': return { utility: '市电供电', gen: '柴发供电', none: '失电' }[comp.source];
       case 'tx': return comp.fault ? '故障跳闸' : comp.live ? '带电' : '失电';
       case 'utility': return comp.fault ? '失压' : '正常供电';
@@ -1209,7 +1270,8 @@ export class Twin {
       case 'ic': return comp.fault ? '离线' : comp.powered ? '在线' : '失电';
       case 'sto': { const p = this.sim.pods[comp.pod]; return comp.fault ? '离线' : { ok: '在线', degraded: '降级运行 · 重构中', down: '不可用' }[p.stoState]; }
       case 'mgmt': { const p = this.sim.pods[comp.pod]; return comp.fault ? '离线' : p.mgmts[p.mgmtAct] === comp ? '主用' : '备用'; }
-      case 'pump': return comp.fault ? '故障停转' : `转速 ${Math.round(comp.speed * 200)}%`;
+      case 'pump': { const four = this.sim.sns[comp.sn] && this.sim.sns[comp.sn].pumps.length > 2;   // 当前一代：一个超节点 4 台 TMU，3 用 1 备（假设）
+        return comp.fault ? '故障停转' : four ? `${comp.speed > 0.01 ? '运行' : '备用'}${comp.boosted ? ' · 升速接住' : ''}` : `转速 ${Math.round(comp.speed * 200)}%`; }
     }
     return '';
   }
@@ -1221,6 +1283,8 @@ export class Twin {
     const g2 = sim.gen === 'gen2', nSn = pod.sns.length, dead = pod.sns.filter((s) => s.feeds === 0).length, single = pod.sns.filter((s) => s.feeds === 1).length, capped = pod.sns.filter((s) => s.capFreq < 0.98).length;
     if (dead === nSn) { const q = sim.jobs.filter((j) => j.state === 'down' && sim.sns[j.sn].pod === pod.id).length; return q ? `失电 · ${q} 个批处理排队` : '失电'; }
     if (dead) t.push(`${dead} 个超节点失电`);
+    if (pod.cups && (pod.cups.fault || pod.cups.mode === 'battery')) t.push(pod.cups.fault ? '冷源 UPS 故障' : '冷源 UPS 放电');
+    if (pod.tair > 27) t.push(`送风 ${pod.tair.toFixed(1)}°C`);
     if (single) t.push(single === nSn ? '单路供电' : `${single} 个超节点单路供电`);
     if (pod.upss.some((u) => u.mode === 'battery')) t.push(g2 ? 'BBU 放电' : '电池放电');
     if (capped) t.push(capped === nSn ? `功率封顶 ${pctS(pod.capFreq)}` : `${capped} 个超节点功率封顶 ${pctS(pod.capFreq)}`);
@@ -1269,6 +1333,8 @@ export class Twin {
         else show = false;   // 其余降级 / 动作中的设备不再单独标字：靠颜色、光环和悬停提示
       }
       if (show && inside && (inside.v === v || inside.hide.includes(v))) show = false;      // 已经在它内部了
+      // 图纸布局看整栋楼时四个象限一起剖开，设备太多：只标故障和选中的，“接管”的不逐台标（象限的标签上有汇总）
+      if (show && WUHU && lv === 'building' && st !== 'fault' && v.id !== this.selected) show = false;
       if (!show) { if (v.label) v.label.visible = false; continue; }
       this.labelOf(v).visible = true;
       // 标注尽量短：故障只写"故障"，接管只写接管后的关键数；完整读数在选中或悬停时才给
@@ -1281,8 +1347,8 @@ export class Twin {
     for (const g of this.groupTags) g.o.visible = lv === 'campus';
     if (this.g2Tags) for (const g of this.g2Tags) g.o.visible = lv === 'campus' && vw.zone !== 'park';
     this.group1Tag.o.visible = lv === 'campus' && vw.zone === 'park';
-    for (const B of BUILDINGS) {
-      const R = this.roots[B.id], tg = this.bldTags[B.id], mine = vw.bld === B.id, open = R.e > 0.5;
+    for (const B of WINGS) {
+      const tg = this.bldTags[B.id], mine = vw.bld === B.id;
       const txt = {}, bad = [];
       let worst = 'ok';
       for (const p of B.pods) {
@@ -1291,11 +1357,11 @@ export class Twin {
       }
       const many = bad.length > 3;   // 园区级故障会让所有 POD 同时告警：合并到楼的标签上
       for (const p of B.pods) {
-        const pod = sim.pods[p], t = this.podTags[p];
+        const pod = sim.pods[p], t = this.podTags[p], open = this.rootOf(p).e > 0.5;
         const show = lv === 'campus' ? !!txt[p] && !many : lv === 'building' ? mine : lv === 'pod' ? mine && p !== vw.pod && !!txt[p] : false;
         t.o.visible = show;
         const allCap = pod.sns.every((s) => s.capFreq < 0.98);   // 供电按超节点分：4 个超节点都失电 / 都封顶才用 POD 这一条标注
-        const nt = this.podNotes[p], ntxt = pod.feedsMax === 0 ? 'POD 的 4 个超节点全部失电' : allCap ? `功率封顶 · NPU 降频至 ${pctS(pod.capFreq)}` : '';
+        const nt = this.podNotes[p], ntxt = pod.feedsMax === 0 ? `${ZONE_WORD} 的 ${pod.sns.length} 个超节点全部失电` : allCap ? `功率封顶 · NPU 降频至 ${pctS(pod.capFreq)}` : '';
         nt.o.visible = mine && open && (lv === 'pod' || lv === 'sn') && p === vw.pod && !!ntxt;
         if (nt.o.visible) { nt.el.firstChild.textContent = ntxt; nt.el.dataset.st = pod.feedsMax === 0 ? 'fault' : 'warn'; }
         if (show) { t.el.firstChild.textContent = pod.name; t.el.lastChild.textContent = txt[p] || ''; t.el.dataset.st = pod.health; }
@@ -1312,9 +1378,13 @@ export class Twin {
       }
       tg.o.visible = lv === 'campus' && vw.zone !== 'park';
       tg.el.firstChild.textContent = B.name;
-      tg.el.lastChild.textContent = many ? `${bad.length} 个 POD ${bad.every((p) => txt[p] === txt[bad[0]]) ? txt[bad[0]] : txt[bad[0]].split(' · ')[0]}` : '';
+      tg.el.lastChild.textContent = many ? `${bad.length} 个 ${ZONE_WORD} ${bad.every((p) => txt[p] === txt[bad[0]]) ? txt[bad[0]] : txt[bad[0]].split(' · ')[0]}` : '';
       tg.el.dataset.st = many ? worst : 'ok';
-      for (const ft of R.floorTags) ft.o.visible = !!ft.show && mine && (lv === 'building' || lv === 'pod');
+    }
+    // 楼层标注：整栋楼视图（wuhu）只在西边两个象限旁边标一次
+    for (const B of BUILDINGS) {
+      const R = this.roots[B.id], on = R.eT === 1 && (lv === 'pod' || (lv === 'building' && (!WUHU || !!B.west)));
+      for (const ft of R.floorTags) ft.o.visible = !!ft.show && on;
     }
 
     for (const j of sim.jobs) {
@@ -1329,7 +1399,7 @@ export class Twin {
     const sty = this.story, sj = sty && sty.job ? sim.jobs.find((x) => x.id === sty.job) : null;
     [sty && sty.from, sty && sty.to].forEach((id, i) => {
       const t = this.storyTags[i], sn = id && sim.sns[id];
-      if (!sn || !sj || lv === 'rack' || lv === 'campus' || this.roots[bldOf(sn.pod)].e < 0.5) { t.o.visible = false; return; }
+      if (!sn || !sj || lv === 'rack' || lv === 'campus' || this.rootOf(sn.pod).e < 0.5) { t.o.visible = false; return; }
       t.o.visible = true;
       const moved = sj.sn === sty.to, k = sj.total > 0 ? Math.max(0, Math.min(1, 1 - sj.timer / sj.total)) : 0;
       let text, state, prog = -1;

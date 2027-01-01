@@ -415,7 +415,10 @@ export const interiorMethods = {
     box(m.dark, 0.9, 0.42, 0.08, 0, 1.95, 1.04);
     this.cduScreen = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.17, 0.01), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }));
     this.cduScreen.position.set(-0.2, 2.16, 1.085); g.add(this.cduScreen);
-    // 两台循环泵（立式）：电机颜色表示状态，顶部风扇罩转速表示转速
+    // 两台循环泵（立式）：电机颜色表示状态，顶部风扇罩转速表示转速。
+    // 当前一代一个超节点是 4 台 TMU（3 用 1 备），内部模型还是两台泵：每台代表两台 TMU（1、2 和 3、4），有一台故障就标红
+    const grp = (i) => { const ps = sn().pumps; return ps.length > 2 ? ps.slice(i * 2, i * 2 + 2) : [ps[i]]; };
+    this.cduGroup = (snO, i) => (snO.pumps.length > 2 ? snO.pumps.slice(i * 2, i * 2 + 2) : [snO.pumps[i]]);
     const fanGeo = new THREE.BoxGeometry(0.2, 0.012, 0.035);
     this.cduPumps = [0.65, 0.95].map((z, i) => {
       cyl(m.steel, 0.16, 0.2, 0.2, 0.3, z, { seg: 14 });
@@ -424,8 +427,12 @@ export const interiorMethods = {
       const fan = new THREE.Group(); fan.position.set(0.2, 0.872, z); g.add(fan);
       fan.add(new THREE.Mesh(fanGeo, m.dark)); const b2 = new THREE.Mesh(fanGeo, m.dark); b2.rotation.y = Math.PI / 2; fan.add(b2);
       this.part(g, 0.2, 0.58, z, 0.34, 0.66, 0.3, {
-        name: `循环泵 ${i + 1}`, hint: '点击选中，可注入故障', click: () => this.select(sn().pumps[i].id),
-        info: () => { const p = sn().pumps[i]; return p.fault ? '故障停转' : cur().fault ? '停机' : `转速 ${pctS(p.speed)}${p.boosted ? ' · 升速接管' : ''}`; },
+        name: `循环泵 ${i + 1}`, hint: '点击选中，可注入故障', click: () => { const ps = grp(i); this.select((ps.find((p) => p.fault) || ps[0]).id); },
+        info: () => {
+          const ps = grp(i);
+          if (ps.length > 1) return ps.map((p) => `${p.short || p.id} ${p.fault ? '故障停转' : cur().fault ? '停机' : p.boosted ? '升速接住' : '运行'}`).join(' · ');
+          const p = ps[0]; return p.fault ? '故障停转' : cur().fault ? '停机' : `转速 ${pctS(p.speed)}${p.boosted ? ' · 升速接管' : ''}`;
+        },
       });
       return { mat, fan };
     });
@@ -513,9 +520,11 @@ export const interiorMethods = {
       } else if (v.kind === 'sto') {
         g = this.stoG; g.scale.set(...v.sc);
       } else if (v.kind === 'cdu') {
-        g = this.cduG; g.scale.x = v.side; hide.push(...this.sim.sns[v.comp.sn].pumps.map((p) => this.vis[p.id]));
+        g = this.cduG; g.scale.x = v.side;
+        const ps = this.sim.sns[v.comp.sn].pumps;   // 下一代两台泵贴着柜子，一起收起；当前一代 4 台 TMU 是旁边单独的柜子，留着
+        if (ps.length <= 2) hide.push(...ps.map((p) => this.vis[p.id]));
       } else {
-        g = this.upsG;
+        g = this.upsG; g.scale.set(v.sc[0], 1, 1);   // 图纸布局的电力室里 UPS 柜列画得短一些，内部模型跟着缩
         // 一个超节点的 A、B 两排 UPS 前后挨着（A 在前）：看 B 的内部时把前面的 A 下沉，让出视线
         const front = this.vis[this.sim.sns[v.comp.sn].upss[0].id];
         if (front && front !== v) others = [front];
@@ -580,7 +589,7 @@ export const interiorMethods = {
     } else if (c.type === 'cdu') {
       const pf = sim.sns[c.sn].pumps.map((p, i) => (p.fault ? i + 1 : 0)).filter(Boolean);
       if (c.fault) { t = '整机故障 · 二次侧断流'; st = 'fault'; }
-      else if (pf.length) t = `泵 ${pf.join('/')} 故障 · 流量 ${pctS(c.flow)}`;
+      else if (pf.length) t = `${sim.sns[c.sn].pumps.length > 2 ? 'TMU' : '泵'} ${pf.join('/')} 故障 · 流量 ${pctS(c.flow)}`;
     } else if (c.type === 'ups' && c.mode !== 'online') { t = UPS_MODE[c.mode]; st = c.mode === 'battery' ? 'warn' : 'fault'; }
     else if (c.type === 'sto') { if (c.fault) { t = '存储柜离线'; st = 'fault'; } else if (pod.stoState === 'degraded') t = '降级运行：重构另一柜的数据'; else if (pod.stoState === 'down') { t = '本 POD 存储不可用'; st = 'fault'; } }
     this.inTag.visible = !!t;
@@ -700,10 +709,10 @@ export const interiorMethods = {
 
   updateCdu(dt) {
     const c = this.cab.v.comp, sim = this.sim, sn = sim.sns[c.sn], pod = sim.pods[c.pod], fl = this.cduFlow, P = this.cduPaths;
-    sn.pumps.forEach((p, i) => {
-      const o = this.cduPumps[i];
-      o.mat.color.setHex(p.fault ? 0xe5383b : c.fault ? 0x596370 : p.boosted ? 0x2f8cf0 : 0x3f7896);
-      o.fan.rotation.y += dt * (p.fault || c.fault ? 0 : p.speed * 36);
+    this.cduPumps.forEach((o, i) => {
+      const ps = this.cduGroup(sn, i), bad = ps.some((p) => p.fault), stop = ps.every((p) => p.fault);
+      o.mat.color.setHex(bad ? 0xe5383b : c.fault ? 0x596370 : ps.some((p) => p.boosted) ? 0x2f8cf0 : 0x3f7896);
+      o.fan.rotation.y += dt * (stop || c.fault ? 0 : Math.max(...ps.map((p) => (p.fault ? 0 : p.speed))) * 36);
     });
     this.cduScreen.material.color.setHex(c.fault ? 0xe5383b : c.flow < 0.9 ? 0xf5a020 : 0x35b56a);
     const u = fl.userData; u.a = ((u.a || 0) + dt * 0.5 * c.flow) % 1; u.b = ((u.b || 0) + dt * 0.45) % 1;

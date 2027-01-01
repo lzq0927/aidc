@@ -10,7 +10,7 @@ import { FAULT_MODES, MODE } from '../../data/library.ts';
 import { SPARE_DEFAULTS, type SpareUi } from '../../sim/flow/spare.ts';
 
 /** 子页：编号、名称。编号沿用旧页签的，旧地址 #/workbench/<编号> 仍然能打开。 */
-export const TABS = [['arch', '总体架构'], ['sum', '整座可靠性结论'], ['spec', '规格与来源'],
+export const TABS = [['arch', '总体架构'], ['sum', '整座可靠性结论'], ['spec', '规格与来源'], ['src', '来源清单'],
   ['rela', '指标分解与分配'], ['fault', '故障域'], ['compare', '方案对比'],
   ['relc', '计算侧可靠性'], ['net', '组网详图'], ['cab', '计算柜内部'], ['path', '通信路径'], ['comm', '训练通信'], ['flow', '检查点流量'], ['train', '训练容错'], ['serve', '推理容错'], ['spare', '备份容量'],
   ['power', '供电单线图'], ['pfm', '供电故障与机制'], ['prel', '供电可靠性'],
@@ -18,7 +18,7 @@ export const TABS = [['arch', '总体架构'], ['sum', '整座可靠性结论'],
   ['gen', '两代对比'], ['g2arch', '下一代架构图'], ['g2risk', '下一代风险'], ['g2rel', '下一代可靠性']] as const;
 /** 主页签：整体、分解、计算、供电、制冷；下一代放最后。前五个只讲当前一代。 */
 export const GROUPS = [
-  ['all', '整体', ['arch', 'sum', 'spec']], ['split', '分解', ['rela', 'fault', 'compare']],
+  ['all', '整体', ['arch', 'sum', 'spec', 'src']], ['split', '分解', ['rela', 'fault', 'compare']],
   ['compute', '计算', ['relc', 'net', 'cab', 'path', 'comm', 'flow', 'train', 'serve', 'spare']],
   ['power', '供电', ['power', 'pfm', 'prel']], ['cooling', '制冷', ['cool', 'cfm', 'crel']],
   ['next', '下一代', ['gen', 'g2arch', 'g2risk', 'g2rel']],
@@ -37,7 +37,8 @@ export interface State {
   spare: SpareUi;              // 备份容量页的参数
   schemes: Scheme[];
   remap: ImportReport | null;  // 导入的 ReMAP 模型给出的对照值
-  plant: { pod: string; sel: string | null };   // 冷却 / 供电系统图：看哪个 POD、选中哪台设备（图上的节点编号或仿真部件编号）
+  /** 冷却 / 供电系统图：看哪个冷源分区（象限 / POD）、选中哪台设备（图上的节点编号或仿真部件编号）、放大第几个超节点（不写时跟着选中的设备，再不然是第 1 个）。 */
+  plant: { pod: string; sel: string | null; focus?: number };
 }
 
 const KEY = 'aidc.workbench.schemes.v1';

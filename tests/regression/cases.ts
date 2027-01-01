@@ -12,12 +12,12 @@ const SEED = 42, WARMUP = 60, HORIZON = 12 * 3600;
 /** contained / recovered = 多久处置完成 / 多久完全恢复（真实秒，取整到 10 秒，避免微小的数值差异让基准抖动） */
 export interface Summary { state: string; alarms: number; podOk: number; events: number; mechs: string[]; contained: number | null; recovered: number | null }
 
-export function runCase(inject: (sim: any) => void, repair: boolean, seed = SEED): { sim: any; summary: Summary } {
+export function runCase(inject: (sim: any) => void, repair: boolean, seed = SEED, horizon = HORIZON): { sim: any; summary: Summary } {
   const sim: any = new (Sim as any)(seed);
   sim.mech['M-REPAIR'] = repair;
   sim.advance(WARMUP);
   inject(sim);
-  sim.advance(HORIZON);
+  sim.advance(horizon);
   const mechs = [...new Set<string>(sim.events.map((e: any) => e.mech).filter(Boolean))].sort();
   const r10 = (v: number | null | undefined) => (v == null ? null : Math.round(v / 10) * 10);
   return { sim, summary: { state: sim.ep.state, alarms: sim.kpi.alarms, podOk: sim.kpi.podOk, events: sim.events.length, mechs, contained: r10(sim.ep.conRec), recovered: r10(sim.ep.redRec) } };
@@ -35,9 +35,10 @@ const CASES: [string, (sim: any) => void][] = [
  */
 export function faultRegression(repair: boolean) {
   describe(repair ? '故障回归 · 启用现场更换' : '故障回归 · 不启用现场更换', () => {
-    it('用例数 = 35 条故障模式 + 5 组组合', () => expect(CASES).toHaveLength(40));
+    it('用例数 = 46 条故障模式 + 5 组组合', () => expect(CASES).toHaveLength(51));
     it.each(CASES)('%s', (_name, inject) => {
-      const { sim, summary } = runCase(inject, repair);
+      // 补水中断不修的话，蓄水 12 小时（假设）放空后全园区冷源失效，那不是“处置完成”。这里只看蓄水阶段（6 小时）；放空以后的过程在 coverage 测试里断言
+      const { sim, summary } = runCase(inject, repair, SEED, !repair && _name === 'WATER-hard' ? 6 * 3600 : HORIZON);
       // 讲解：第一步是故障，最后一步是结果；单条故障不超过 8 步（变压器故障多一段"UPS 转锂电"，9 步；启用现场更换再多一步）
       const steps = buildSteps(sim);
       expect(steps[0].cls).toBe('fault');

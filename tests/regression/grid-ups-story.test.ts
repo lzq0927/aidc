@@ -14,18 +14,25 @@ describe('市电中断 + 两路 UPS 放电中故障', () => {
   const job = sim.jobs.find((j: any) => j.sn === '1-1'), stepBefore = job.step;
   sim.injectPreset(PRESET); sim.advance(1500);
   const steps = buildSteps(sim), T0 = sim.ep.start, at = (i: number) => steps[i].t - T0;
-  const [grid, bat, gen, ups, stop, mig, ckpt, result] = steps;
+  const [grid, bat, gen, cool, ups, stop, mig, ckpt, result] = steps;
 
-  it('八步：市电中断 → UPS 转锂电 → 柴发启动 → 两路 UPS 故障 → 训练中断 → 倒换 → CKPT 回滚 → 恢复', () => {
-    expect(steps.map((s) => s.title)).toEqual(['110kV 变电站（市电）：市电中断', 'UPS 转锂电', '柴发启动', '超节点 1-1 UPS-A、UPS-B：UPS 逆变器故障', '训练中断：step 数停止增长', '任务倒换到热备超节点', 'CKPT 回滚', '业务恢复']);
-    expect(steps.map((s) => s.cls)).toEqual(['fault', 'protect', 'protect', 'fault', 'detect', 'recover', 'recover', 'result']);
+  it('九步：市电中断 → UPS 转锂电 → 柴发启动 → 冷源 UPS 供电 → 两路 UPS 故障 → 训练中断 → 倒换 → CKPT 回滚 → 恢复', () => {
+    expect(steps.map((s) => s.title)).toEqual(['110kV 变电站（市电）：市电中断', 'UPS 转锂电', '柴发启动', '冷源 UPS 供电', '超节点 1-1 UPS-A、UPS-B：UPS 逆变器故障', '训练中断：step 数停止增长', '任务倒换到热备超节点', 'CKPT 回滚', '业务恢复']);
+    expect(steps.map((s) => s.cls)).toEqual(['fault', 'protect', 'protect', 'protect', 'fault', 'detect', 'recover', 'recover', 'result']);
+    expect(grid.cls).toBe('fault');
+  });
+
+  it('冷源：中压失电的这 30 秒，各分区的冷却塔、水泵、TMU 由冷源 UPS 带，供水温度和二次侧流量都没有变', () => {
+    expect(cool.mech).toBe('C-CUPS'); expect(cool.desc).toContain('各分区中压失电'); expect(at(3)).toBeLessThan(0.2);
+    expect(Math.max(...series(sim, 'tfws_1', T0, T0 + 60))).toBeLessThan(25.8); expect(Math.min(...series(sim, 'flow_1-2', T0, T0 + 60))).toBeGreaterThan(95);
+    expect(sim.pods['1'].cups.mode).toBe('online'); expect(sim.pods['1'].cups.soc).toBeGreaterThan(0.9);
   });
 
   it('时间：UPS 0 毫秒接上，15 秒后 UPS 故障，再过 10 秒判定中断并倒换；柴发 30 秒并上', () => {
     expect(at(1)).toBeLessThan(0.2); expect(at(2)).toBeLessThan(0.2);
-    expect(at(3)).toBeCloseTo(15, 0); expect(at(4)).toBeCloseTo(15, 0);
-    expect(at(5) - at(4)).toBeGreaterThanOrEqual(MECH['D-HARD'].real!); expect(at(5) - at(4)).toBeLessThan(MECH['D-HARD'].real! + 1);
-    expect(at(6)).toBeCloseTo(at(5), 6);
+    expect(at(4)).toBeCloseTo(15, 0); expect(at(5)).toBeCloseTo(15, 0);
+    expect(at(6) - at(5)).toBeGreaterThanOrEqual(MECH['D-HARD'].real!); expect(at(6) - at(5)).toBeLessThan(MECH['D-HARD'].real! + 1);
+    expect(at(7)).toBeCloseTo(at(6), 6);
     expect(gen.t1! - T0).toBeGreaterThan(29); expect(gen.t1! - T0).toBeLessThan(32);
   });
 

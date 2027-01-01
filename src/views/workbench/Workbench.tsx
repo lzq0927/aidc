@@ -16,6 +16,7 @@ import { ArchTab } from './ArchTab.tsx';
 import { GenTab } from './GenTab.tsx';
 import { RelTab } from './RelTab.tsx';
 import { FaultMechTab } from './FaultMechTab.tsx';
+import { SourcesTab } from './Cite.tsx';
 import { GROUPS, TABS, groupOf, failedCount, getState, hooks, profileOf, saveScheme, setState, useStore, type PlantHooks, type Tab } from './store.ts';
 
 const pathOf = (tab: string) => `#/workbench/${groupOf(tab)[0]}/${tab}`;
@@ -63,6 +64,7 @@ function Workbench({ onClose }: { onClose: () => void }) {
         : tab === 'sum' ? <RelTab scope="aidc" view="summary" key="s" /> : tab === 'rela' ? <RelTab scope="aidc" view="steps" key="a" /> : tab === 'relc' ? <RelTab scope="compute" key="c" />
         : tab === 'prel' ? <RelTab scope="aidc" view="facility" groups={['fac-grid', 'fac-backup', 'fac-power']} key="p" /> : tab === 'crel' ? <RelTab scope="aidc" view="facility" groups={['fac-cooling']} key="cr" />
         : tab === 'g2risk' ? <RelTab scope="aidc" view="gens" gen="gen2" key="gr" /> : tab === 'g2rel' ? <RelTab scope="aidc" view="steps" gen="gen2" key="g2" />
+        : tab === 'src' ? <SourcesTab />
         : tab === 'pfm' ? <FaultMechTab layer="power" key="pf" /> : tab === 'cfm' ? <FaultMechTab layer="cooling" key="cf" /> : tab === 'net' ? <TopologyTab /> : tab === 'flow' ? <FlowTab /> : tab === 'comm' ? <CommTab /> : tab === 'spare' ? <SpareTab /> : tab === 'serve' ? <ServeTab /> : tab === 'train' ? <TrainTab /> : tab === 'cool' ? <PlantTab sys="cooling" /> : tab === 'power' ? <PlantTab sys="power" /> : tab === 'compare' ? <CompareTab /> : <LegacyTab tab={tab} />}
     </div>
   </>;

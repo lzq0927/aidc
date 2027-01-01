@@ -1,15 +1,21 @@
-// 冷却系统图（P&ID）和供电单线图（SLD）：一个 POD 里每根管、每条线从源头到机柜是怎么接的。画的是当前一代（按华为公开图纸的结构，见 docs/design/14）。
+// 冷却系统图（P&ID）和供电单线图（SLD）：一个冷源分区（象限 / POD）里每根管、每条线从源头到机柜是怎么接的。画的是当前一代（按华为公开图纸的结构，见 docs/design/14）。
+// 两种园区布局共用一套两级的图：上半张是分区总图（源头 → 每个超节点一个方块），下半张是选中超节点的放大图（供电单元或 TMU 组 → 20 台机柜）。
 // 图上的设备就是 3D 里的那一批，状态直接读正在运行的仿真：3D 里注入的故障这里立刻看得到，这里注入的 3D 里也一样。
 // 点任意设备：高亮它的水 / 电从哪里来、供给谁、回水走哪条路；"在 3D 里看"跳回 3D 定位到同一台设备。
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useMemo, useReducer, useRef } from 'react';
 import { CAMPUS } from '../../model/campus.ts';
-import { HM_SETS, coolingDiagram, plantReadings, plantState, powerDiagram, trace, type Diagram, type Medium, type PEdge, type PNode, type SegState } from '../../model/plant.ts';
+import { FAN_WALLS, HM_SETS, TMU_PER_SN, coolingDiagram, genOf, mvGroupsOf, plantReadings, plantState, powerDiagram, trace, type Diagram, type Medium, type PEdge, type PNode, type SegState, type Sym } from '../../model/plant.ts';
 import { exportSvg } from './TopologyTab.tsx';
 import { hooks, setState, useStore } from './store.ts';
 
-const M_COLOR: Record<Medium, string> = { cws: '#1fa870', cwr: '#6cc9a3', chs: '#1490d6', chr: '#e8691c', secS: '#1490d6', secR: '#e8691c', hv: '#5b6570', mv: '#b98a12', gen: '#9a6a00', aux: '#8a949e', A: '#d99a00', B: '#7a4fe0', bat: '#f08a00' };
-const M_NAME: Record<Medium, string> = { cws: '冷却水供水（塔 → 板换）', cwr: '冷却水回水（板换 → 塔）', chs: '一次侧供水（板换 → CDU）', chr: '一次侧回水（CDU → 板换）', secS: '二次侧冷却液供液', secR: '二次侧冷却液回液', hv: '110kV', mv: '10kV', gen: '10kV 柴发', aux: '冷源 UPS 进线', A: 'A 路 0.4kV', B: 'B 路 0.4kV', bat: '电池直流' };
+const Z = CAMPUS.zoneWord, SIDES = ['A', 'B'] as const;
+/** 分区的叫法夹在中文里时，拉丁字母的（POD）两边留空格：ZL 左边留、ZR 右边留、ZP 两边都留。 */
+const LAT = /^[A-Za-z]/.test(Z), ZL = LAT ? ` ${Z}` : Z, ZR = LAT ? `${Z} ` : Z, ZP = LAT ? ` ${Z} ` : Z;
+/** 管道 / 母线类的节点：画在连线下面。 */
+const LINES: Sym[] = ['header', 'bus', 'main'];
+const M_COLOR: Record<Medium, string> = { mu: '#3aa7c9', cws: '#1fa870', cwr: '#6cc9a3', chs: '#1490d6', chr: '#e8691c', secS: '#1490d6', secR: '#e8691c', hv: '#5b6570', mv: '#b98a12', gen: '#9a6a00', aux: '#8a949e', A: '#d99a00', B: '#7a4fe0', bat: '#f08a00' };
+const M_NAME: Record<Medium, string> = { mu: '补水', cws: '冷却水供水（塔 → 板换）', cwr: '冷却水回水（板换 → 塔）', chs: '一次侧供水（板换 → TMU）', chr: '一次侧回水（TMU → 板换）', secS: '二次侧冷却液供液', secR: '二次侧冷却液回液', hv: '110kV', mv: '10kV', gen: '10kV 柴发', aux: '冷源 UPS 进出线', A: 'A 路（中压 A 段 → 0.4kV）', B: 'B 路（中压 B 段 → 0.4kV）', bat: '电池直流' };
 const OFF = '#b9c0c7', BAD = '#d93a3a', WARM = '#e0941a';
 const ST_COLOR: Record<string, string> = { ok: '#2f9e5b', warn: '#e0941a', fault: '#d93a3a', standby: '#8fa0b3', active: '#2f8cf0', off: '#596370' };
 const ST_TEXT: Record<string, string> = { ok: '正常', warn: '降级', fault: '故障', standby: '备用', active: '动作中', off: '停机' };
@@ -38,7 +44,7 @@ function Node({ n, st, seg, sub, sel, dim, fill, split, onPick }: { n: PNode; st
   const { x, y, w, h } = n, cx = x + w / 2, cy = y + h / 2, c = ST_COLOR[st] ?? ST_COLOR.ok, ink = '#27313b';
   const body = (() => {
     switch (n.sym) {
-      case 'header': case 'bus': case 'main': return <rect x={x} y={y} width={w} height={h} rx={n.sym === 'main' ? 1 : 2} fill={segColor(n.m!, seg)} />;
+      case 'header': case 'bus': case 'main': return <rect x={x} y={y} width={w} height={h} rx={n.sym === 'main' ? 1 : 2} fill={st === 'fault' ? BAD : segColor(n.m!, seg)} />;
       case 'tower': return <><path d={`M${x + 6} ${y + 16}L${x + w - 6} ${y + 16}L${x + w} ${y + h}L${x} ${y + h}Z`} fill="#fff" stroke={c} strokeWidth={1.8} />
         <ellipse cx={cx} cy={y + 9} rx={17} ry={6} fill="#fff" stroke={c} strokeWidth={1.6} /><path d={`M${cx - 13} ${y + 9}L${cx + 13} ${y + 9}`} stroke={c} strokeWidth={1.4} className={st === 'ok' ? 'pl-spin' : ''} style={{ transformOrigin: `${cx}px ${y + 9}px` }} />
         {[0, 1, 2].map((k) => <path key={k} d={`M${x + 8} ${y + 26 + k * 8}L${x + w - 8} ${y + 26 + k * 8}`} stroke={c} strokeWidth={0.9} opacity={0.6} />)}</>;
@@ -46,10 +52,19 @@ function Node({ n, st, seg, sub, sel, dim, fill, split, onPick }: { n: PNode; st
         {Array.from({ length: 9 }, (_, k) => <path key={k} d={`M${x + 15 + k * 10} ${y + 6}L${x + 15 + k * 10} ${y + h - 6}`} stroke={k % 2 ? M_COLOR.chs : M_COLOR.cws} strokeWidth={1.6} opacity={0.75} />)}
         <rect x={cx - 15} y={cy - 8} width={30} height={16} rx={3} fill="#fff" stroke={c} strokeWidth={1} /><text x={cx} y={cy + 3.5} textAnchor="middle" className="pl-s" fill={ink}>板换</text></>;
       case 'pump': { const down = /^[cp]p/.test(n.id); return <><circle cx={cx} cy={cy} r={w / 2} fill="#fff" stroke={c} strokeWidth={1.8} /><path d={down ? `M${cx - 6} ${cy - 3}L${cx + 6} ${cy - 3}L${cx} ${cy + 8}Z` : `M${cx - 3} ${cy - 6}L${cx - 3} ${cy + 6}L${cx + 8} ${cy}Z`} fill={c} /></>; }
-      case 'cdu': return <><rect x={x} y={y} width={w} height={h} rx={5} fill="#fff" stroke={c} strokeWidth={1.8} />
-        <path d={`M${x + 14} ${y + 14}${[0, 1, 2, 3, 4, 5].map((k) => `L${x + 26 + k * 16} ${y + (k % 2 ? 14 : 30)}`).join('')}`} fill="none" stroke={M_COLOR.chs} strokeWidth={1.3} />
-        <path d={`M${x + 14} ${y + 56}${[0, 1, 2, 3, 4, 5].map((k) => `L${x + 26 + k * 16} ${y + (k % 2 ? 56 : 40)}`).join('')}`} fill="none" stroke={M_COLOR.secR} strokeWidth={1.3} />
-        <text x={x + w - 6} y={y + h / 2 + 3} textAnchor="end" className="pl-s">板换</text></>;
+      case 'tmu': return <><rect x={x} y={y} width={w} height={h} rx={5} fill="#fff" stroke={c} strokeWidth={1.8} />
+        <text x={cx} y={y + 14} textAnchor="middle" className="pl-t">{n.tag}</text>
+        <circle cx={cx} cy={cy + 4} r={8} fill="#fff" stroke={c} strokeWidth={1.4} /><path d={`M${cx - 4} ${cy}L${cx + 4} ${cy}L${cx} ${cy + 9}Z`} fill={c} />
+        <text x={cx} y={y + h - 5} textAnchor="middle" className="pl-s" fill={c}>{sub}</text></>;
+      case 'ctl': case 'cups': case 'water': case 'fw': case 'box': return <><rect x={x} y={y} width={w} height={h} rx={5} fill="#fff" stroke={n.sym === 'box' ? '#7b858f' : c} strokeWidth={n.sym === 'box' ? 1.2 : 1.8} strokeDasharray={n.sym === 'box' ? '5 3' : undefined} />
+        <text x={cx} y={sub ? cy - 2 : cy + 4} textAnchor="middle" className={n.sym === 'box' || n.sym === 'fw' ? 'pl-s' : 'pl-t'} fill={ink}>{n.tag}</text>
+        <text x={cx} y={cy + 11} textAnchor="middle" className="pl-s" fill={c}>{sub}</text></>;
+      case 'fdr': return <><rect x={x + 2} y={y + 2} width={w - 4} height={h - 4} fill={seg?.on ? M_COLOR.mv : '#fff'} stroke={st === 'ok' ? (seg?.on ? M_COLOR.mv : '#7b858f') : c} strokeWidth={1.6} /><path d={`M${x + 4} ${y + 4}L${x + w - 4} ${y + h - 4}M${x + w - 4} ${y + 4}L${x + 4} ${y + h - 4}`} stroke={seg?.on ? '#fff' : '#7b858f'} strokeWidth={1} /></>;
+      case 'snb': return <><rect x={x} y={y} width={w} height={h} rx={5} fill={sel ? '#e3efff' : '#fff'} stroke={st === 'ok' ? (sel ? '#2b7fd9' : '#5b6570') : c} strokeWidth={sel || st !== 'ok' ? 2.2 : 1.2} />
+        <text x={cx} y={y + 15} textAnchor="middle" className="pl-t">{w >= 74 ? '超节点 ' : ''}{n.tag}</text>
+        <text x={cx} y={y + 29} textAnchor="middle" className="pl-s" fill={st === 'ok' ? '#3a434c' : c}>{sub}</text>
+        {split ? <><rect x={x + 8} y={y + h - 14} width={w / 2 - 11} height={7} rx={2} fill={split[0] ? M_COLOR.A : '#d5dae0'} /><rect x={cx + 3} y={y + h - 14} width={w / 2 - 11} height={7} rx={2} fill={split[1] ? M_COLOR.B : '#d5dae0'} /></>
+          : <rect x={x + 8} y={y + h - 14} width={w - 16} height={7} rx={2} fill={fill ?? '#d5dae0'} />}</>;
       case 'cab': return split
         ? <><rect x={x} y={y} width={w} height={h / 2} fill={split[0] ? '#f6dc94' : '#e3e7ea'} /><rect x={x} y={cy} width={w} height={h / 2} fill={split[1] ? '#cdbcf5' : '#e3e7ea'} /><rect x={x} y={y} width={w} height={h} rx={2} fill="none" stroke={st === 'ok' ? '#5b6570' : c} strokeWidth={st === 'ok' ? 1 : 2} /><text x={cx} y={cy + 3} textAnchor="middle" className="pl-c">{n.tag}</text></>
         : <><rect x={x} y={y} width={w} height={h} rx={2} fill={fill ?? '#eef1f4'} stroke={st === 'ok' || st === 'standby' ? '#5b6570' : c} strokeWidth={st === 'ok' || st === 'standby' ? 1 : 2} /><text x={cx} y={cy + 3} textAnchor="middle" className="pl-c">{n.tag}</text></>;
@@ -60,13 +75,15 @@ function Node({ n, st, seg, sub, sel, dim, fill, split, onPick }: { n: PNode; st
         {[[x + 10, '~', '='], [x + w - 46, '=', '~']].map(([bx, a, b], i) => <g key={i}><rect x={bx as number} y={y + 7} width={36} height={24} fill="#fff" stroke={ink} strokeWidth={1} /><path d={`M${bx} ${y + 31}L${(bx as number) + 36} ${y + 7}`} stroke={ink} strokeWidth={0.8} /><text x={(bx as number) + 9} y={y + 18} textAnchor="middle" className="pl-s" fill={ink}>{a}</text><text x={(bx as number) + 27} y={y + 28} textAnchor="middle" className="pl-s" fill={ink}>{b}</text></g>)}
         <path d={`M${x + 46} ${y + 19}L${x + w - 46} ${y + 19}`} stroke={ink} strokeWidth={1} /><text x={cx} y={y + h - 8} textAnchor="middle" className="pl-s" fill={c}>{sub}</text></>;
       case 'bat': { const nc = w < 60 ? 2 : 3, x0 = cx - ((nc - 1) * 16 + 6) / 2; return <><rect x={x} y={y} width={w} height={h} rx={4} fill="#fff" stroke={c} strokeWidth={1.8} />{Array.from({ length: nc }, (_, k) => <g key={k}><path d={`M${x0 + k * 16} ${y + 8}L${x0 + k * 16} ${y + h - 8}`} stroke={ink} strokeWidth={1.6} /><path d={`M${x0 + 6 + k * 16} ${y + 13}L${x0 + 6 + k * 16} ${y + h - 13}`} stroke={ink} strokeWidth={3} /></g>)}</>; }
-      case 'tie': return <><path d={`M${x} ${cy}L${cx - 9} ${cy}M${cx + 9} ${cy}L${x + w} ${cy}`} stroke="#7b858f" strokeWidth={1.6} strokeDasharray="4 3" /><rect x={cx - 5} y={cy - 5} width={10} height={10} fill="#fff" stroke="#7b858f" strokeWidth={1.4} />
-        <text x={cx} y={y - 3} textAnchor="middle" className="pl-s">母联 · 电气联锁</text></>;
+      case 'tie': { const on = !!seg?.on, col = st === 'fault' ? BAD : on ? M_COLOR.mv : '#7b858f', hz = w > h;   // 母联：平时分（空心、虚线），合上以后实心
+        return <><path d={hz ? `M${x} ${cy}L${cx - 6} ${cy}M${cx + 6} ${cy}L${x + w} ${cy}` : `M${cx} ${y}L${cx} ${cy - 6}M${cx} ${cy + 6}L${cx} ${y + h}`} stroke={col} strokeWidth={1.6} strokeDasharray={on ? undefined : '3 2'} />
+          <rect x={cx - 5} y={cy - 5} width={10} height={10} fill={on ? col : '#fff'} stroke={col} strokeWidth={1.4} />
+          {hz && <text x={cx} y={y + h + 11} textAnchor="middle" className="pl-s" fill={st === 'ok' || st === 'standby' ? undefined : c}>母联（电气联锁）{sub ? ` · ${sub}` : ''}</text>}</>; }
       case 'load': return <><rect x={x} y={y} width={w} height={h} rx={8} fill="#fff" stroke={seg?.on === false ? OFF : '#5b6570'} strokeWidth={1.5} strokeDasharray="5 3" /><text x={cx} y={cy + 4} textAnchor="middle" className="pl-t">{n.name}</text></>;
       case 'inst': { const [a, b] = n.tag.split(' '); return <><path d={`M${cx} ${cy}L${n.inst!.lead[0]} ${n.inst!.lead[1]}`} stroke="#6b757f" strokeWidth={0.9} strokeDasharray="2 2" /><circle cx={cx} cy={cy} r={12} fill="#fff" stroke="#27313b" strokeWidth={1.2} /><path d={`M${cx - 12} ${cy}L${cx + 12} ${cy}`} stroke="#27313b" strokeWidth={0.8} /><text x={cx} y={cy - 2.5} textAnchor="middle" className="pl-i">{a}</text><text x={cx} y={cy + 8.5} textAnchor="middle" className="pl-i">{b}</text></>; }
     }
   })();
-  const bare = ['header', 'bus', 'main', 'tie', 'cab', 'load', 'inst'].includes(n.sym);
+  const bare = ['header', 'bus', 'main', 'tie', 'cab', 'load', 'inst', 'tmu', 'ctl', 'cups', 'water', 'fw', 'box', 'fdr', 'snb'].includes(n.sym);
   return <g className="pl-n" opacity={dim ? 0.22 : 1} onClick={(e) => { e.stopPropagation(); onPick(); }}>
     <title>{`${n.tag ? `${n.tag} · ` : ''}${n.name}${n.comp ? `\n${ST_TEXT[st] ?? st}` : ''}${n.desc ? `\n${n.desc}` : ''}`}</title>
     {sel && <rect x={x - 5} y={y - 5} width={w + 10} height={h + 10} rx={6} fill="rgba(43,127,217,0.10)" stroke="#2b7fd9" strokeWidth={1.6} strokeDasharray="5 3" />}
@@ -77,9 +94,9 @@ function Node({ n, st, seg, sub, sel, dim, fill, split, onPick }: { n: PNode; st
       const two = (tx: number, ty: number, anchor: 'start' | 'middle' | 'end', gap = 11) => <><text x={tx} y={ty} textAnchor={anchor} className="pl-t">{n.tag}</text><text x={tx} y={ty + gap} textAnchor={anchor} className="pl-s" fill={c}>{sub}</text></>;
       switch (n.sym) {
         case 'tower': case 'gen': case 'bat': return two(cx, y - 16, 'middle');
+        case 'tx': return x < 700 ? two(x - 6, cy - 1, 'end') : two(x + w + 6, cy - 1, 'start');
         case 'hx': return two(x - 7, y + 14, 'end', 12);
         case 'pump': return /^[cp]p/.test(n.id) ? two(x - 6, cy - 1, 'end') : two(x + w + 6, cy - 1, 'start');
-        case 'cdu': return <text x={x + w} y={y - 5} textAnchor="end" className="pl-t">{n.tag}</text>;
         case 'ups': return <><text x={x} y={y - 5} className="pl-t">{n.tag}</text><text x={x + w} y={y - 5} textAnchor="end" className="pl-s">5×600kVA</text></>;
         default: return two(x + w + 6, cy - 1, 'start');
       }
@@ -118,130 +135,187 @@ function CabinetInset({ sys, x, y, rack, sim }: { sys: 'cooling' | 'power'; x: n
 }
 
 const CHAIN: Record<string, string[]> = {
-  cooling: ['冷却塔 CT', '冷却水集管与立管', '水力模块：冷却泵 P-0x', '板换（冷却水 ⇄ 一次侧，没有冷机）', '冷冻泵 P-10x', '分水器 CHS', '立管穿 2F 楼板', 'CDU 板换一次侧 ⇄ 二次侧', '二次泵 P-2xx（两台并联）', '每排机柜上方的供液主管', '每柜支管（关断阀 + 快速接头）', '柜顶分水管', '柜内竖向分水器', '节点软管', 'NPU 冷板'],
-  power: ['110kV 进线', '主变 110 / 10kV', '10kV 中压母线（市电 / 柴发经 ATS 二选一）', '超节点的供电单元：变压器 TX-A / TX-B（10 / 0.4kV）', 'UPS-A / UPS-B（每侧 5 台 600kVA 并联，屋面电池柜接直流母线）', '这个超节点的 A / B 配电母线', '每排机柜上方的小母线', '每柜下引线', '柜顶 A / B 母排', '柜底电源框 A / B', '节点'],
+  cooling: ['冷却塔 CT（补水接在冷却水系统上）', '冷却水集管与立管', '水力模块：冷却泵 P-0x', '板换（冷却水 ⇄ 一次侧，没有冷机）', '冷冻泵 P-10x', '分水器 CHS', '这个超节点的一次侧支管', 'TMU（图纸上在 1F 平台，4 台，板换 + 二次泵）', 'TMU 组的二次侧集管', '立管上到 2F，每排机柜的供液主管', '每柜支管（关断阀 + 快速接头）', '柜顶分水管', '柜内竖向分水器', '节点软管', 'NPU 冷板'],
+  power: ['110kV 进线', '主变 110 / 10kV', '10kV 市电进线段；市电中断时换成柴发组 → 并机母线', '中压组：进线回路 A / B → 母线段 A / B（中间有母联）', '超节点的供电单元：变压器 TX-A / TX-B（10 / 0.4kV）', '低压进线段 A / B（中间有母联，电气联锁）', 'UPS-A / UPS-B（每侧 5 台 600kVA 并联，屋面电池柜接直流母线）', '这个超节点的 A / B 母线槽', '每排机柜上方的小母线', '每柜插接箱和下引线', '柜顶 A / B 母排', '柜底电源框 A / B', '节点'],
 };
+const RANK = ['ok', 'standby', 'active', 'warn', 'off', 'fault'];
+/** 一组部件里最差的状态。“备用”不算异常（母联平时就是分开的）。 */
+const worst = (list: (string | undefined)[]) => list.reduce<string>((a, b) => (b && b !== 'standby' && RANK.indexOf(b) > RANK.indexOf(a) ? b : a), 'ok');
 
 export function PlantTab({ sys }: { sys: 'cooling' | 'power' }) {
-  const plant = useStore((s) => s.plant), H = hooks.plant;
+  const plant = useStore((s) => s.plant), H = hooks.plant, sim = H?.sim;
   const [, force] = useReducer((x: number) => x + 1, 0), svgRef = useRef<SVGSVGElement>(null);
   useEffect(() => { const t = setInterval(force, 300); return () => clearInterval(t); }, []);
-  const pod = plant.pod, d: Diagram = useMemo(() => (sys === 'cooling' ? coolingDiagram(pod) : powerDiagram(pod)), [sys, pod]);
+  const pod = sim && !sim.pods[plant.pod] ? Object.keys(sim.pods)[0] : plant.pod;
+  // 放大哪个超节点：选中的是某个超节点里的设备（例如从 3D 跳过来）就跟着它，否则用上次点的方块
+  const selSn = plant.sel && sim?.comps[plant.sel]?.pod === pod ? String(sim.comps[plant.sel].sn ?? '').split('-')[1] : undefined;
+  const focus = Math.min(Math.max(1, +(selSn ?? plant.focus ?? 1) || 1), CAMPUS.snPerPod);
+  const d: Diagram = useMemo(() => (sys === 'cooling' ? coolingDiagram(pod, focus) : powerDiagram(pod, focus)), [sys, pod, focus]);
   const selNode = plant.sel ? d.byId[plant.sel] ?? d.nodes.find((n) => n.comp === plant.sel) ?? null : null;
   const tr = useMemo(() => (selNode ? trace(d, selNode.id) : null), [d, selNode?.id]);
   if (!H) return <div className="wb-page"><p className="hint">这一页要读正在运行的仿真，请从主界面打开工作台。</p></div>;
-  const sim = H.sim, P = sim.pods[pod], st = plantState(sim, pod), rd = plantReadings(sim, pod), cool = sys === 'cooling';
-  const pick = (id: string | null) => setState({ plant: { pod, sel: id } });
-  const comp = (n: PNode) => (n.comp ? sim.comps[n.comp] : null);
-  const status = (n: PNode) => comp(n)?.status ?? 'ok';
+  const P = sim.pods[pod], st = plantState(sim, pod), rd = plantReadings(sim, pod), cool = sys === 'cooling', C = sim.comps;
+  const fsn = P.sns[focus - 1], fid = `${pod}-${focus}`;
+  const pick = (id: string | null) => setState({ plant: { pod, sel: id, focus } });
+  const zoomTo = (k: number) => setState({ plant: { pod, sel: null, focus: k } });
+  const comp = (n: PNode) => (n.comp ? C[n.comp] : null);
+  /** 图上有编号、仿真里还没有的部件（另一路正在加）：不报错，画成灰色。 */
+  const pending = (n: PNode) => !!n.comp && !C[n.comp];
+  const snStatus = (k: number) => {
+    const sn = P.sns[k - 1]; if (!sn) return 'ok';
+    return cool ? worst([sn.cdu?.status, ...(sn.pumps ?? []).map((p: any) => p.status), sn.temp > 85 ? 'warn' : undefined])
+      : worst([...SIDES.flatMap((S) => [sn.txs?.[S]?.status, C[`bw_${pod}_${k}_${S}`]?.status, C[`bat_${pod}_${k}_${S}`]?.status]), ...(sn.upss ?? []).map((u: any) => u.status), C[`lvt_${pod}_${k}`]?.status, sn.feeds === 0 ? 'fault' : sn.feeds === 1 ? 'warn' : undefined]);
+  };
+  const status = (n: PNode) => (n.sym === 'snb' ? snStatus(n.sn!) : pending(n) ? 'standby' : comp(n)?.status ?? 'ok');
+  const feedOf = (k: number) => ({ A: !!st[`bwA${k}`]?.on, B: !!st[`bwB${k}`]?.on });
   const sub = (n: PNode): string => {
     const c = comp(n);
     if (n.sym === 'inst') return rd[n.inst!.read];
+    if (n.sym === 'snb') { const sn = P.sns[n.sn! - 1]; return !sn ? '' : cool ? `${pct(sn.cdu.flow)} · ${sn.temp.toFixed(0)}°C` : sn.power ? mw(sn.power) : ''; }
+    if (pending(n)) return '仿真里还没有';
     if (!c) return n.sym === 'pump' ? (st[n.k!]?.on ? '运行' : '停') : '';
     switch (c.type) {
-      case 'chiller': case 'tower': case 'gen': return MODE[c.mode] ?? c.mode;   // 当前一代里 chiller 类型的部件是水力模块泵组
+      case 'chiller': case 'tower': case 'gen': return (MODE[c.mode] ?? c.mode) + (c.setsOut ? ` · 坏 ${c.setsOut} 台` : '');   // 当前一代里 chiller 类型的部件是水力模块泵组
       case 'pump': return c.fault ? '故障' : pct(c.speed);
       case 'cdu': return `流量 ${pct(c.flow)}`;
-      case 'ups': return `${MODE[c.mode] ?? c.mode} · ${pct(c.load / UPS_KW)}`;
-      case 'bat': { const u = sim.comps[c.ups]; return u ? `${u.mode === 'battery' ? '放电' : 'SOC'} ${pct(u.soc)}` : ''; }
+      case 'ups': return `${MODE[c.mode] ?? c.mode} · ${pct(c.load / UPS_KW)}${c.modsOut ? ` · 退 ${c.modsOut} 台` : ''}`;
+      case 'bat': { const u = C[c.ups]; return (u ? `${u.mode === 'battery' ? '放电' : 'SOC'} ${pct(u.soc)}` : '') + (c.cabsOut ? ` · 坏 ${c.cabsOut} 柜` : ''); }
       case 'tx': return c.live ? '带电' : '失电';
       case 'utility': return n.sym === 'grid' ? (c.fault ? '失压' : '正常供电') : '';
+      case 'cups': return c.fault ? '故障' : c.mode && c.mode !== 'online' ? `${MODE[c.mode] ?? c.mode} ${pct(c.soc ?? 0)}` : `在线 · 电池 ${pct(c.soc ?? 1)}`;
+      case 'fw': return c.fault ? '故障' : MODE[c.mode] ?? c.mode ?? '运行';
+      case 'water': return (c.fault ? '中断' : '正常') + (typeof c.level === 'number' && c.level < 0.999 ? ` · 蓄水 ${pct(c.level)}` : '');
+      case 'mvt': case 'lvt': return c.fault ? '拒动' : c.closed ? '合' : '分';
       default: return '';
     }
   };
-  const selComp = selNode && comp(selNode), desc = selNode?.comp ? H.describe(selNode.comp) : null, faulty = !!selNode?.comp && H.hasFault(selNode.comp);
+  const selComp = selNode && comp(selNode), desc = selComp ? H.describe(selNode!.comp!) : null, faulty = !!selComp && H.hasFault(selNode!.comp!);
   const selRack = selComp?.type === 'rack' ? selComp : null;
-  // 每个超节点自己的 A / B 两路有没有电（机柜节点编号 cab{k}_{排}_{位}，第 4 个字符是超节点序号）
-  const feedOf = (k: string) => { const up = sim.sns[`${pod}-${k}`]?.upss ?? []; return { A: !!up.find((u: any) => u.side === 'A')?.feedOK, B: !!up.find((u: any) => u.side === 'B')?.feedOK }; };
-  const g2 = sim.gen === 'gen2', coolSoc = typeof sim.coolSoc === 'number' ? sim.coolSoc : 1, mvLive = !!sim.comps.mv.live;
-  const coolUps = g2 ? '下一代没有' : mvLive ? '市电 / 柴发供电' : coolSoc > 0 ? `电池放电 ${pct(coolSoc)}` : '电池放空';
-  const hm = P.chillers.slice(0, HM_SETS);
+  const g2 = sim.gen === 'gen2', mvLive = !!(P.mvLive ?? C.mv.live), mvSrc = P.mvSrc ?? C.mv.source, cups = C[`cups_${pod}`], coolSoc = typeof cups?.soc === 'number' ? cups.soc : typeof sim.coolSoc === 'number' ? sim.coolSoc : 1;
+  const coolUps = g2 ? '下一代没有' : cups?.fault ? '故障' : mvLive ? '市电 / 柴发供电' : coolSoc > 0 ? `电池放电 ${pct(coolSoc)}` : '电池放空';
+  const hm = P.chillers.slice(0, HM_SETS), nCT = P.towers.length, nSN = P.sns.length;
+  const cnt = (list: any[], m: string) => list.filter((x) => x.mode === m).length;
   const srcs = tr?.sources.map((id) => d.byId[id].tag || d.byId[id].name) ?? [], loads = tr?.loads ?? [];
-  const media = (cool ? ['cws', 'cwr', 'chs', 'chr', 'secS', 'secR'] : ['hv', 'mv', 'gen', 'A', 'B', 'bat']) as Medium[];
+  const nCabs = loads.filter((id) => d.byId[id].sym === 'cab').length, nBlocks = loads.filter((id) => d.byId[id].sym === 'snb').length;
+  const media = (cool ? ['cws', 'cwr', 'chs', 'chr', 'secS', 'secR', 'mu'] : ['hv', 'mv', 'gen', 'A', 'B', 'bat', 'aux']) as Medium[];
+  const fb = d.byId[`sn${focus}`], zm = d.zoom, gi = genOf(pod), gen = C[`gen${gi}`], groups = mvGroupsOf(), myG = groups.find((x) => x.ks.includes(focus))!;
+  const feedsCount = [2, 1, 0].map((f) => P.sns.filter((s: any) => s.feeds === f).length);
+  const word = (id: string, yes: string, no: string) => (C[id] ? (C[id].fault ? '故障' : yes) : no);
+  const insetLines: string[] = cool ? [
+    `水力模块泵组：${hm.map((c: any, i: number) => `HM-${i + 1} ${MODE[c.mode] ?? c.mode}`).join(' · ')}`,
+    `冷却塔 ${nCT} 台：运行 ${cnt(P.towers, 'running')} · 备用 ${cnt(P.towers, 'standby')} · 故障 ${P.towers.filter((t: any) => t.fault).length}`,
+    `冷源 UPS：${coolUps} · 一次侧供水 ${P.tfws.toFixed(1)} °C`,
+    `风墙：${Array.from({ length: FAN_WALLS }, (_, i) => C[`fw_${pod}_${i + 1}`]).map((c: any, i: number) => `FW-${i + 1} ${c ? (c.fault ? '故障' : MODE[c.mode] ?? '运行') : '—'}`).join(' · ')} · 送风 ${rd.tair}`,
+    `补水：${word('water', '正常', '—（仿真里还没有）')}`,
+    `TMU 组 ${fid}：流量 ${pct(fsn.cdu.flow)} · ${Array.from({ length: TMU_PER_SN }, (_, j) => { const p = C[`cdu_${pod}_${focus}_p${j + 1}`]; return p ? (p.fault ? '故障' : pct(p.speed)) : '—'; }).join(' / ')}`,
+    `超节点 ${fid} 最高结温 ${fsn.temp.toFixed(0)} °C`,
+  ] : [
+    `中压组 ${myG.g}（带超节点 ${pod}-${myG.ks[0]} ~ ${pod}-${myG.ks[myG.ks.length - 1]}）`,
+    `　进线 A / B：${SIDES.map((S) => word(`mvf_${pod}_${myG.g}_${S}`, st[`mvf${S}${myG.g}`].on ? '带电' : '无电', '—')).join(' / ')} · 母线段 A / B：${SIDES.map((S) => (st[`mvb${S}${myG.g}`].on ? '带电' : '失电')).join(' / ')} · 母联：${word(`mvt_${pod}_${myG.g}`, st[`mvt${myG.g}`].on ? '合' : '分', '—')}`,
+    `柴发 G${gi}：${gen ? MODE[gen.mode] ?? gen.mode : '—'}${gen?.setsOut ? `（坏 ${gen.setsOut} 台）` : ''} · 并机母线：${word(`genbus${gi}`, '正常', '—')}`,
+    `超节点 ${fid}：${fsn.power ? mw(fsn.power) : ''}${fsn.capFreq < 0.999 ? ` · 功率封顶 ${pct(fsn.capFreq)}` : ''}`,
+    `　变压器 A / B：${SIDES.map((S) => (fsn.txs?.[S]?.live ? '带电' : '失电')).join(' / ')} · 低压母联：${word(`lvt_${pod}_${focus}`, st[`lvt${focus}`].on ? '合' : '分', '—')}`,
+    ...(fsn.upss ?? []).map((u: any) => `　UPS-${u.side}：${MODE[u.mode] ?? u.mode} · ${mw(u.load)}（${pct(u.load / UPS_KW)}）${u.modsOut ? ` · 退出 ${u.modsOut} 台` : ''} · 电池 ${pct(u.soc)}${C[`bat_${pod}_${focus}_${u.side}`]?.cabsOut ? `（坏 ${C[`bat_${pod}_${focus}_${u.side}`].cabsOut} 柜）` : ''}`),
+    `　母线槽 A / B：${SIDES.map((S) => word(`bw_${pod}_${focus}_${S}`, st[`bw${S}${focus}`].on ? '有电' : '无电', '—')).join(' / ')}`,
+  ];
 
   return <div className="wb-two pl">
     <aside className="ck-par">
       <h4>{cool ? '冷却系统图' : '供电单线图'}</h4>
-      <label><span>看哪个 POD</span>
-        <select value={pod} onChange={(e) => setState({ plant: { pod: e.target.value, sel: null } })}>{Object.keys(sim.pods).map((p) => <option key={p} value={p}>POD-{p}（{+p <= 8 ? '1' : '2'} 号楼）{sim.pods[p].health !== 'ok' ? ' · 有告警' : ''}</option>)}</select></label>
-      <div className="tr-btns"><button onClick={() => H.locate(null, pod, sys)}>在 3D 里看这个 POD</button></div>
+      <label><span>看哪个{ZL}</span>
+        <select value={pod} onChange={(e) => setState({ plant: { pod: e.target.value, sel: null, focus: 1 } })}>{Object.keys(sim.pods).map((p) => <option key={p} value={p}>{sim.pods[p].name ?? `${Z} ${p}`}（{CAMPUS.layout === 'wuhu' || +p <= 12 ? '1' : '2'} 号楼）{sim.pods[p].health !== 'ok' ? ' · 有告警' : ''}</option>)}</select></label>
+      <label><span>放大哪个超节点</span>
+        <select value={focus} onChange={(e) => zoomTo(+e.target.value)}>{P.sns.map((s: any) => <option key={s.k} value={s.k}>超节点 {s.id}{s.job ? '' : '（空闲 / 热备）'}{snStatus(s.k) !== 'ok' ? ` · ${ST_TEXT[snStatus(s.k)] ?? ''}` : ''}</option>)}</select></label>
+      <div className="tr-btns"><button onClick={() => H.locate(null, pod, sys)}>在 3D 里看这个{ZL}</button></div>
+      <p className="hint">图分两级：上面是这个{ZP}的总图，从源头画到每个超节点的一个方块（{nSN} 个）；下面是选中超节点的放大图，画到 20 台机柜。点方块换放大的超节点。</p>
 
       <h4>选中的设备</h4>
       {selNode ? <>
-        <p className="pl-sel"><b>{selNode.tag ? `${selNode.tag} · ` : ''}{selNode.name}</b>{selNode.comp && <i className="pill" data-st={status(selNode)}>{ST_TEXT[status(selNode)] ?? status(selNode)}</i>}</p>
+        <p className="pl-sel"><b>{selNode.tag ? `${selNode.tag} · ` : ''}{selNode.name}</b>{(selNode.comp || selNode.sym === 'snb') && <i className="pill" data-st={status(selNode)}>{pending(selNode) ? '仿真里还没有' : ST_TEXT[status(selNode)] ?? status(selNode)}</i>}</p>
         {desc && <table className="pl-rows"><tbody>{desc.rows.map(([k, v]: [string, string]) => <tr key={k}><td>{k}</td><td>{v}</td></tr>)}</tbody></table>}
         {selNode.desc && <p className="hint">{selNode.desc}</p>}
-        {tr && <p className="hint">{!tr.edges.size ? <>图上它没有接线。</> : srcs.length ? <>{cool ? '冷量来自' : '电来自'}：<b>{srcs.join('、')}</b>。</> : <>它是源头。</>}{loads.length ? <> 它下游有 <b>{loads.filter((id) => d.byId[id].sym === 'cab').length}</b> 台机柜{loads.some((id) => d.byId[id].sym === 'load') ? '，以及图上虚线框里的负载' : ''}。</> : null} 图上加粗的是相关的管线，其余淡出。</p>}
+        {tr && <p className="hint">{!tr.edges.size ? <>图上它没有接线。</> : srcs.length ? <>{cool ? '冷量来自' : '电来自'}：<b>{srcs.join('、')}</b>。</> : <>它是源头。</>}{nCabs || nBlocks ? <> 它下游有{nCabs ? <>放大图里的 <b>{nCabs}</b> 台机柜</> : null}{nCabs && nBlocks ? '，以及' : ''}{nBlocks ? <>另外 <b>{nBlocks}</b> 个超节点（各 20 台机柜）</> : null}{loads.some((id) => d.byId[id].sym === 'load') ? '，还有图上虚线框里的负载' : ''}。</> : null} 图上加粗的是相关的管线，其余淡出。</p>}
         <div className="tr-btns">
-          <button onClick={() => H.locate(selNode.comp ?? null, pod, sys)}>{selNode.comp ? '在 3D 里看这台设备' : '在 3D 里看它所在的 POD'}</button>
-          {selNode.comp && desc && (faulty ? <button onClick={() => { H.repair(selNode.comp!); force(); }}>修复</button> : desc.injectable && selComp.type !== 'rack' && selComp.type !== 'ic' ? <button className="danger" onClick={() => { H.inject(selNode.comp!); force(); }}>注入故障</button> : null)}
+          <button onClick={() => H.locate(selComp ? selNode.comp! : null, pod, sys)}>{selComp ? '在 3D 里看这台设备' : `在 3D 里看它所在的${ZL}`}</button>
+          {selComp && desc && (faulty ? <button onClick={() => { H.repair(selNode.comp!); force(); }}>修复</button> : desc.injectable && selComp.type !== 'rack' && selComp.type !== 'ic' ? <button className="danger" onClick={() => { H.inject(selNode.comp!); force(); }}>注入故障</button> : null)}
         </div>
-        {!selNode.comp && <p className="hint">仿真里它没有单独的状态和故障模式，所以这里不能注入。</p>}
+        {pending(selNode) ? <p className="hint">这是按图纸新加的部件（编号 {selNode.comp}），仿真里暂时还没有，所以现在没有状态、不能注入；仿真加上以后这里自动接上。</p>
+          : !selNode.comp && selNode.sym !== 'snb' && <p className="hint">仿真里它没有单独的状态和故障模式，所以这里不能注入。</p>}
         <button className="link" onClick={() => pick(null)}>取消选中</button>
       </> : <p className="hint">点图上任意一台设备或一段管线：会标出它的{cool ? '水' : '电'}从哪里来、供给哪些机柜{cool ? '、回水走哪条路' : ''}。设施设备可以直接在这里注入故障，图和 3D 同时变化。</p>}
 
       <h4>图例</h4>
       <div className="pl-legend">
         {media.map((m) => <span key={m}><i style={{ background: M_COLOR[m] }} />{M_NAME[m]}</span>)}
-        <span><i style={{ background: OFF }} />虚线灰色：没有流量 / 没有电</span>
+        <span><i style={{ background: OFF }} />虚线灰色：没有流量 / 没有电（或仿真里还没有这个部件）</span>
         <span><i style={{ background: BAD }} />红色：{cool ? '回液超过 85°C 降频线' : 'UPS 输出不稳定'}</span>
-        {cool ? <span><svg width="14" height="10"><path d="M1 1L13 9L13 1L1 9Z" fill="#fff" stroke="#4a545e" /></svg>关断阀</span> : <span><svg width="14" height="10"><rect x="3" y="1" width="8" height="8" fill="#d99a00" /></svg>断路器（实心 = 合）</span>}
+        {cool ? <span><svg width="14" height="10"><path d="M1 1L13 9L13 1L1 9Z" fill="#fff" stroke="#4a545e" /></svg>关断阀</span> : <span><svg width="14" height="10"><rect x="3" y="1" width="8" height="8" fill="#d99a00" /></svg>断路器 / 母联（实心 = 合）</span>}
         {cool && <span><svg width="14" height="14"><circle cx="7" cy="7" r="6" fill="#fff" stroke="#27313b" /><path d="M1 7L13 7" stroke="#27313b" strokeWidth="0.8" /></svg>仪表（TT 温度 · FT 流量 · TI 结温）</span>}
-        {cool ? <span>机柜格子的颜色 = NPU 结温</span> : <span>机柜格子上半 = A 路有电，下半 = B 路有电</span>}
+        {cool ? <span>机柜格子的颜色 = NPU 结温；方块里是二次侧流量和最高结温</span> : <span>机柜格子上半 = A 路有电，下半 = B 路有电；方块底下两条 = 这个超节点的 A / B</span>}
       </div>
 
       <h4>从源头到{cool ? '冷板' : '节点'}，一共这几段</h4>
       <ol className="pl-chain">{CHAIN[sys].map((s) => <li key={s}>{s}</li>)}</ol>
-      <p className="hint">这是示意性的系统图，用来说明连接关系和故障时哪一段受影响，不是施工图：管径、阀门数量、开关柜回路数没有按工程设计展开。结构按华为公开的 3D 数据中心概要设计图（强电、暖通动力两册）；{cool ? '图纸上一栋楼的冷却塔和水力模块是按象限共用的，这里摊到每个 POD 画成 4 台塔、3 组泵；几用几备、每组泵带多少热量是假设。' : '图纸上没有 POD 和超节点，这里按一个供电单元带一个超节点处理；电池备电时间（10 分钟）是假设，母联没有建模。'}{cool ? '流量和温度来自仿真的简化模型（一次侧按整个 POD 一个水温、二次侧按每个 CDU 一个流量），不是 CFD 或水力计算，也没有实测。' : '负载和电池电量来自仿真的简化模型，没有做潮流和短路计算，也没有实测。存储柜和管理柜的配电在 3D 和这张图里都没有画。'}</p>
+      <p className="hint">这是示意性的系统图，用来说明连接关系和故障时哪一段受影响，不是施工图：管径、阀门数量、开关柜回路数没有按工程设计展开，设备在图上的位置是示意。结构按华为公开的 3D 数据中心概要设计图（强电、暖通动力两册）。
+        {CAMPUS.layout === 'wuhu' ? '图纸上没有超节点，这里按一个供电单元带一个超节点处理（假设）。' : '图纸上没有 POD 和超节点：这里按一个供电单元带一个超节点处理；图纸上按象限共用的冷却塔和水力模块，摊到每个 POD 画成 4 台塔、3 组泵（假设）。'}
+        {cool ? `几用几备（冷却塔留 1 台、泵组 2 用 1 备、TMU 和风墙 3 用 1 备）、每台带多少热量、蓄水池能撑多久都是假设；风墙的冷冻水在图纸上来自单独的风冷水力模块，仿真里没有单独建模。流量和温度来自仿真的简化模型（一次侧按整个${ZP}一个水温、二次侧按每个超节点一个流量），不是 CFD 或水力计算，也没有实测。`
+          : `哪几个供电单元接哪一对中压母线是按序号排的（假设）；柴发每组 ${CAMPUS.simGens.perSet} 台 ${CAMPUS.simGens.perSet - 1} 用 1 备（图纸：7 ~ 9 用 1 备）；电池和冷源 UPS 的备电时间（各 10 分钟）是假设；冷源专用的中压母线没有建模。负载和电池电量来自仿真的简化模型，没有做潮流和短路计算，也没有实测。存储柜和管理柜的配电在 3D 和这张图里都没有画。`}</p>
     </aside>
 
     <main className="wb-main">
       <div className="wb-cards">
         {cool ? <>
           <div><b>一次侧供水温度</b><em style={{ color: P.tfws > 25.8 ? '#d98613' : undefined }}>{P.tfws.toFixed(1)} °C</em><span>设定 25 °C · 没有蓄冷罐，冷源全停后只靠管路里的水</span></div>
-          <div><b>散热能力 / 热负荷</b><em>{(P.capacity / 1000).toFixed(1)} / {(P.heat / 1000).toFixed(1)} MW</em><span>单台冷却塔 {(CAMPUS.pod.chillerKw / 1000).toFixed(1)} MW · 单组泵 5 MW（都是假设）</span></div>
-          <div><b>在运行的泵组 / 冷却塔</b><em>{P.nCH} / {P.nCT}</em><span>泵组 {HM_SETS} 组 2 用 1 备 · 冷却塔 {CAMPUS.pod.towers} 台 3 用 1 备（假设）· 冗余 {P.coolRed}</span></div>
+          <div><b>散热能力 / 热负荷</b><em>{(P.capacity / 1000).toFixed(1)} / {(P.heat / 1000).toFixed(1)} MW</em><span>单台冷却塔 {(CAMPUS.pod.chillerKw / 1000).toFixed(1)} MW · 单组泵 {(CAMPUS.pod.pumpSetKw / 1000).toFixed(1)} MW（都是假设）</span></div>
+          <div><b>在运行的泵组 / 冷却塔</b><em>{P.nCH} / {P.nCT}</em><span>泵组 {HM_SETS} 组 2 用 1 备 · 冷却塔 {nCT} 台 {nCT - 1} 用 1 备（假设）· 冗余 {P.coolRed}</span></div>
           <div><b>最热的超节点</b><em style={{ color: Math.max(...P.sns.map((s: any) => s.temp)) > 85 ? '#c0392b' : undefined }}>{Math.max(...P.sns.map((s: any) => s.temp)).toFixed(0)} °C</em><span>85 °C 降频 · 105 °C 保护下电 · 冷源 UPS：{coolUps}</span></div>
         </> : <>
-          <div><b>中压母线电源</b><em style={{ color: mvLive ? undefined : '#c0392b' }}>{({ utility: '市电', gen: '柴发', none: '无' } as any)[sim.comps.mv.source]}</em><span>{mvLive ? '母线带电' : '母线失电'} · 柴发 {sim.gens.filter((g: any) => g.mode === 'running').length} / {sim.gens.length} 组在运行</span></div>
-          <div><b>POD 功率</b><em>{mw(P.power)}</em><span>{['有超节点两路都断', '有超节点只剩单路', '4 个超节点都是 A / B 双路'][P.feeds] ?? ''}{P.capFreq < 0.999 ? ` · 功率封顶 ${pct(P.capFreq)}` : ''}</span></div>
+          <div><b>中压电源</b><em style={{ color: mvLive ? undefined : '#c0392b' }}>{({ utility: '市电', gen: '柴发', bess: '园区储能', none: '无' } as any)[mvSrc] ?? mvSrc}</em><span>{mvLive ? '母线带电' : '母线失电'} · 带这个{ZP}的柴发 G{gi}：{gen ? MODE[gen.mode] ?? gen.mode : '—'}</span></div>
+          <div><b>{ZR}功率</b><em>{mw(P.power)}</em><span>{nSN} 个超节点：双路 {feedsCount[0]} · 单路 {feedsCount[1]} · 失电 {feedsCount[2]}{P.capFreq < 0.999 ? ` · 功率封顶 ${pct(P.capFreq)}` : ''}</span></div>
           <div><b>单侧 UPS 容量</b><em>{mw(UPS_KW)}</em><span>{CAMPUS.pod.upsPerSide} × 600kVA（kVA 按 kW 算，假设）· 超节点峰值约 2.3 MW，单侧带得动</span></div>
-          <div><b>冷源 UPS</b><em style={{ color: g2 || mvLive ? undefined : coolSoc > 0 ? '#d98613' : '#c0392b' }}>{coolUps}</em><span>冷却塔、水泵、CDU 由它供电；电池约 10 分钟（假设）</span></div>
-          {P.sns.map((sn: any) => { const up: any[] = sn.upss ?? []; return <div key={sn.id}><b>超节点 {sn.id} 供电单元</b>
+          <div><b>冷源 UPS</b><em style={{ color: g2 || (mvLive && !cups?.fault) ? undefined : coolSoc > 0 && !cups?.fault ? '#d98613' : '#c0392b' }}>{coolUps}</em><span>冷却塔、水泵、TMU 由它供电；电池约 10 分钟（假设）</span></div>
+          {(() => { const up: any[] = fsn.upss ?? []; return <div><b>超节点 {fid} 供电单元（放大的这个）</b>
             <em className="sm" style={{ color: up.every((u) => u.mode === 'online') ? undefined : up.some((u) => u.feedOK) ? '#d98613' : '#c0392b' }}>{up.map((u) => `${u.side} ${MODE[u.mode] ?? u.mode}`).join(' · ')}</em>
-            <span>{up.map((u) => `${u.side} ${mw(u.load)}（${pct(u.load / UPS_KW)}）· 电池 ${pct(u.soc)}`).join('；')}</span></div>; })}
+            <span>{up.map((u) => `${u.side} ${mw(u.load)}（${pct(u.load / UPS_KW)}）· 电池 ${pct(u.soc)}`).join('；')}</span></div>; })()}
         </>}
       </div>
-      <div className="pl-bar"><span className="hint">{g2 ? '仿真现在跑的是下一代设施；这张图只画了当前一代的结构，状态仅供参考。' : cool ? '屋面冷却塔 → 1F 水力模块（冷却泵、板换、冷冻泵）→ 分 / 集水器 → 2F 的 CDU → 两排机柜上方的主管。没有冷机和蓄冷罐。' : '园区变电站和柴发 → 中压配电 → 3F 每个超节点一套变压器和 UPS（电池柜在屋面电池间）→ 配电母线 → 两排机柜上方的小母线。'}</span><span className="grow" /><button onClick={() => svgRef.current && exportSvg(svgRef.current, `aidc-${cool ? 'cooling-pid' : 'power-sld'}-pod${pod}.svg`)}>导出 SVG</button></div>
+      <div className="pl-bar"><span className="hint">{g2 ? '仿真现在跑的是下一代设施；这张图只画了当前一代的结构，状态仅供参考。' : cool ? `上半张：屋面冷却塔 → 1F 水力模块（冷却泵、板换、冷冻泵）→ 分 / 集水器 → 每个超节点的 TMU 组（方块）。下半张：选中超节点的 4 台 TMU → 2F 两排机柜。没有冷机和蓄冷罐。` : `上半张：市电和柴发 → 这个${ZP}的中压组 → 每个超节点的供电单元（方块）。下半张：选中超节点的变压器、UPS、电池柜、母线槽 → 两排机柜。`}</span><span className="grow" /><button onClick={() => svgRef.current && exportSvg(svgRef.current, `aidc-${cool ? 'cooling-pid' : 'power-sld'}-${CAMPUS.layout}-${pod}-${focus}.svg`)}>导出 SVG</button></div>
       <svg ref={svgRef} viewBox={`0 0 ${d.W} ${d.H}`} className="wb-chart pl-svg" role="img" aria-label={cool ? '冷却系统流程图' : '供电单线图'} onClick={() => pick(null)}>
+        {/* 放大图的外框，和它对着总图里哪个方块 */}
+        <path d={`M${fb.x} ${fb.y + fb.h}L${zm.x} ${zm.y}L${zm.x + zm.w} ${zm.y}L${fb.x + fb.w} ${fb.y + fb.h}Z`} fill="#eef4fb" />
+        <rect x={zm.x} y={zm.y} width={zm.w} height={zm.h} rx={8} fill="#f8fafc" stroke="#9fc0e6" strokeDasharray="6 4" />
         {cool ? <>
-          <text x={20} y={30} className="pl-z">屋面</text><text x={20} y={246} className="pl-z">1F 水力模块</text><text x={20} y={600} className="pl-z">2F IT 机房</text>
-          <path d={`M10 175L${660} 175`} className="pl-zl" /><path d={`M10 566L${d.W - 10} 566`} className="pl-zl" />
+          <text x={20} y={30} className="pl-z">屋面</text><text x={20} y={246} className="pl-z">1F 水力模块间</text>
+          <path d={`M10 175L${d.W - 10} 175`} className="pl-zl" />
           <text x={52} y={487} textAnchor="end" className="pl-s">集水器</text><text x={52} y={527} textAnchor="end" className="pl-s">分水器</text>
+          <text x={1408} y={582} className="pl-s">← 1F TMU 平台：</text><text x={1408} y={595} className="pl-s">每个超节点一组</text>
+          <text x={zm.x + zm.w - 10} y={zm.y + 16} textAnchor="end" className="pl-t">超节点 {fid} 的 TMU 组（放大）</text>
+          <text x={zm.x + zm.w - 10} y={zm.y + 30} textAnchor="end" className="pl-s">1F TMU 平台 → 2F 两排机柜</text>
+          <path d={`M${zm.x + 8} 824L${zm.x + zm.w - 8} 824`} className="pl-zl" /><text x={zm.x + 10} y={840} className="pl-z">2F IT 机房</text>
+          <text x={752} y={272} className="pl-s">风墙（2F 风墙间，带约 10% 的风冷热量）</text>
         </> : <>
-          <text x={20} y={30} className="pl-z">园区</text><text x={20} y={306} className="pl-z">3F 配电 · 屋面电池间</text><text x={84} y={564} className="pl-z">2F IT 机房</text>
-          <path d={`M10 290L${d.W - 10} 290`} className="pl-zl" /><path d={`M10 548L${d.W - 10} 548`} className="pl-zl" />
-          <text x={460} y={76} className="pl-s">110kV 母线</text><text x={144} y={196} textAnchor="end" className="pl-s">10kV 市电进线段</text><text x={1140} y={196} className="pl-s">10kV 柴发并机母线</text>
-          <text x={112} y={277} textAnchor="end" className="pl-t">10kV</text><text x={1388} y={277} className="pl-s">中压配电 / ATS</text>
+          <text x={20} y={30} className="pl-z">园区</text>
+          <text x={496} y={62} className="pl-s">110kV 母线</text><text x={760} y={154} className="pl-s">10kV 市电进线段</text><text x={760} y={182} className="pl-s">柴发并机母线 G{gi}</text>
+          <text x={94} y={270} textAnchor="end" className="pl-s">A 段</text><text x={94} y={372} textAnchor="end" className="pl-s">B 段</text><text x={94} y={318} textAnchor="end" className="pl-z">3F</text>
+          {groups.map(({ g, ks }) => { const b = d.byId[`mvbB${g}`]; return <text key={g} x={b.x + b.w / 2} y={248} textAnchor="middle" className="pl-t">中压组 {g} · 带超节点 {pod}-{ks[0]} ~ {pod}-{ks[ks.length - 1]}</text>; })}
+          <text x={zm.x + 10} y={zm.y + 34} className="pl-t">超节点 {fid} 的供电单元（放大）</text>
+          <text x={zm.x + 10} y={zm.y + 48} className="pl-s">3F 电力室，电池柜在屋面电池间</text>
+          <path d={`M${zm.x + 8} 662L${zm.x + zm.w - 8} 662`} className="pl-zl" /><text x={zm.x + 10} y={678} className="pl-z">2F IT 机房</text>
         </>}
-        {[1, 2, 3, 4].map((k) => { const bx = 60 + (k - 1) * 350, sn = P.sns[k - 1], yy = cool ? 596 : 574; return <text key={k} x={bx + (cool ? 160 : 170)} y={yy} className="pl-t" textAnchor={cool ? 'start' : 'middle'}>超节点 {pod}-{k}{cool ? '' : ` · ${sn.power ? mw(sn.power) : ''}`}</text>; })}
-        {d.nodes.filter((n) => ['header', 'bus', 'main'].includes(n.sym)).map((n) => <Node key={n.id} n={n} st="ok" seg={st[n.k!]} sel={selNode?.id === n.id} dim={!!tr && !tr.nodes.has(n.id)} onPick={() => pick(n.id)} />)}
+        {d.nodes.filter((n) => LINES.includes(n.sym)).map((n) => <Node key={n.id} n={n} st={status(n)} seg={st[n.k!]} sel={selNode?.id === n.id} dim={!!tr && !tr.nodes.has(n.id)} onPick={() => pick(n.id)} />)}
         {d.edges.map((e, i) => <Edge key={i} e={e} s={st[e.k]} dim={!!tr && !tr.edges.has(i)} hot={!!tr && tr.edges.has(i)} thin={d.byId[e.a].sym === 'cab' || d.byId[e.b].sym === 'cab'} />)}
-        {d.nodes.filter((n) => !['header', 'bus', 'main'].includes(n.sym)).map((n) => {
-          const c = comp(n);
-          return <Node key={n.id} n={n} st={status(n)} seg={n.k ? st[n.k] : undefined} sub={sub(n)} sel={selNode?.id === n.id} dim={!!tr && !tr.nodes.has(n.id)} onPick={() => pick(n.id)}
-            fill={n.sym === 'cab' && cool ? (c?.type === 'rack' ? (c.powered && !c.off ? heat(c.temp) : '#aab2ba') : '#dfe4e8') : undefined}
-            split={n.sym === 'cab' && !cool ? (() => { const f = feedOf(n.id[3]); return [f.A && c?.powered !== false, f.B && c?.powered !== false] as [boolean, boolean]; })() : undefined} />;
+        {d.nodes.filter((n) => !LINES.includes(n.sym)).map((n) => {
+          const c = comp(n), blk = n.sym === 'snb', f = blk || n.sym === 'cab' ? feedOf(blk ? n.sn! : focus) : null;
+          return <Node key={n.id} n={n} st={status(n)} seg={n.k ? st[n.k] : undefined} sub={sub(n)} sel={selNode?.id === n.id || (blk && n.sn === focus)} dim={!!tr && !tr.nodes.has(n.id)} onPick={() => (blk ? zoomTo(n.sn!) : pick(n.id))}
+            fill={n.sym === 'cab' && cool ? (c?.type === 'rack' ? (c.powered && !c.off ? heat(c.temp) : '#aab2ba') : '#dfe4e8') : blk && cool ? heat(P.sns[n.sn! - 1]?.temp ?? 45) : undefined}
+            split={!cool && f ? [f.A && c?.powered !== false, f.B && c?.powered !== false] as [boolean, boolean] : undefined} />;
         })}
-        <CabinetInset sys={sys} x={cool ? 900 : 1296} y={cool ? 190 : 8} rack={selRack} sim={sim} />
-        {cool && <g transform="translate(900 40)" className="pl-inset">
-          <rect width={420} height={132} rx={8} fill="#fafbfc" stroke="#d5dae0" />
+        <CabinetInset sys={sys} x={cool ? 1072 : 1296} y={cool ? 190 : 430} rack={selRack} sim={sim} />
+        <g transform={`translate(16 ${cool ? 640 : 424})`} className="pl-inset">
+          <rect width={400} height={30 + insetLines.length * 15} rx={8} fill="#fafbfc" stroke="#d5dae0" />
           <text x={12} y={18} className="pl-t">这一刻的状态</text>
-          {[`水力模块泵组：${hm.map((c: any, i: number) => `HM-${i + 1} ${MODE[c.mode] ?? c.mode}`).join(' · ')}`, `冷却塔：${P.towers.map((c: any, i: number) => `CT-${i + 1} ${MODE[c.mode] ?? c.mode}`).join(' · ')}`,
-            `冷源 UPS：${coolUps} · 一次侧供水 ${P.tfws.toFixed(1)} °C`,
-            ...P.sns.map((s: any) => `CDU ${s.id}：流量 ${pct(s.cdu.flow)} · 泵 ${s.pumps.map((p: any) => (p.fault ? '故障' : pct(p.speed))).join(' / ')} · 最高结温 ${s.temp.toFixed(0)} °C`)]
-            .map((t, i) => <text key={i} x={12} y={36 + i * 15} className="pl-s">{t}</text>)}
-        </g>}
+          {insetLines.map((t, i) => <text key={i} x={12} y={36 + i * 15} className="pl-s" style={{ whiteSpace: 'pre' }}>{t}</text>)}
+        </g>
       </svg>
     </main>
   </div>;

@@ -1,7 +1,9 @@
-// 园区规模：各层级的数量和卡数自洽；达到 50 万卡、GW 级；220kV 主变在 N-1 下够用；和事件仿真里的取值一致。
+// 园区规模（POD 布局，默认，见 tests/setup-layout.ts）：各层级的数量和卡数自洽；达到 50 万卡、GW 级；220kV 主变在 N-1 下够用；和事件仿真里的取值一致。
+// 图纸布局（wuhu）的那一遍在 wuhu-campus.test.ts；这里另外查 campusOf() 两种布局都给得出、互不影响。
 import { describe, expect, it } from 'vitest';
-import { CAMPUS, HV_SITES, PUMP_SET_KW, capacity, groupOrigin, levels, DC_SITES, GEN_SITES } from '../../src/model/campus.ts';
-import { BUILDINGS, PODS, SN_PER_POD, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, N_GEN, N_CH, N_HM, UPS_CAP, UPS_PER_SIDE } from '../../src/sim/sim.js';
+import { CAMPUS, DRAWING, HV_SITES, PUMP_SET_KW, campusOf, capacity, groupOrigin, levels, DC_SITES, GEN_SITES } from '../../src/model/campus.ts';
+import { DRAWING as DRAWING_REMAP } from '../../src/remap/aidc-scenario';
+import { LAYOUT, BUILDINGS, PODS, SN_PER_POD, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, N_GEN, N_CH, N_HM, UPS_CAP, UPS_PER_SIDE } from '../../src/sim/sim.js';
 
 describe('园区规模', () => {
   const L = levels(), by = Object.fromEntries(L.map((l) => [l.id, l]));
@@ -40,5 +42,38 @@ describe('园区规模', () => {
     const o = Array.from({ length: CAMPUS.groups }, (_, g) => groupOrigin(g));
     for (let a = 0; a < o.length; a++) for (let b = a + 1; b < o.length; b++) expect(Math.abs(o[a].x - o[b].x) >= CAMPUS.padW || Math.abs(o[a].z - o[b].z) >= CAMPUS.padD).toBe(true);
     for (const s of HV_SITES) for (const d of [...DC_SITES, ...GEN_SITES]) expect(Math.abs(s.x - d.x) > h + 75 || Math.abs(s.z - d.z) > h + 65).toBe(true);
+  });
+  it('当前布局是 POD；叫法是“POD”', () => {
+    expect(LAYOUT).toBe('pod'); expect(CAMPUS.layout).toBe('pod'); expect(CAMPUS.zoneWord).toBe('POD'); expect(by.pod.name).toBe('POD');
+    expect(BUILDINGS.length).toBe(CAMPUS.simulatedBuildings); expect(CAMPUS.mvGroups).toEqual([4]);
+  });
+});
+
+describe('两种布局的园区模型（campusOf）', () => {
+  const W = campusOf('wuhu'), P = campusOf('pod');
+  it('公共部分相同：12 栋楼、机柜规格、220kV 站；布局部分不同', () => {
+    for (const k of ['groups', 'buildingsPerGroup', 'cabsPerSn', 'icabsPerSn', 'nodesPerCab', 'npusPerNode', 'cabPeakKw', 'pue', 'dcSize'] as const) expect(W[k]).toBe(P[k]);
+    expect(W.hv).toEqual(P.hv); expect(CAMPUS).toEqual(P);
+    expect([W.podsPerBuilding, W.snPerPod, W.zoneWord]).toEqual([4, 13, '象限']); expect([P.podsPerBuilding, P.snPerPod, P.zoneWord]).toEqual([12, 4, 'POD']);
+  });
+  it('wuhu：每栋 4 象限 × 13 超节点 = 52，全园区 624 个超节点、约 63.9 万卡；pod：576 个超节点、约 58.9 万卡', () => {
+    const lw = Object.fromEntries(levels(W).map((l) => [l.id, l])), lp = Object.fromEntries(levels(P).map((l) => [l.id, l]));
+    expect(lw.sn.count).toBe(624); expect(lw.campus.cards).toBe(638976); expect(lw.building.cards).toBe(52 * 1024); expect(lw.pod.count).toBe(48); expect(lw.pod.cards).toBe(13312); expect(lw.pod.name).toBe('象限');
+    expect(lp.sn.count).toBe(576); expect(lp.campus.cards).toBe(589824);
+    for (const L of [levels(W), levels(P)]) for (let i = 0; i + 1 < L.length; i++) expect(L[i].cards).toBe(L[i + 1].cards * L[i + 1].per);
+    expect(lw.building.what).toMatch(/象限/); expect(lw.pod.what).toMatch(/象限/); expect(lp.building.what).toMatch(/POD/); expect(lw.building.what).not.toMatch(/POD/);
+  });
+  it('wuhu 的容量核算：220kV 每站坏一台仍够；12 台冷却塔、2 组泵带得动一个象限的峰值；单侧 UPS 带得动一个超节点', () => {
+    const c = capacity(W);
+    expect(c.hvOk).toBe(true); expect(c.upsSingleOk).toBe(true); expect(c.podIt).toBeCloseTo(13 * 2.32, 6);
+    expect(c.podTowerKw).toBe(12 * 2600); expect(c.podPumpKw).toBe(2 * 16250); expect(c.podCoolKw).toBeGreaterThan(c.podIt * 1000);
+    expect(c.itMw).toBeGreaterThan(capacity(P).itMw);
+  });
+  it('图纸上数出来的数只有一个来源（model/campus.ts），图纸布局的分区数量就是从它算的', () => {
+    expect(DRAWING_REMAP).toBe(DRAWING);
+    expect(W.podsPerBuilding).toBe(DRAWING.quadrants); expect(W.podsPerBuilding * W.snPerPod).toBe(DRAWING.unitsPerBuilding);
+    expect(W.pod.towers * W.podsPerBuilding).toBe(DRAWING.towers); expect(W.pod.pumpSets * W.podsPerBuilding).toBe(DRAWING.hydroModules);
+    expect(W.mvGroups.length * W.podsPerBuilding).toBe(DRAWING.mvPairs); expect(W.mvGroups.reduce((a, b) => a + b, 0)).toBe(W.snPerPod);
+    expect(W.pod.upsPerSide).toBe(DRAWING.upsPerSide); expect(W.pod.tmuPerSn).toBe(DRAWING.tmuPerUnit);
   });
 });

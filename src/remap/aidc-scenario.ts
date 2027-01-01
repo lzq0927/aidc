@@ -1,10 +1,11 @@
 // 整座 AIDC 的可用度模型：计算侧沿用 ReMAP 的组网口径（Atlas 950 参考设计，64 卡计算柜、1024 卡超节点），
-// 设施侧的规模按本项目的园区模型（model/campus.ts），楼内的结构按华为公开的 3D 数据中心图纸：外电与中压 → 后备 → 供电单元 → 冷却。
+// 设施侧的规模按本项目的园区模型（model/campus.ts），跟着园区布局走：图纸布局（wuhu）一栋楼 52 个超节点、全园区 624 个；POD 布局一栋楼 48 个、全园区 576 个。
+// 楼内的结构按华为公开的 3D 数据中心图纸：外电与中压 → 后备 → 供电单元 → 冷却。
 // 设施侧的失效率、冗余能接住的比例、修复时间都是本项目的假设（没有实测、没有厂商数据），每一项在 evidence 里写明。
 import { makeLadder, parseCoreModel, type CoreModel, type FaultMode, type Measure } from './model';
 import { syncTopology } from './topology';
 import { topologyScenario } from './topology-scenario';
-import { CAMPUS } from '../model/campus.ts';
+import { CAMPUS, DRAWING } from '../model/campus.ts';
 
 const YEAR = 8760;
 /** “多少年一遇”折成 FIT（次 / 10^9 器件小时）。 */
@@ -42,9 +43,10 @@ const C = { buildings: BUILDINGS, supernodes: SNS, cardsPerSn: CARDS_SN, compute
 // ── 结构依据：华为公开的《3D数据中心概要设计图库》强电、暖通动力两册（读图记录见 docs/design/14）──
 // 图纸给的是结构：有哪些设备、各几台、谁带谁。basis = 'drawing' 的项，台数和分区是从图上读或数出来的（没有全部复核）；
 // basis = 'assumed' 的项图上没有或定不了。失效率、冗余接住的比例、修复时间图上一概没有，仍然全部是本项目的假设。
-// 图纸一栋楼数出 52 个供电单元，本项目一栋楼 48 个超节点；这里按“一个供电单元带一个超节点”处理（假设，图上没有 POD 和超节点的对应关系）。
-/** 图纸上一栋楼的数量（数出来的）：供电单元、IT 中压母线对（每对配一组柴发）、市电回路、冷却塔、液冷水力模块、每象限冷却水立管对。 */
-export const DRAWING = { unitsPerBuilding: 52, mvPairs: 12, feeders: 18, towers: 52, hydroModules: 12, quadrants: 4, riserPairsPerQuadrant: 8, upsPerSide: 5, tmuPerUnit: 4 } as const;
+// 图纸一栋楼数出 52 个供电单元：图纸布局下正好一个供电单元带一个超节点（52 个）；POD 布局下一栋楼是 48 个超节点，仍按“一个供电单元带一个超节点”处理。
+// 这个对应关系是假设：图上没有 POD，也没有超节点。
+/** 图纸上一栋楼的数量：唯一的来源在 model/campus.ts，这里原样转出，给用到它的页面和测试。 */
+export { DRAWING };
 const D = DRAWING, BLD = CARDS / BUILDINGS, QUAD = BLD / D.quadrants, MVG = BLD / D.mvPairs;
 /** 设施分层：从外到内。 */
 export const FACILITY_GROUPS = [
@@ -224,7 +226,7 @@ export function aidcScenario(gen: GenId = 'gen1', preset: string = presetOf(gen)
     ({ ...structuredClone(made), id, name, category, modeIds, effects, applicability: 1, enabled, hold: false, evidence: 'planned', rationale: rationale + '。取值是本项目的假设', source: 'AIDC 数字孪生（假设）' });
   for (const m of facilityMeasures(gen)) model.measures.push(M(m.id, m.name, m.category, m.ids.map((id) => `${id}-fault`),
     m.absorbTo != null ? [{ param: 'quiet.success', op: 'set', value: m.absorbTo, cap: Math.min(0.9999, m.absorbTo + 0.0005) }] : [{ param: 'fit', op: 'reduce', value: m.cut!, cap: Math.min(0.9, m.cut! + 0.2) }], m.enabled, m.rationale));
-  model.name = `整座 AIDC（${gen === 'gen2' ? '下一代' : '当前一代'}）· ${(model.scenario.cards / 10000).toFixed(1)} 万卡 · ${C.groups} 组团 ${PODS} POD`;
+  model.name = `整座 AIDC（${gen === 'gen2' ? '下一代' : '当前一代'}）· ${(model.scenario.cards / 10000).toFixed(1)} 万卡 · ${C.groups} 组团 ${SNS} 个超节点（${PODS} 个${K.zoneWord}）`;
   model.source = `计算侧：ReMAP 组网口径（${preset}）。设施侧：按本项目园区模型分层补上，失效率、冗余接住的比例、修复时间都是假设。${model.source}`;
   return parseCoreModel(model);
 }

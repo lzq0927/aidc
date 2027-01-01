@@ -1,5 +1,19 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`故障回归 · 不启用现场更换 > BAT-hard 1`] = `
+{
+  "alarms": 0,
+  "contained": 0,
+  "events": 3,
+  "mechs": [
+    "D-FAC",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
 exports[`故障回归 · 不启用现场更换 > BOXIO-hard 1`] = `
 {
   "alarms": 1,
@@ -8,6 +22,21 @@ exports[`故障回归 · 不启用现场更换 > BOXIO-hard 1`] = `
   "mechs": [
     "D-HARD",
     "R-MIGRATE",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > BUSWAY-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 0,
+  "events": 3,
+  "mechs": [
+    "D-FAC",
+    "P-PSU",
   ],
   "podOk": 15,
   "recovered": null,
@@ -24,6 +53,7 @@ exports[`故障回归 · 不启用现场更换 > CDU-hard 1`] = `
     "D-DEGR",
     "D-FAC",
     "D-SLA",
+    "I-THERM",
     "R-CKPT",
     "R-MIGRATE",
   ],
@@ -111,6 +141,20 @@ exports[`故障回归 · 不启用现场更换 > CPU-hard 1`] = `
 }
 `;
 
+exports[`故障回归 · 不启用现场更换 > CUPS-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 0,
+  "events": 3,
+  "mechs": [
+    "D-FAC",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
 exports[`故障回归 · 不启用现场更换 > DDR-hard 1`] = `
 {
   "alarms": 1,
@@ -144,11 +188,40 @@ exports[`故障回归 · 不启用现场更换 > FABRIC-hard 1`] = `
 }
 `;
 
-exports[`故障回归 · 不启用现场更换 > GEN-hard 1`] = `
+exports[`故障回归 · 不启用现场更换 > FANWALL-hard 1`] = `
 {
   "alarms": 1,
   "contained": 0,
-  "events": 2,
+  "events": 3,
+  "mechs": [
+    "C-FW",
+    "D-FAC",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > GEN-hard 1`] = `
+{
+  "alarms": 0,
+  "contained": 0,
+  "events": 3,
+  "mechs": [
+    "D-FAC",
+  ],
+  "podOk": 16,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > GENBUS-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 0,
+  "events": 3,
   "mechs": [
     "D-FAC",
   ],
@@ -186,6 +259,20 @@ exports[`故障回归 · 不启用现场更换 > L2DEV-hard 1`] = `
     "N-IC",
   ],
   "podOk": 16,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > LVT-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 0,
+  "events": 3,
+  "mechs": [
+    "D-FAC",
+  ],
+  "podOk": 15,
   "recovered": null,
   "state": "contained",
 }
@@ -250,6 +337,52 @@ exports[`故障回归 · 不启用现场更换 > MODULE-hard 1`] = `
     "R-CKPT",
     "R-ELASTIC",
     "R-PROCESS",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > MVB-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 0,
+  "events": 4,
+  "mechs": [
+    "D-FAC",
+    "P-2N",
+    "P-LVTIE",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > MVF-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 10,
+  "events": 4,
+  "mechs": [
+    "D-FAC",
+    "P-2N",
+    "P-MVTIE",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > MVT-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 0,
+  "events": 3,
+  "mechs": [
+    "D-FAC",
   ],
   "podOk": 15,
   "recovered": null,
@@ -477,12 +610,12 @@ exports[`故障回归 · 不启用现场更换 > TOWER-hard 1`] = `
 exports[`故障回归 · 不启用现场更换 > TX-hard 1`] = `
 {
   "alarms": 1,
-  "contained": 1670,
-  "events": 5,
+  "contained": 0,
+  "events": 4,
   "mechs": [
     "D-FAC",
     "P-2N",
-    "P-PSU",
+    "P-LVTIE",
   ],
   "podOk": 15,
   "recovered": null,
@@ -534,12 +667,27 @@ exports[`故障回归 · 不启用现场更换 > UPSINV-hard 1`] = `
 }
 `;
 
+exports[`故障回归 · 不启用现场更换 > UPSMOD-hard 1`] = `
+{
+  "alarms": 0,
+  "contained": 0,
+  "events": 3,
+  "mechs": [
+    "D-FAC",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
 exports[`故障回归 · 不启用现场更换 > UTIL-hard 1`] = `
 {
   "alarms": 1,
   "contained": 30,
   "events": 10,
   "mechs": [
+    "C-CUPS",
     "D-FAC",
     "P-2N",
     "P-GEN",
@@ -550,12 +698,27 @@ exports[`故障回归 · 不启用现场更换 > UTIL-hard 1`] = `
 }
 `;
 
-exports[`故障回归 · 不启用现场更换 > 组合：市电中断 + 柴发 G2 无法启动 1`] = `
+exports[`故障回归 · 不启用现场更换 > WATER-hard 1`] = `
 {
-  "alarms": 2,
-  "contained": 30,
-  "events": 12,
+  "alarms": 1,
+  "contained": 0,
+  "events": 4,
   "mechs": [
+    "D-FAC",
+  ],
+  "podOk": 16,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > 组合：市电中断 + 柴发 G2 一台机组起机失败 1`] = `
+{
+  "alarms": 1,
+  "contained": 30,
+  "events": 13,
+  "mechs": [
+    "C-CUPS",
     "D-FAC",
     "P-2N",
     "P-GEN",
@@ -572,6 +735,7 @@ exports[`故障回归 · 不启用现场更换 > 组合：市电中断，电池�
   "contained": 750,
   "events": 23,
   "mechs": [
+    "C-CUPS",
     "D-FAC",
     "D-HARD",
     "P-2N",

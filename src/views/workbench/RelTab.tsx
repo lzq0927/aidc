@@ -4,6 +4,7 @@
 import { useMemo, useState } from 'react';
 import { GEN1, GEN2, backupRelay, heatDay, DRY } from '../../model/generation.ts';
 import * as R from '../../remap/index';
+import { CAMPUS } from '../../model/campus.ts';
 import { aidcScenario, facilityOf, facilityGroupsOf, facilityLoss, facilityMeasures, GEN2_RISKS, presetOf, eqHours, layerOfGroup, type GenId } from '../../remap/aidc-scenario';
 
 type Scope = 'compute' | 'aidc';
@@ -46,8 +47,8 @@ function Onion({ a, model, gen }: { a: R.Analysis; model: R.CoreModel; gen: GenI
     {box(22, 44, 360, 84, '① 园区外电', FACILITY_GROUPS[0].note, '#8a6d00', line('fac-grid'))}
     {box(400, 44, 360, 84, '② 后备电源', FACILITY_GROUPS[1].note, '#8a6d00', line('fac-backup'))}
     <rect x={22} y={140} width={W - 44} height={312} rx={10} fill="#fff" stroke="#8a949e" strokeDasharray="6 4" />
-    <text x={36} y={162} className="rl-h">机房楼 → POD（128 个，各自独立的供电和冷源）</text>
-    {box(36, 174, 350, 84, '③ POD 供电', g2 ? '800V 直流 · 2N · 侧柜备电' : '2N', '#d99a00', line('fac-power'))}
+    <text x={36} y={162} className="rl-h">机房楼 → {CAMPUS.zoneWord}（{CAMPUS.groups * CAMPUS.buildingsPerGroup * CAMPUS.podsPerBuilding} 个，各自独立的冷源；供电按超节点分）</text>
+    {box(36, 174, 350, 84, '③ 供电单元', g2 ? '800V 直流 · 2N · 侧柜备电' : '2N', '#d99a00', line('fac-power'))}
     {box(400, 174, 350, 84, '④ 冷却', g2 ? '空冷岛 N+1 + 补冷 + 蓄冷罐' : 'N+1 + 蓄冷罐', '#1490d6', line('fac-cooling'))}
     <rect x={36} y={270} width={W - 72} height={170} rx={8} fill="#f3f7ff" stroke="#1a6fe0" strokeWidth={1.6} />
     <text x={48} y={292} className="rl-h" fill="#1a6fe0">⑤ 计算侧（超节点 → 计算柜 → 节点 → 卡）</text>

@@ -2,9 +2,12 @@
 // 物理层级参考华为 AI DC「3D 数据中心」：每个 POD 是可独立运行的最小单元（故障域边界），
 // 当前一代的设施结构按华为公开的《3D数据中心概要设计图库》（读图记录见 docs/design/14）：
 // 每个超节点一个供电单元（A/B 各一台变压器 + 5 台并联 UPS + 屋面电池柜）；每个 POD 一个水力模块（板换 + 泵）和 4 台冷却塔，没有冷机和蓄冷罐。
-// POD 内有若干超节点（计算柜 + 互联柜 + CDU）。中压和柴发仍按园区一级合并，没有按图纸分组。
+// POD 内有若干超节点（计算柜 + 互联柜 + TMU）。
+// 当前一代的供电链路（部件编号见 reset()）：市电 / 本分区的柴发组 → 10kV 进线 mvf → 中压母线段 mvb（A、B 两段，中间母联 mvt）→ 变压器 tx（A、B 之间低压母联 lvt）
+//   → UPS（5 台并联，modsOut）+ 电池柜 bat（5 个，cabsOut）→ 母线槽 bw → 机柜。冷源侧：每分区一套冷源 UPS cups，带冷却塔、水力模块水泵、TMU；风墙 fw；园区补水 water。
+// 下一代（gen2）不建这些新部件，中压和柴发仍按园区一级合并。
 // 规模：2 栋机房楼 × 8 个 POD（10MW 级）× 4 个超节点 ×（16 计算柜 + 4 互联柜，4:1），每计算柜 64 NPU。
-// 园区级共享：市电变电站、柴发并机组(N+1)、中压配电/ATS。
+// 园区级共享：市电变电站、园区补水；柴发 4 组，当前一代每组 9 台（需 8 台）只带自己的分区，下一代按园区合并（4 组需 3 组）。comps.mv 是园区一级的电源总览。
 // 这是因果模型而不是脚本动画：故障注入任意部件后，影响沿 供电→机柜→NPU→业务 或 冷却→温度→NPU→业务 自动传播。
 // 时间是真实秒。用 advance(span) 往前走：内部按变步长推进，事件刚发生时步长小，之后放大。
 
@@ -41,7 +44,17 @@ export const RACKS_PER_SN = ATLAS950.cabinets;
 export const ICS_PER_SN = D950.interconnectCabinets;
 export const NPU_PER_RACK = D950.npusPerCabinet;
 export const SIDES = ['A', 'B'];
-export const N_GEN = 4;          // 柴发并机组，3 用 1 备
+export const N_GEN = 4;          // 柴发并机组。当前一代：每组带固定的分区；下一代：园区合并，3 用 1 备
+export const GEN_SETS = 9;       // 当前一代每组的机组台数
+export const GEN_SETS_NEED = 8;  // 每组要几台才带得动自己的分区（图纸：7～9 用 1 备；取 8 用 1 备）
+export const BAT_CABS = 5;       // 每侧的电池柜数
+export const N_TMU = 4;          // 当前一代每个超节点的 TMU 台数，3 用 1 备
+export const N_FW = 4;           // 每个冷源分区的风墙台数，3 用 1 备（假设）
+const FW_NEED = N_FW - 1;
+/** 分区内的中压组：每组 A、B 两段 10kV 母线。wuhu 每象限 3 组（超节点 1–4、5–8、9–13），pod 每 POD 1 组。[起, 止] 是超节点序号。 */
+export const MV_GROUPS = WUHU ? [[1, 4], [5, 8], [9, 13]] : [[1, SN_PER_POD]];
+/** 带这个分区的柴发组序号（1..4）：wuhu 第 i 组带象限 i；pod 第 i 组带 POD (i-1)*4+1..i*4。 */
+export const genOf = (p) => (WUHU ? +p : Math.ceil(+p / 4));
 export const N_CH = 4;           // 每个冷源分区的补冷冷机台数（只有下一代有）
 export const N_CT = WUHU ? 13 : 4;   // 每个冷源分区的冷却塔（下一代是干冷器）：图纸每象限 13 台；留 1 台备用是假设
 export const N_HM = 3;           // 当前一代：每 POD 一个水力模块，里面 3 组泵（冷冻泵 + 冷却泵 + 板换），按 2 用 1 备（图纸是每个撬块各 3 台泵，几用几备图上没有）
@@ -67,7 +80,7 @@ const TMU_ABSORB = 0.95;     // TMU 故障时冗余能接住的比例（厂商�
 const G2_TERMS = [[/UPS 是双变换在线式，负载一直由逆变器供电：电源从市电换成锂电不需要切换动作，输出没有中断（0 毫秒）。/g, ''], [/双变换在线模式/g, '市电供电'], [/并机系统/g, ''], [/变压器 TX-/g, '固态变压器 SST-'], [/TX-/g, 'SST-'], [/UPS-/g, '直流电源 '], [/UPS/g, '直流电源'],
   [/锂电/g, 'BBU'], [/冷却塔/g, '干冷器'], [/(?<!补冷)冷机/g, '补冷冷机'], [/CDU/g, 'TMU'], [/逆变器/g, '变换器']];
 const GEN_START = 30;        // s，柴发启动并机时间（假设）
-const GEN_NEED = N_GEN - 1;
+const GEN_NEED = N_GEN - 1;   // 下一代：园区合并，要几组才带得动
 const CH_CAP = WUHU ? 2600 : 3300;   // kW，单台冷却塔（下一代是干冷器）的散热量。假设：N-1 台正好带得动一个分区的峰值
 const CH_START = 300;        // s，冷机启动时间（假设；只有下一代的补冷冷机用）
 const HM_CAP = 5000 * SN_PER_POD / 4;         // kW，水力模块一组泵 + 板换能带的热量（假设：2 组带得动一个 POD）
@@ -77,7 +90,17 @@ const T_FWS_SET = 25;        // °C，一次侧供水温度设定
 const LOOP_C = 270000 * SN_PER_POD / 4;       // kJ/K，下一代单 POD 一次侧水系统热容（含蓄冷罐）：冷站全停时满载约 10 分钟升 20°C（假设）
 const LOOP_C1 = 90000 * SN_PER_POD / 4;       // kJ/K，当前一代：图纸上没有蓄冷罐，只有管路里的水，冷源全停时满载约 3 分钟升 20°C（假设）
 const COOL_UPS = 600;        // s，当前一代冷源 UPS 的电池能撑多久（图纸：冷却塔、水泵、TMU 接在冷源 UPS 输出上；时间是假设）
-const PUMP_DETECT = 3;       // s，CDU 泵故障检测时间
+const MVTIE_DELAY = MECH['P-MVTIE'].real;   // s，一路进线失电到中压母联合上（假设）
+const LVTIE_DELAY = MECH['P-LVTIE'].real;   // s，一台变压器失电到低压母联合上（假设）
+const WATER_HOLD = 12 * 3600; // s，补水中断后蓄水池够用多久（假设）
+const WATER_REFILL = 3600;    // s，补水恢复后蓄水池补满要多久（假设）
+const T_AIR_SET = 25;        // °C，机房送风温度，正常值
+const T_AIR_WARN = 35;       // °C，送风温度告警线（假设）
+const T_AIR_CAP = 40;        // °C，超过后这个分区的机柜限频（假设）
+const AIR_CAP_FREQ = 0.9;    // 送风温度过高时的限频值（假设）
+const AIR_TAU = 300;         // s，机房空气温度的一阶时间常数（假设）
+const AIR_RISE = 36;         // °C，风墙全停时送风温度最终升高多少（假设）；按缺的比例算，缺 1/3 升 12°C
+const PUMP_DETECT = 3;       // s，TMU 故障检测时间（假设）
 const T_THROTTLE = 85;       // °C，NPU 过温降频阈值
 const T_SHUTDOWN = 105;      // °C，过温保护下电阈值
 const TOPO = topology(ATLAS950);
@@ -99,18 +122,24 @@ const rnd = (a) => (Math.random() * 2 - 1) * a;
 const pct = (v) => `${Math.round(v * 100)}%`;
 const pad2 = (n) => String(n).padStart(2, '0');
 const num = (n) => n.toLocaleString('en-US');
+/** 计数类故障：部件里坏了几台（UPS 模块 / 电池柜 / 柴发机组）。检修退出的 UPS 模块（maint）不算故障。 */
+const partsOut = (c) => (c.setsOut || 0) + (c.cabsOut || 0) + Math.max(0, (c.modsOut || 0) - (c.maint || 0));
+/** 一批分区怎么称呼：全部 → “各分区”，否则逐个列出。 */
+const zonesText = (ids) => (ids.length >= PODS.length ? '各分区' : ids.map(zoneName).join('、'));
 
 const FAULT_DESC = {
   utility: '市电中断',
   bess: '变流器故障退出',
   gen: '柴发并机组故障，无法启动',
   mv: '中压母线故障',
+  mvf: '进线回路故障', mvb: '中压母线段故障', mvt: '中压母联拒动', lvt: '低压母联拒动', bat: '电池柜故障', bw: '母线槽故障', genbus: '并机母线故障',
+  cups: '冷源 UPS 故障', fw: '风机故障停转', water: '补水中断',
   tx: '变压器故障跳闸',
   ups: 'UPS 并机系统故障，输出电压波动',
   chiller: '压缩机故障停机',
   tower: '风机故障停机',
-  cdu: '整机故障（双泵失效，二次侧断流）',
-  pump: '泵故障停转',
+  cdu: '公共部分故障（二次侧断流）',
+  pump: '故障停转',
   ic: '互联柜故障（光互联中断）',
   rack: '硬件故障（计算节点宕机 / NPU 掉卡）',
 };
@@ -119,7 +148,9 @@ const FAULT_DESC = {
 const MONITOR = {
   bess: ['储能 EMS', '变流器停机'],
   utility: ['电力监控', '110kV 进线失压'], gen: ['动环监控', '机组启动失败'], mv: ['电力监控', '中压母线失压'], tx: ['动环监控', '保护跳闸，低压侧失压'],
-  ups: ['动环监控', '输出电压越限'], chiller: ['冷站群控', '机组停机'], tower: ['冷站群控', '风机停转'], cdu: ['CDU 控制器', '二次侧流量为零'], pump: ['CDU 控制器', '泵停转，流量下降'],
+  ups: ['动环监控', '输出电压越限'], chiller: ['冷站群控', '机组停机'], tower: ['冷站群控', '风机停转'], cdu: ['TMU 控制器', '二次侧流量为零'], pump: ['TMU 控制器', '一台 TMU 停转'],
+  mvf: ['电力监控', '10kV 进线失压'], mvb: ['电力监控', '母线保护动作'], mvt: ['电力监控', '母联开关控制回路异常'], lvt: ['动环监控', '母联开关控制回路异常'], bat: ['电池管理系统', '电池柜告警并切除'],
+  bw: ['动环监控', '母线槽 / 插接箱保护跳闸'], genbus: ['电力监控', '并机母线故障'], cups: ['动环监控', '冷源 UPS 故障'], fw: ['冷站群控', '风墙风机停转'], water: ['冷站群控', '补水压力低'],
   ic: ['网管', '端口全部 down'], sto: ['存储管理', '心跳丢失'], mgmt: ['管理面心跳', '主用管理柜失联'],
 };
 
@@ -127,6 +158,7 @@ const MODE_TEXT = {
   online: '在线（双变换）', battery: '锂电放电', bypass: '静态旁路（无锂电后备）', unstable: '输出不稳定', fault: '故障隔离', dead: '输出中断',
   standby: '备用', starting: '启动中', running: '运行', cooldown: '冷却停机中', nopower: '失电停机',
 };
+const CUPS_TEXT = { online: '在线（中压供电）', battery: '电池放电，带着冷源', bypass: '旁路（没有后备）', dead: '输出中断' };
 
 export const STATUS_TEXT = { ok: '正常', warn: '降级', fault: '故障', standby: '备用', active: '动作中', off: '停机' };
 
@@ -158,13 +190,14 @@ function makeJobs() {
   }
   return jobs;
 }
+const SN5 = WUHU ? '2-1' : '5-1';   // “两路 UPS 同时故障”用的超节点：pod 布局是 5-1，wuhu 布局没有 5 号分区，取 2-1
 // 组合注入：同时注入多个故障（只是注入清单，不含任何预设过程）
 // 每条故障 = [注入位置, 故障模式, 相对第一条延迟多少秒]；后两项可省
 export const PRESETS = [
   { id: 'grid_ups', title: '市电中断，电池放电中超节点 1-1 两路 UPS 故障', pod: '1', faults: [['utility'], ['ups_1_1_A', 'UPSINV-hard', 15], ['ups_1_1_B', 'UPSINV-hard', 15]] },
   { id: 'ups_maint', title: '超节点 1-1 UPS-B 两台模块检修中，UPS-A 故障', pod: '1', maint: [['ups_1_1_B', 2]], faults: [['ups_1_1_A']] },
-  { id: 'pod', title: '超节点 5-1 A/B 两路 UPS 同时故障', pod: '5', faults: [['ups_5_1_A'], ['ups_5_1_B']] },
-  { id: 'utility_gen', title: '市电中断 + 柴发 G2 无法启动', pod: null, faults: [['utility'], ['gen2']] },
+  { id: 'pod', title: `超节点 ${SN5} A/B 两路 UPS 同时故障`, pod: SN5.split('-')[0], faults: [[`ups_${SN5.replace('-', '_')}_A`], [`ups_${SN5.replace('-', '_')}_B`]] },
+  { id: 'utility_gen', title: '市电中断 + 柴发 G2 一台机组起机失败', pod: null, faults: [['utility'], ['gen2']] },
   { id: 'ups_chiller', title: '超节点 1-1 UPS-A 故障 + 水力模块泵组 HM-1 故障', pod: '1', faults: [['ups_1_1_A'], ['ch_1_1']] },
 ];
 
@@ -189,7 +222,7 @@ export class Sim {
     this.rand = this.rng.next;
     // 机制开关：复位时保留（用户关掉某个机制后可以反复注入对比）
     this.mech = Object.fromEntries(MECHANISMS.map((m) => [m.id, m.on]));
-    this.podIds = PODS;
+    this.podIds = PODS; this.standby = STANDBY;
     this.reset();
   }
 
@@ -200,12 +233,13 @@ export class Sim {
     this.events = [];
     this.sched = makeScheduler();   // 定时事件：到点执行，按时间先后
     this.edges = {};
-    this.coolBulk = false; this.plantDown = false; this.coolSoc = 1;
+    this.lvtQ = { close: [], open: [] };   // 这一步里合上 / 分开的低压母联，攒起来合并成一条日志
     this.mstat = {};   // 机制触发 / 成功次数
     this.comps = this.comps || {}; // 复位时保持对象引用不变（3D 场景持有这些引用）
     this.resetCount = (this.resetCount || 0) + 1;
+    const built = new Set();
     const C = (id, name, type, layer, extra = {}) => {
-      const o = (this.comps[id] ||= {});
+      const o = (this.comps[id] ||= {}); built.add(id);
       for (const k in o) o[k] = undefined;   // 不用 delete：删除属性会让对象退化成字典模式，之后每一步仿真都变慢
       return Object.assign(o, { id, name, type, layer, pod: null, fault: false, status: 'ok', injectable: true, ...extra });
     };
@@ -213,9 +247,13 @@ export class Sim {
     const G2 = this.gen === 'gen2';
     // ---- 园区级供电 ----
     C('utility', '110kV 变电站（市电）', 'utility', 'power', { short: '变电站' });
-    this.gens = Array.from({ length: N_GEN }, (_, n) => n + 1).map((i) => C(`gen${i}`, `柴发并机组 G${i}`, 'gen', 'power', { mode: 'standby', timer: 0, short: `柴发 G${i}` }));
+    // 柴发：当前一代每组 9 台（setsOut = 起不来的台数），每组只带自己的分区（zones）；下一代按园区合并，4 组需 3 组
+    this.gens = Array.from({ length: N_GEN }, (_, n) => n + 1).map((i) => C(`gen${i}`, `柴发并机组 G${i}`, 'gen', 'power',
+      { mode: 'standby', timer: 0, setsOut: 0, sets: G2 ? 1 : GEN_SETS, carry: false, zones: G2 ? PODS : PODS.filter((p) => genOf(p) === i), short: `柴发 G${i}` }));
+    if (!G2) for (const g of this.gens) C(`genbus${g.id.slice(3)}`, `柴发并机母线 G${g.id.slice(3)}`, 'genbus', 'power', { live: false, gen: g.id, short: `并机母线 G${g.id.slice(3)}` });
     C('mv', '中压配电 / ATS', 'mv', 'power', { source: 'utility', live: true, short: '中压配电/ATS' });
-    if (G2) C('bess', '园区构网型储能', 'bess', 'power', { soc: 1, short: '储能' }); else delete this.comps.bess;
+    if (G2) C('bess', '园区构网型储能', 'bess', 'power', { soc: 1, short: '储能' });
+    else C('water', '园区补水', 'water', 'cooling', { level: 1, short: '补水' });   // level = 蓄水池水位（1 = 满）
     this.lostT = null;
 
     // ---- POD ----
@@ -227,32 +265,57 @@ export class Sim {
         tfws: T_FWS_SET, heat: 0, capacity: (N_CT - 1) * CH_CAP, nCH: G2 ? 0 : N_HM - 1, nCT: N_CT - 1, coolRed: 'N+1',
         upss: [], txList: [], chillers: [], towers: [], sns: [], racks: [], ics: [], stos: [], mgmts: [],
         stoState: 'ok', ctl: 'ok', mgmtAct: 0, mgmtT: 0, ovl: 0, capT: 0, relT: 0, capOK: false,
+        // 分区的中压电源（当前一代按分区判断：市电 / 带它的柴发组）、冷源是否有电、送风温度和它引起的限频
+        mvLive: true, mvSrc: 'utility', coolOn: true, coolBulk: false, plantDown: false, tair: T_AIR_SET, airCap: 1,
+        gen: G2 ? null : this.gens[genOf(p) - 1], cups: null, fws: [], mvGroups: [], facil: [],
       });
       for (let i = 1; i <= 4; i++) pod.stos.push(C(`sto_${p}_${i}`, `${zoneName(p)} 存储柜 ${i}`, 'sto', 'storage', { pod: p, short: `存储 ${i}` }));
       for (let i = 1; i <= 2; i++) pod.mgmts.push(C(`mgmt_${p}_${i}`, `${zoneName(p)} 管理柜 ${i}`, 'mgmt', 'mgmt', { pod: p, short: `管理 ${i}` }));
       // 部件类型沿用 chiller：下一代是补冷冷机（4 台），当前一代是水力模块里的泵组（3 组，没有冷机）
-      for (let i = N_HM + 1; i <= N_CH; i++) if (!G2) delete this.comps[`ch_${p}_${i}`];
       for (let i = 1; i <= Math.max(N_CH, N_CT); i++) {
         if (i <= (G2 ? N_CH : N_HM)) pod.chillers.push(C(`ch_${p}_${i}`, G2 ? `${zoneName(p)} 补冷冷机 CH-${i}` : `${zoneName(p)} 水力模块泵组 HM-${i}`, 'chiller', 'cooling',
           { pod: p, mode: !G2 && i < N_HM ? 'running' : 'standby', want: !G2 && i < N_HM, timer: 0, short: G2 ? `CH-${i}` : `HM-${i}` }));
         if (i <= N_CT) pod.towers.push(C(`ct_${p}_${i}`, G2 ? `${zoneName(p)} 干冷器 DRY-${i}` : `${zoneName(p)} 冷却塔 CT-${i}`, 'tower', 'cooling',
           { pod: p, mode: i < N_CT ? 'running' : 'standby', want: i < N_CT, timer: 0, short: G2 ? `DRY-${i}` : `CT-${i}` }));
       }
+      if (!G2) {
+        // 冷源 UPS：带这个分区的冷却塔、水力模块水泵、TMU（和风墙，假设）
+        pod.cups = C(`cups_${p}`, `${zoneName(p)} 冷源 UPS`, 'cups', 'cooling', { pod: p, soc: 1, mode: 'online', short: '冷源 UPS' });
+        for (let i = 1; i <= N_FW; i++) pod.fws.push(C(`fw_${p}_${i}`, `${zoneName(p)} 风墙 FW-${i}`, 'fw', 'cooling', { pod: p, mode: i < N_FW ? 'running' : 'standby', want: i < N_FW, short: `FW-${i}` }));
+        // 中压组：A、B 两段母线各一路进线，中间母联（平时分）
+        MV_GROUPS.forEach(([k0, k1], n) => {
+          const g = n + 1, grp = { g, k0, k1, sns: [], bus: {}, feeder: {}, tie: null, span: '' }, span = grp.span = `超节点 ${p}-${k0}～${p}-${k1}`;
+          for (const side of SIDES) {
+            grp.feeder[side] = C(`mvf_${p}_${g}_${side}`, `${zoneName(p)} 中压组 ${g} 进线 ${side}`, 'mvf', 'power', { pod: p, g, side, live: true, span, short: `进线 ${g}${side}` });
+            grp.bus[side] = C(`mvb_${p}_${g}_${side}`, `${zoneName(p)} 中压组 ${g} 母线 ${side} 段`, 'mvb', 'power', { pod: p, g, side, live: true, span, short: `母线 ${g}${side}` });
+          }
+          grp.tie = C(`mvt_${p}_${g}`, `${zoneName(p)} 中压组 ${g} 母联`, 'mvt', 'power', { pod: p, g, closed: false, armed: false, pending: false, seq: 0, span, short: `中压母联 ${g}` });
+          pod.mvGroups.push(grp); pod.facil.push(grp.feeder.A, grp.feeder.B, grp.bus.A, grp.bus.B, grp.tie);
+        });
+        pod.facil.push(pod.cups, ...pod.fws);
+      }
       for (let k = 1; k <= SN_PER_POD; k++) {
         const id = `${p}-${k}`;
         const sn = Object.assign((this.sns[id] ||= {}), { id, pod: p, k, name: `超节点 ${id}`, racks: [], ics: [], freq: 1, temp: 45, power: 0, healthy: RACKS_PER_SN, job: null, net: 1, reconv: 0, icUp: ICS_PER_SN, out: null,
-          upss: [], txs: {}, feeds: 2, capFreq: 1, load: 0, ovl: 0, capT: 0, relT: 0, capOK: false });
-        // 供电单元 = 一个超节点：A / B 各一台变压器、一组 UPS（5 台并联）、屋面电池间里的电池柜
+          upss: [], txs: {}, bws: {}, lvt: null, mvg: 0, feeds: 2, capFreq: 1, load: 0, ovl: 0, capT: 0, relT: 0, capOK: false });
+        // 供电单元 = 一个超节点：A / B 各一台变压器、一组 UPS（5 台并联）、屋面电池间里的电池柜、到机柜的母线槽；两台变压器低压侧之间有母联
         for (const side of SIDES) {
           sn.txs[side] = C(`tx_${p}_${k}_${side}`, G2 ? `超节点 ${id} 固态变压器 SST-${side}` : `超节点 ${id} 变压器 TX-${side}`, 'tx', 'power', { pod: p, sn: id, side, live: true, short: G2 ? `SST-${side}` : `TX-${side}` });
           const u = C(`ups_${p}_${k}_${side}`, G2 ? `超节点 ${id} 直流电源 ${side}（800V 母线 + 侧柜 CBU / BBU）` : `超节点 ${id} UPS-${side}`, 'ups', 'power',
-            { pod: p, sn: id, side, mode: 'online', soc: 1, volt: G2 ? 800 : 400, load: 0, timer: 0, feedOK: true, short: G2 ? `DC-${side}` : `UPS-${side}` });
+            { pod: p, sn: id, side, mode: 'online', soc: 1, volt: G2 ? 800 : 400, load: 0, timer: 0, feedOK: true, modsOut: 0, maint: 0, short: G2 ? `DC-${side}` : `UPS-${side}` });
           sn.upss.push(u); pod.upss.push(u); pod.txList.push(sn.txs[side]); this.upss.push(u);
-          C(`bat_${p}_${k}_${side}`, G2 ? `超节点 ${id} 侧柜 BBU ${side}` : `超节点 ${id} 电池柜 ${side}`, 'bat', 'power', { pod: p, sn: id, injectable: false, ups: u.id, short: G2 ? `BBU ${side}` : `电池 ${side}` });
+          u.bat = C(`bat_${p}_${k}_${side}`, G2 ? `超节点 ${id} 侧柜 BBU ${side}` : `超节点 ${id} 电池柜 ${side}`, 'bat', 'power', { pod: p, sn: id, side, injectable: !G2, cabsOut: 0, ups: u.id, short: G2 ? `BBU ${side}` : `电池 ${side}` }).id;
+          if (!G2) { sn.bws[side] = C(`bw_${p}_${k}_${side}`, `超节点 ${id} 母线槽 ${side}`, 'bw', 'power', { pod: p, sn: id, side, live: true, ups: u.id, short: `母线槽 ${side}` }); pod.facil.push(sn.bws[side], this.comps[u.bat]); }
         }
-        sn.cdu = C(`cdu_${p}_${k}`, `${G2 ? 'TMU' : 'CDU'} ${id}`, 'cdu', 'cooling', { pod: p, sn: id, flow: 1, short: `${G2 ? 'TMU' : 'CDU'} ${id}` });
-        sn.pumps = [1, 2].map((n) => C(`cdu_${p}_${k}_p${n}`, `${G2 ? 'TMU' : 'CDU'} ${id} 泵${n}`, 'pump', 'cooling',
-          { pod: p, sn: id, speed: 0.5, boost: 0, boosted: false, short: `泵${n}` }));
+        if (!G2) {
+          sn.lvt = C(`lvt_${p}_${k}`, `超节点 ${id} 低压母联`, 'lvt', 'power', { pod: p, sn: id, closed: false, armed: false, seq: 0, short: '低压母联' });
+          sn.mvg = MV_GROUPS.findIndex(([k0, k1]) => k >= k0 && k <= k1) + 1; pod.mvGroups[sn.mvg - 1].sns.push(sn); pod.facil.push(sn.lvt);
+        }
+        // TMU（CDU）：当前一代每个超节点 4 台、3 用 1 备，4 台平时都转、各出 1/4 的流量；下一代沿用原来的两台
+        const nT = G2 ? 2 : N_TMU;
+        sn.cdu = C(`cdu_${p}_${k}`, G2 ? `TMU ${id}` : `TMU（CDU）组 ${id}`, 'cdu', 'cooling', { pod: p, sn: id, flow: 1, short: `TMU ${id}` });
+        sn.pumps = Array.from({ length: nT }, (_, n) => n + 1).map((n) => C(`cdu_${p}_${k}_p${n}`, G2 ? `TMU ${id} 泵${n}` : `超节点 ${id} TMU-${n}`, 'pump', 'cooling',
+          { pod: p, sn: id, speed: (nT - 1) / nT, boost: 0, boosted: false, short: G2 ? `泵${n}` : `TMU-${n}` }));
         for (let i = 1; i <= ICS_PER_SN; i++) {
           const ic = C(`ic_${p}_${k}_${i}`, `互联柜 ${id} IC-${i}`, 'ic', 'compute', { pod: p, sn: id, powered: true, power: IC_POWER, short: `IC-${i}` });
           sn.ics.push(ic); pod.ics.push(ic);
@@ -265,6 +328,8 @@ export class Sim {
         this.sns[id] = sn; this.snList.push(sn); pod.sns.push(sn);
       }
     }
+    // 这一代没有的部件（切换设施架构以后留下来的）删掉
+    for (const id in this.comps) if (!built.has(id)) delete this.comps[id];
 
     // ---- 业务 ----
     this.initWorkload();
@@ -296,6 +361,8 @@ export class Sim {
   }
 
   get clock() { return this.t - this.t0; }
+  /** 兼容旧的读法：冷源 UPS 现在每个分区一套（pods[p].cups.soc），这里给出各分区里最低的电量。 */
+  get coolSoc() { let v = 1; if (this.gen !== 'gen2') for (const p of PODS) v = Math.min(v, this.pods[p].cups.soc); return v; }
 
   // extra: { mech: 机制库 id, mode: 故障模式库 id }
   log(phase, comp, msg, extra = null) {
@@ -344,6 +411,17 @@ export class Sim {
       case 'mgmt': return `mgmt_${p}_${this.pods[p].mgmtAct + 1}`;
       case 'utility': return 'utility';
       case 'gen': return 'gen2';
+      // 当前一代新增的部件（下一代没有这些部件，注入会返回 null）
+      case 'bat': return `bat_${p}_${sn.k}_A`;
+      case 'bw': return `bw_${p}_${sn.k}_A`;
+      case 'lvt': return `lvt_${p}_${sn.k}`;
+      case 'mvf': return `mvf_${p}_${sn.mvg || 1}_A`;
+      case 'mvb': return `mvb_${p}_${sn.mvg || 1}_A`;
+      case 'mvt': return `mvt_${p}_${sn.mvg || 1}`;
+      case 'genbus': return `genbus${genOf(p)}`;
+      case 'cups': return `cups_${p}`;
+      case 'fw': return `fw_${p}_1`;
+      case 'water': return 'water';
     }
     return null;
   }
@@ -375,16 +453,56 @@ export class Sim {
       if (this.on('M-REPAIR')) this.schedule(MECH['M-REPAIR'].real, () => { if (c.devs && c.devs[d]) { this.hit('M-REPAIR', true); this.repair(`${c.id}/d${d}`, '已现场更换'); } });
       return c;
     }
-    if (!c.injectable || c.fault) return null;
-    c.fault = true; c.faultSeq = (c.faultSeq || 0) + 1; c.fmode = m ? m.id : null;
+    if (m && m.gen && m.gen !== this.gen) return null;   // 这一代设施没有这种故障
+    // 计数类故障（当前一代）：部件没有整个坏，只是里面坏了一台——UPS 模块、电池柜、柴发机组。可以重复注入，直到坏完
+    const part = this.gen !== 'gen2' && m ? { 'UPSMOD-hard': ['modsOut', UPS_PER_SIDE], 'BAT-hard': ['cabsOut', BAT_CABS], 'GEN-hard': ['setsOut', GEN_SETS] }[m.id] : null;
+    if (part) {
+      if (!c.injectable || c.fault || (c[part[0]] || 0) >= part[1]) return null;
+      c[part[0]] = (c[part[0]] || 0) + 1;
+    } else {
+      if (!c.injectable || c.fault) return null;
+      c.fault = true;
+    }
+    c.faultSeq = (c.faultSeq || 0) + 1; c.fmode = m ? m.id : null;
     this.beginEpisode(c.name, c.pod, c.layer);
     this.log('fault', c.id, `${c.name}：${m ? m.name : FAULT_DESC[c.type] || '故障'}`, m ? { mode: m.id } : null);
+    // 平时看不出后果的故障（备用件、冗余件）：注入时说明现在怎样、之后什么情况下会出事
+    const note = this.faultNote(c, m);
+    if (note) this.log('action', c.id, note, { join: 'fault' });
     // 监控发现：动环 / 冷站群控 / 网管等监控系统在几秒内告警并定位到故障设备
     const mon = MONITOR[c.type];
     // 定位之后故障设备退出运行（3D 里变灰）；UPS 由自己的保护断路器隔离，见 stepPower
-    if (mon) { const seq = c.faultSeq; this.schedule(tDemo(MECH['D-FAC'].real), () => { if (c.fault && c.faultSeq === seq) { this.hit('D-FAC', true); c.isolated = c.mode !== 'bypass'; this.log('action', c.id, `监控告警：${mon[0]}告警（${c.fmode === 'UPSINV-hard' ? (c.mode === 'bypass' ? '逆变器故障，已转旁路' : '逆变器故障，无输出') : mon[1]}），定位到 ${c.short || c.name}`, { mech: 'D-FAC', join: 'fault' }); } }); }
-    if (this.on('M-REPAIR')) { const seq = c.faultSeq; this.schedule(tDemo(MECH['M-REPAIR'].real), () => { if (c.fault && c.faultSeq === seq) { this.hit('M-REPAIR', true); this.repair(c.id, '已现场更换'); } }); }
+    if (mon) { const seq = c.faultSeq; this.schedule(tDemo(MECH['D-FAC'].real), () => { if ((c.fault || partsOut(c)) && c.faultSeq === seq) { this.hit('D-FAC', true); c.isolated = c.fault && c.mode !== 'bypass'; this.log('action', c.id, `监控告警：${mon[0]}告警（${c.fmode === 'UPSINV-hard' ? (c.mode === 'bypass' ? '逆变器故障，已转旁路' : '逆变器故障，无输出') : c.fmode === 'UPSMOD-hard' ? '一台 UPS 模块故障退出' : mon[1]}），定位到 ${c.short || c.name}`, { mech: 'D-FAC', join: 'fault' }); } }); }
+    if (this.on('M-REPAIR')) { const seq = c.faultSeq; this.schedule(tDemo(MECH['M-REPAIR'].real), () => { if ((c.fault || partsOut(c)) && c.faultSeq === seq) { this.hit('M-REPAIR', true); this.repair(c.id, '已现场更换'); } }); }
     return c;
+  }
+
+  // 注入时的说明：这个故障此刻有没有后果，之后在什么情况下才会有（算出来的，不是预设的结局）
+  faultNote(c, m) {
+    if (this.gen === 'gen2' || !m) return '';
+    const sn = c.sn && this.sns[c.sn], zone = c.pod && this.pods[c.pod];
+    switch (m.id) {
+      case 'UPSMOD-hard': {
+        const cap = capOf(c), peak = sn.racks.length * (RACK_IDLE + RACK_DYN) + sn.ics.length * IC_POWER;
+        return `UPS-${c.side} 的 ${UPS_PER_SIDE} 台模块里有 ${c.modsOut} 台退出，其余 ${UPS_PER_SIDE - c.modsOut} 台均分负载，这一侧的容量从 ${num(UPS_CAP)} kW 降到 ${num(cap)} kW。${cap <= 0 ? '这一侧已经没有容量' : `A、B 两侧都在，业务不受影响；如果另一侧再失电，这一侧独自带超节点 ${sn.id}（此刻 ${num(Math.round(sn.load))} kW，峰值约 ${num(peak)} kW）${cap * 0.95 >= peak ? '仍然带得动' : cap * 0.95 >= sn.load ? '此刻带得动，到峰值要靠功率封顶' : '带不动，要靠功率封顶降频'}`}`;
+      }
+      case 'BAT-hard': {
+        const left = BAT_CABS - c.cabsOut;
+        return left > 0 ? `电池 ${c.side} 的 ${BAT_CABS} 个电池柜里有 ${c.cabsOut} 个被切除，剩 ${left} 个：这一侧的满载备电时间从 ${fmtReal(BAT_AUTONOMY)}缩短到约 ${fmtReal(Math.round((BAT_AUTONOMY * left) / BAT_CABS))}（按柜数比例，假设）。UPS 输入正常时不影响供电`
+          : `电池 ${c.side} 的 ${BAT_CABS} 个电池柜全部切除，这一侧没有备电：UPS-${c.side} 输入一断，这一路立即掉电`;
+      }
+      case 'GEN-hard': {
+        const left = GEN_SETS - c.setsOut, zs = zonesText(c.zones);
+        return left >= GEN_SETS_NEED ? `${c.short} 的 ${GEN_SETS} 台机组里有 ${c.setsOut} 台起不来，剩 ${left} 台，需 ${GEN_SETS_NEED} 台：由组内备用机组补位（N+1），市电中断时这一组仍然带得动 ${zs}`
+          : `${c.short} 只剩 ${left} 台能起机，需 ${GEN_SETS_NEED} 台，这一组带不动：市电中断时它带的 ${zs} 没有柴发`;
+      }
+      case 'GENBUS-hard': return `并机母线故障，${this.comps[c.gen].short} 的机组并不上。平时不影响供电；市电中断时它带的 ${zonesText(this.comps[c.gen].zones)} A、B 两侧都没有柴发，UPS 锂电放空后这些超节点掉电`;
+      case 'MVT-hard': return `母联平时是分开的，此刻不影响供电；但这一组（${c.span}）失去了自投能力：之后一路进线失电，那一段母线无法由另一段带`;
+      case 'LVT-hard': return `低压母联平时是分开的，此刻不影响供电；之后超节点 ${sn.id} 的一台变压器失电时母联合不上，那一侧的 UPS 只能靠锂电，放空后由另一路独自带`;
+      case 'CUPS-hard': return zone.mvLive ? `冷源 UPS 转旁路，由中压直接带 ${zone.name} 的冷却塔、水泵和 TMU，冷源不停；但没有后备，之后中压一失电冷源就停` : '';
+      case 'WATER-hard': return `冷却塔改由蓄水池补水：蓄水够用约 ${fmtReal(WATER_HOLD)}（假设），倒计时开始。放空以后全园区冷却塔的散热量降到 0`;
+    }
+    return '';
   }
 
   repair(target, how = '故障已修复') {
@@ -393,8 +511,9 @@ export class Sim {
     if (c.type === 'rack') { for (const uf of c.uf.filter((x) => !x.cleared && x.path.startsWith(path))) this.repairUnit(uf, how); return; }
     if (c.type === 'ic' && c.devs && path.includes('/d')) { const d = +path.split('/d')[1]; if (c.devs[d]) { c.devs[d] = false; this.log('recover', c.id, `${c.name} 互联设备 ${d + 1} ${how}`, how.includes('更换') ? { mech: 'M-REPAIR' } : null); } return; }
     if (c.type === 'ic' && c.devs && !c.fault) { c.devs.forEach((v, d) => v && this.repair(`${c.id}/d${d}`, how)); return; }
-    if (!c.fault) return;
+    if (!c.fault && !partsOut(c)) return;
     c.fault = false; c.isolated = false; c.fmode = null;
+    if (c.setsOut) c.setsOut = 0; if (c.cabsOut) c.cabsOut = 0; if (c.modsOut) c.modsOut = c.maint || 0;
     // 市电不是换出来的：按"恢复供电"讲
     if (c.type === 'utility') { this.log('recover', c.id, `${c.name}恢复供电`, how.includes('更换') ? { mech: 'M-REPAIR', title: '市电恢复' } : null); return; }
     this.log('recover', c.id, `${c.name} ${how}`, how.includes('更换') ? { mech: 'M-REPAIR' } : null);
@@ -405,13 +524,14 @@ export class Sim {
     const path = String(target), c = this.comps[path.split('/')[0]];
     if (!c) return false;
     if (c.type === 'ic' && c.devs) return path.includes('/d') ? !!c.devs[+path.split('/d')[1]] : c.fault || c.devs.some(Boolean);
-    return c.type === 'rack' ? c.uf.some((x) => !x.cleared && x.path.startsWith(path)) : !!c.fault;
+    return c.type === 'rack' ? c.uf.some((x) => !x.cleared && x.path.startsWith(path)) : !!c.fault || partsOut(c) > 0;
   }
 
   // 按清单注入。带延迟的那几条排到之后的时刻（例如市电中断 15 秒后 UPS 故障）
   injectPreset(p) {
     // 检修状态：某一侧 UPS 有几台模块退出（降冗余运行），之后再出故障
-    for (const [id, n] of p.maint || []) { const u = this.comps[id]; u.modsOut = n; this.log('info', id, `${u.name} 有 ${n} 台模块退出检修，这一侧的容量从 ${num(UPS_CAP)} kW 降到 ${num(capOf(u))} kW`); }
+    // 和“单台 UPS 模块故障”用同一个字段 modsOut；maint 记下其中几台是检修退出的（不算故障，修复时不恢复）
+    for (const [id, n] of p.maint || []) { const u = this.comps[id]; u.modsOut = u.maint = n; this.log('info', id, `${u.name} 有 ${n} 台模块退出检修，这一侧的容量从 ${num(UPS_CAP)} kW 降到 ${num(capOf(u))} kW`); }
     for (const [t, m, delay] of p.faults) { if (delay > 0) this.schedule(delay, () => this.inject(t, m)); else this.inject(t, m); }
   }
 
@@ -467,10 +587,15 @@ export class Sim {
     const utilOK = !c.utility.fault;
     c.utility.status = utilOK ? 'ok' : 'fault';
 
-    // 园区柴发（N+1）
-    let gensRunning = 0;
+    const G2 = this.gen === 'gen2', mv = c.mv, wasLive = mv.live, bess = c.bess;
+    // 柴发。下一代：园区合并，4 组需 3 组，g.fault = 整组起不来。
+    // 当前一代：每组 9 台需 8 台（setsOut = 起不来的台数），并机母线坏了整组并不上；每组只带自己的分区（g.zones）
+    let gensRunning = 0, gensAvail = 0;
     for (const g of this.gens) {
-      if (g.fault) g.mode = 'fault';
+      const bus = G2 ? null : c[`genbus${g.id.slice(3)}`];
+      const avail = G2 ? !g.fault : GEN_SETS - g.setsOut >= GEN_SETS_NEED && !bus.fault;
+      if (avail) gensAvail++;
+      if (!avail && (G2 || (!utilOK && this.on('P-GEN')))) g.mode = 'fault';
       else if (!utilOK && this.on('P-GEN')) {
         if (g.mode === 'standby' || g.mode === 'fault' || g.mode === 'cooldown') { g.mode = 'starting'; g.timer = GEN_START; }
         else if (g.mode === 'starting') { g.timer -= dt; if (g.timer <= 0) g.mode = 'running'; }
@@ -478,31 +603,52 @@ export class Sim {
       else if (g.mode === 'cooldown') { g.timer -= dt; if (g.timer <= 0) g.mode = 'standby'; }
       else if (g.mode === 'fault') g.mode = 'standby';
       if (g.mode === 'running') gensRunning++;
+      g.carry = g.mode === 'running';
       g.status = { standby: 'standby', starting: 'active', running: 'ok', cooldown: 'active', fault: 'fault' }[g.mode];
+      if (!G2) {
+        if (g.setsOut > 0 && g.status !== 'fault') g.status = avail ? 'warn' : 'fault';
+        bus.live = g.carry; bus.status = bus.fault ? 'fault' : g.carry ? 'ok' : 'standby';
+        // 这一组不可用：只有它带的分区没有柴发
+        this.edge(`gen_na_${g.id}`, !avail && !utilOK && this.on('P-GEN'),
+          () => this.log('impact', g.id, `${g.short} ${bus.fault ? '并机母线故障，机组并不上' : `只有 ${GEN_SETS - g.setsOut} 台能起机，需 ${GEN_SETS_NEED} 台，带不动`}：它带的 ${zonesText(g.zones)} 在市电中断期间没有柴发，UPS 锂电放空后这些超节点掉电。其他分区由各自的柴发组带，不受影响`, { mech: 'P-GEN', ok: false, title: `${g.short} 不可用` }));
+      }
     }
-    this.edge('gen_run', gensRunning >= GEN_NEED,
-      () => { this.hit('P-GEN', true); this.log('action', 'gen1', `${gensRunning} 组柴发并机成功，电压建立（需 ${GEN_NEED} 组${this.gens.some((g) => g.fault) ? '，故障机组由备用机组补位' : ''}，N+1）`, { mech: 'P-GEN', flow: 'done' }); });
+    const gensOK = G2 ? gensRunning >= GEN_NEED : gensAvail > 0 && gensRunning >= gensAvail;   // 能带载的机组都并上了
+    const shortSets = G2 ? [] : this.gens.filter((g) => g.setsOut > 0 && g.carry);
+    this.edge('gen_run', gensOK,
+      () => {
+        this.hit('P-GEN', true);
+        if (G2) this.log('action', 'gen1', `${gensRunning} 组柴发并机成功，电压建立（需 ${GEN_NEED} 组${this.gens.some((g) => g.fault) ? '，故障机组由备用机组补位' : ''}，N+1）`, { mech: 'P-GEN', flow: 'done' });
+        else this.log('action', 'gen1', `${gensRunning} 组柴发并机成功，电压建立，各带自己的分区（每组 ${GEN_SETS} 台需 ${GEN_SETS_NEED} 台${shortSets.length ? `；${shortSets.map((g) => `${g.short} 有 ${g.setsOut} 台起机失败`).join('，')}，由组内备用机组补位` : ''}，N+1）`, { mech: 'P-GEN', flow: 'done' });
+      });
     this.edge('gen_cool', this.gens.some((g) => g.mode === 'cooldown'), null,
       () => this.log('recover', 'gen1', '柴发冷却停机，恢复备用'));
-    this.edge('gen_short', !utilOK && this.gens.filter((g) => !g.fault).length < GEN_NEED,
-      () => this.log('impact', 'gen1', `可用柴发不足 ${GEN_NEED} 组，无法承载园区负载`, { mech: 'P-GEN', flow: 'done', ok: false }));
+    this.edge('gen_short', !utilOK && (G2 ? this.gens.filter((g) => !g.fault).length < GEN_NEED : this.on('P-GEN') && gensAvail === 0),
+      () => this.log('impact', 'gen1', G2 ? `可用柴发不足 ${GEN_NEED} 组，无法承载园区负载` : `${N_GEN} 组柴发都不可用，全园区没有柴发`, { mech: 'P-GEN', flow: 'done', ok: false }));
 
-    // 中压配电 / ATS
-    const mv = c.mv, wasLive = mv.live, G2 = this.gen === 'gen2', bess = c.bess;
+    // 中压配电 / ATS。mv 是园区一级的总览；当前一代每个分区有没有中压电单独判断（pod.mvLive）
     // 下一代：市电失压约 1 秒后园区构网型储能带上负载，撑到柴发并上；储能自己故障或放空就接不上
     if (utilOK) this.lostT = null; else if (this.lostT == null) this.lostT = t;
     const bessOK = G2 && bess && !bess.fault && bess.soc > 0 && this.lostT != null && t - this.lostT >= BESS_DELAY;
-    const src = mv.fault ? 'none' : utilOK ? 'utility' : gensRunning >= GEN_NEED ? 'gen' : bessOK ? 'bess' : 'none';
+    const src = mv.fault ? 'none' : utilOK ? 'utility' : (G2 ? gensRunning >= GEN_NEED : gensRunning > 0) ? 'gen' : bessOK ? 'bess' : 'none';
     if (bess) {
       bess.soc = src === 'bess' ? Math.max(0, bess.soc - dt / BESS_AUTONOMY) : Math.min(1, bess.soc + dt / (4 * BESS_AUTONOMY));
       bess.status = bess.fault ? 'fault' : src === 'bess' ? 'warn' : bess.soc < 0.995 ? 'active' : 'ok';
       this.edge('bess_empty', !bess.fault && bess.soc <= 0, () => this.log('impact', 'bess', '园区储能放空，中压母线失电'));
     }
+    const darkZ = [];   // 园区有电、但自己没有中压电的分区（带它的柴发组不可用）
+    for (const p of PODS) {
+      const z = this.pods[p];
+      z.mvSrc = G2 || src !== 'gen' ? src : z.gen.carry ? 'gen' : 'none';
+      z.wasLive = z.mvLive; z.mvLive = z.mvSrc !== 'none';
+      if (!z.mvLive && src !== 'none') darkZ.push(p);
+      if (!G2) this.edge(`zdark_${p}`, !z.mvLive && src !== 'none', null, () => z.mvLive && this.log('recover', z.upss[0].id, `${z.name} 中压恢复带电，UPS 输入恢复，锂电回充`));
+    }
     if (src !== mv.source) {
       if (src === 'gen') {
         // 输出已经关断并保持的 UPS 不会因为柴发并上而自动恢复
         const dark = this.snList.filter((x) => x.upss.every((u) => u.lock)).map((x) => x.id);
-        mv.tk = this.t; this.log('action', 'mv', `ATS 切换至柴发供电，中压母线恢复带电${dark.length ? `。${dark.map((p) => `超节点 ${p}`).join('、')} 的两套 UPS 输出已经关断并保持，柴发并上后不会自动恢复，要等人工处理` : ''}`, { mech: 'P-GEN', join: 'P-GEN|gen1' });
+        mv.tk = this.t; this.log('action', 'mv', `ATS 切换至柴发供电，中压母线恢复带电${darkZ.length ? `（${zonesText(darkZ)} 除外：带它的柴发组不可用）` : ''}${dark.length ? `。${dark.map((p) => `超节点 ${p}`).join('、')} 的两套 UPS 输出已经关断并保持，柴发并上后不会自动恢复，要等人工处理` : ''}`, { mech: 'P-GEN', join: 'P-GEN|gen1' });
       }
       else if (src === 'utility') this.log('recover', 'mv', '市电恢复，ATS 切回市电供电');
       else if (src === 'bess') { bess.tk = this.t; this.log('action', 'bess', `园区构网型储能带上负载：失压约 ${BESS_DELAY} 秒后储能建立电压，中压母线恢复带电，这 ${BESS_DELAY} 秒由各侧柜的 CBU 和 BBU 顶住。储能满载能撑 ${fmtReal(BESS_AUTONOMY)}，等柴发并机`); }
@@ -512,7 +658,6 @@ export class Sim {
     mv.live = src !== 'none';
     mv.status = mv.fault ? 'fault' : !mv.live ? 'off' : src === 'gen' || src === 'bess' ? 'warn' : 'ok';
     // 中压级事件会让所有 UPS 同时动作：合并成一条日志
-    const bulk = !mv.live || !wasLive;
     this.edge('ups_bulk', !mv.live,
       () => {
         this.hit('P-2N', true); for (const u of this.upss) if (!u.fault) u.tk = this.t;
@@ -521,21 +666,96 @@ export class Sim {
         // 几秒后看一眼业务监控：有没有业务受影响（算出来的，不是预设的）
         this.schedule(5, () => { if (!c.mv.live && this.jobs.every((j) => j.status === 'ok')) this.log('info', 'ups_1_1_A', `锂电放电 5 秒，业务监控没有告警：${this.jobs.length} 个业务全部正常，训练任务每个 step 的耗时没有变化`, { join: 'P-2N|ups_1_1_A' }); });
       },
-      () => this.log('recover', 'ups_1_1_A', 'UPS 输入恢复，转回双变换在线模式，锂电回充'));
+      () => this.log('recover', 'ups_1_1_A', darkZ.length ? `有柴发的分区 UPS 输入恢复，转回双变换在线模式，锂电回充；${zonesText(darkZ)} 仍然没有中压电，继续靠锂电` : 'UPS 输入恢复，转回双变换在线模式，锂电回充'));
     this.edge('gen_start', this.gens.some((g) => g.mode === 'starting'),
-      () => { for (const g of this.gens) if (!g.fault) g.tk = this.t; this.log('action', 'gen1', `柴发收到市电失压信号，自动启动。${N_GEN} 组机组起机、并机、带载约 ${GEN_START} 秒，这段时间全园区靠锂电供电`, { mech: 'P-GEN', flow: 'run' }); });
+      () => { for (const g of this.gens) if (g.mode === 'starting') g.tk = this.t; this.log('action', 'gen1', G2 ? `柴发收到市电失压信号，自动启动。${N_GEN} 组机组起机、并机、带载约 ${GEN_START} 秒，这段时间全园区靠锂电供电` : `柴发收到市电失压信号，自动启动。${N_GEN} 组并机组（每组 ${GEN_SETS} 台，需 ${GEN_SETS_NEED} 台）起机、并机、带载约 ${GEN_START} 秒（假设），这段时间全园区靠锂电供电`, { mech: 'P-GEN', flow: 'run' }); });
     this.edge('gen_off', !utilOK && !this.on('P-GEN'), () => this.log('impact', 'gen1', '柴发自启动已关闭：市电中断后只能靠锂电支撑'));
+
+    // 当前一代：分区里的中压组。每组 A、B 两段母线各一路进线，中间母联平时分开
+    if (!G2) for (const p of PODS) {
+      const z = this.pods[p];
+      for (const grp of z.mvGroups) {
+        const { feeder: f, bus: b, tie } = grp;
+        for (const side of SIDES) { f[side].live = z.mvLive && !f[side].fault; f[side].status = f[side].fault ? 'fault' : f[side].live ? 'ok' : 'off'; }
+        // 母联自投：只有一路进线有电、两段母线本身都没坏（母线段故障时合上会把故障带过去）、母联没坏
+        const one = f.A.live !== f.B.live, lost = f.A.live ? 'B' : 'A', busBad = b.A.fault || b.B.fault;
+        const can = this.on('P-MVTIE') && !tie.fault && !busBad;
+        if (one && can) {
+          if (!tie.closed && !tie.armed) {
+            tie.armed = true; const seq = ++tie.seq;
+            this.schedule(MVTIE_DELAY, () => {
+              if (!tie.armed || tie.seq !== seq) return;
+              tie.armed = false; tie.closed = true; tie.tk = this.t; this.hit('P-MVTIE', true);
+              this.log('action', tie.id, `中压母联自投：${b[lost].name} 的进线失电约 ${fmtReal(MVTIE_DELAY)}后母联合上（假设），这一段由 ${lost === 'A' ? 'B' : 'A'} 段的进线带（假设带得动两段的负载）。${grp.sns.length} 个超节点 ${lost} 侧的变压器恢复带电，UPS-${lost} 转回在线；这 ${fmtReal(MVTIE_DELAY)}靠锂电，IT 没有断电`, { mech: 'P-MVTIE' });
+            });
+          }
+        } else {
+          tie.armed = false;
+          if (tie.closed) { tie.closed = false; if (f.A.live && f.B.live) this.log('recover', tie.id, `${tie.name}：两路进线都恢复，母联分闸，A、B 两段恢复分列运行`); }
+        }
+        tie.pending = one && can && !tie.closed;
+        tie.status = tie.fault ? 'fault' : tie.closed ? 'active' : 'standby';
+        for (const side of SIDES) {
+          const bus = b[side], other = side === 'A' ? 'B' : 'A';
+          bus.live = !bus.fault && (f[side].live || (tie.closed && f[other].live));
+          bus.status = bus.fault ? 'fault' : bus.live ? 'ok' : 'off';
+          // 分区有电、这一段却没电：原因在进线或母线段本身。合并成一条，不逐台 UPS 报
+          this.edge(`mvb_${bus.id}`, !bus.live && z.mvLive,
+            () => {
+              this.hit('P-2N', true); for (const x of grp.sns) x.upss.find((u) => u.side === side).tk = this.t;
+              const why = bus.fault ? '母线段本身故障，母联不能合（合上会把故障带到另一段）' : !this.on('P-MVTIE') ? '中压母联自投已关闭' : tie.fault ? '中压母联拒动' : b[other].fault ? '另一段母线也有故障，母联不能合' : '';
+              const tieFail = !bus.fault && this.on('P-MVTIE') && tie.fault && !b[other].fault;   // 该合的时候合不上
+              if (tieFail) this.hit('P-MVTIE', false);
+              this.log(why ? 'impact' : 'action', bus.id, `${bus.name} 失电：${grp.span} 共 ${grp.sns.length} 个超节点 ${side} 侧的变压器输入中断，${grp.sns.length} 套 UPS-${side} 无缝转锂电放电，IT 不断电。`
+                + (why ? `${why}，这一侧的变压器持续失电，接下来看各超节点的低压母联` : `中压母联约 ${fmtReal(MVTIE_DELAY)}后自投（假设），低压母联先等它`), tieFail ? { mech: 'P-MVTIE', ok: false } : { mech: 'P-2N' });
+            },
+            () => bus.live && !tie.closed && this.log('recover', bus.id, `${bus.name} 恢复带电，${grp.sns.length} 个超节点 ${side} 侧的变压器输入恢复`));
+        }
+      }
+    }
+    // 低压母联这一步里的动作：同一时刻合上 / 分开的并成一条
+    const lq = this.lvtQ;
+    if (lq.close.length) {
+      const x0 = lq.close[0], names = lq.close.map((x) => x.sn.id).join('、'), many = lq.close.length > 1;
+      this.hit('P-LVTIE', true);
+      this.log('action', x0.sn.lvt.id, `低压母联合闸：${many ? `超节点 ${names}` : `超节点 ${x0.sn.id}`} 的 TX-${x0.side} 失电约 ${fmtReal(LVTIE_DELAY)}后母联合上（假设），由 TX-${x0.side === 'A' ? 'B' : 'A'} 带两侧 UPS 的输入（假设带得动）。UPS-${x0.side} 输入恢复，转回在线，锂电回充；这 ${fmtReal(LVTIE_DELAY)}靠锂电，IT 没有断电`, { mech: 'P-LVTIE' });
+      lq.close.length = 0;
+    }
+    if (lq.open.length) { this.log('recover', lq.open[0].lvt.id, `超节点 ${lq.open.map((x) => x.id).join('、')}：两台变压器都恢复带电，低压母联分闸，恢复分列运行`); lq.open.length = 0; }
 
     // 供电单元 = 一个超节点。下面的 pod 指这个供电单元（沿用原来的变量名）
     for (const pod of this.snList) {
-      const p = pod.id;
+      const p = pod.id, zone = this.pods[pod.pod], grp = G2 ? null : zone.mvGroups[pod.mvg - 1], lvt = pod.lvt;
       for (const side of SIDES) {
         const tx = pod.txs[side];
-        tx.live = mv.live && !tx.fault;
+        tx.live = (G2 ? mv.live : grp.bus[side].live) && !tx.fault;
         tx.status = tx.fault ? 'fault' : tx.live ? 'ok' : 'off';
       }
+      if (lvt) {
+        // 低压母联：只有一台变压器有电时合上，由它带两侧 UPS 的输入。上级中压母联正在自投时先等它（级差配合）
+        const tA = pod.txs.A, tB = pod.txs.B, one = tA.live !== tB.live, lost = tA.live ? 'B' : 'A';
+        const waitUp = one && !pod.txs[lost].fault && grp.tie.pending, can = this.on('P-LVTIE') && !lvt.fault;
+        if (one && can && !waitUp) {
+          if (!lvt.closed && !lvt.armed) {
+            lvt.armed = true; const seq = ++lvt.seq;
+            this.schedule(LVTIE_DELAY, () => { if (lvt.armed && lvt.seq === seq) { lvt.armed = false; lvt.closed = true; lvt.tk = this.t; this.lvtQ.close.push({ sn: pod, side: lost }); } });
+          }
+        } else {
+          lvt.armed = false;
+          if (lvt.closed) { lvt.closed = false; if (tA.live && tB.live) this.lvtQ.open.push(pod); }
+        }
+        lvt.status = lvt.fault ? 'fault' : lvt.closed ? 'active' : 'standby';
+        this.edge(`lvtno_${p}`, one && !can && !waitUp && zone.mvLive,
+          () => {
+            if (lvt.fault && this.on('P-LVTIE')) this.hit('P-LVTIE', false);
+            this.log('impact', lvt.id, `${lvt.fault ? '低压母联拒动' : '低压母联合闸已关闭'}：超节点 ${p} 的 TX-${lost} 失电，UPS-${lost} 的输入恢复不了，只能靠锂电；放空以后由 ${lost === 'A' ? 'B' : 'A'} 路独自带`, lvt.fault && this.on('P-LVTIE') ? { mech: 'P-LVTIE', ok: false } : null);
+          });
+      }
       for (const u of pod.upss) {
-        const inputOK = pod.txs[u.side].live;
+        const tx = pod.txs[u.side], bat = c[u.bat], bw = pod.bws[u.side];
+        const inputOK = tx.live || (!!lvt && lvt.closed && pod.txs[u.side === 'A' ? 'B' : 'A'].live);
+        const batFrac = G2 ? 1 : (BAT_CABS - bat.cabsOut) / BAT_CABS;   // 还剩几成电池柜：备电时间按比例缩短
+        const bulk = !zone.mvLive || !zone.wasLive;   // 分区一级的事件：所有 UPS 同时动作，日志已经合并
         // 过载跳闸的 UPS：另一路恢复供电后自动重新合闸
         if (u.tripped && pod.upss.some((x) => x !== u && x.feedOK)) u.tripped = false;
         if (u.fault && u.fmode === 'UPSINV-hard' && !G2) {   // 下一代没有静态旁路：按一般故障隔离
@@ -543,9 +763,9 @@ export class Sim {
           if (u.mode !== 'bypass' && u.mode !== 'dead') {
             if (inputOK) {
               u.mode = 'bypass'; u.tk = this.t; this.hit('P-BYP', true);
-              this.log('action', u.id, `转静态旁路：UPS-${u.side} 逆变器关闭，10 毫秒内切到静态旁路，由${mv.source === 'gen' ? '柴发' : '市电'}直接供电，${u.side} 路不断电。旁路期间没有锂电后备，输入一断这一路就掉电`, { mech: 'P-BYP', join: 'fault' });
+              this.log('action', u.id, `转静态旁路：UPS-${u.side} 逆变器关闭，10 毫秒内切到静态旁路，由${zone.mvSrc === 'gen' ? '柴发' : '市电'}直接供电，${u.side} 路不断电。旁路期间没有锂电后备，输入一断这一路就掉电`, { mech: 'P-BYP', join: 'fault' });
             } else {
-              const why = !utilOK ? (this.gens.some((g) => g.mode === 'starting') ? '市电已经中断，柴发还没有并上' : '市电已经中断，柴发没有带上负载') : pod.txs[u.side].fault ? `变压器 TX-${u.side} 已经失电` : '中压母线已经失电';
+              const why = !utilOK ? ((G2 ? this.gens.some((g) => g.mode === 'starting') : zone.gen.mode === 'starting') ? '市电已经中断，柴发还没有并上' : '市电已经中断，柴发没有带上负载') : pod.txs[u.side].fault ? `变压器 TX-${u.side} 已经失电` : '中压母线已经失电';
               u.mode = 'dead'; u.lock = true; this.hit('P-BYP', false);
               this.log('impact', u.id, `UPS-${u.side} 逆变器关闭，转静态旁路失败（${why}，旁路没有电），${u.side} 路输出中断`, { mech: 'P-BYP', ok: false, join: 'fault' });
             }
@@ -567,14 +787,19 @@ export class Sim {
           if (inputOK) {
             if (u.mode === 'battery' || u.mode === 'dead') {
               u.mode = 'online';
-              if (!bulk) this.log('recover', u.id, `${u.name} 输入恢复，转回双变换在线模式，锂电回充`);
+              // 上游（中压组、分区）引起的失电和母联合闸带来的恢复，各有一条合并的日志，这里不逐台报
+              if (!bulk && !u.quiet && !(lvt && lvt.closed)) this.log('recover', u.id, `${u.name} 输入恢复，转回双变换在线模式，锂电回充`);
             }
             u.soc = Math.min(1, u.soc + dt / BAT_RECHARGE);
           } else {
-            if (u.mode === 'online') { u.mode = 'battery'; if (!bulk) { u.tk = this.t; this.hit('P-2N', true); this.log('action', u.id, `${u.name} 输入中断，无缝转锂电放电`, { mech: 'P-2N' }); } }
+            if (u.mode === 'online') {
+              u.mode = 'battery'; u.quiet = bulk || !tx.fault;   // 不是自己的变压器坏了：原因在上游，由上游那条日志说
+              if (!u.quiet) { u.tk = this.t; this.hit('P-2N', true); this.log('action', u.id, `${u.name} 输入中断，无缝转锂电放电${batFrac < 1 ? `（${BAT_CABS} 个电池柜只剩 ${BAT_CABS - bat.cabsOut} 个，备电时间按比例缩短）` : ''}`, { mech: 'P-2N' }); }
+            }
             if (u.mode === 'battery') {
-              u.soc -= (dt / (G2 ? BBU_AUTONOMY : BAT_AUTONOMY)) * Math.max(0.2, u.load / UPS_CAP);
-              if (u.soc <= 0) { u.soc = 0; u.mode = 'dead'; this.log('impact', u.id, `${u.name} 锂电耗尽，输出中断`); }
+              if (batFrac <= 0) u.soc = 0;
+              else u.soc -= (dt / ((G2 ? BBU_AUTONOMY : BAT_AUTONOMY) * batFrac)) * Math.max(0.2, u.load / UPS_CAP);
+              if (u.soc <= 0) { u.soc = 0; u.mode = 'dead'; this.log('impact', u.id, batFrac <= 0 ? `${u.name} 输入中断，电池柜全部故障，没有备电，输出中断` : `${u.name} 锂电耗尽，输出中断`); }
             }
           }
         }
@@ -584,10 +809,12 @@ export class Sim {
           : u.mode === 'battery' ? 397 + rnd(1.5)
             : u.mode === 'unstable' ? clamp(352 + 46 * Math.sin(t * 11) + 22 * Math.sin(t * 23.7) + rnd(8), 250, 430)
               : 0;
-        u.feedOK = u.mode === 'online' || u.mode === 'battery' || u.mode === 'bypass';
-        u.status = u.fault ? 'fault' : { online: 'ok', battery: 'warn', unstable: 'fault', fault: 'fault', dead: 'off' }[u.mode];
-        const bat = c[`bat_${pod.pod}_${pod.k}_${u.side}`];
-        bat.status = u.mode === 'battery' ? 'warn' : u.mode === 'dead' ? 'off' : u.soc < 0.995 ? 'active' : 'ok';
+        const outOK = u.mode === 'online' || u.mode === 'battery' || u.mode === 'bypass';
+        // 母线槽故障：UPS 本身没坏，但这一路到不了机柜
+        if (bw) { bw.live = outOK && !bw.fault; bw.status = bw.fault ? 'fault' : outOK ? 'ok' : 'off'; }
+        u.feedOK = outOK && !(bw && bw.fault);
+        u.status = u.fault ? 'fault' : u.mode === 'online' && partsOut(u) > 0 ? 'warn' : { online: 'ok', battery: 'warn', unstable: 'fault', fault: 'fault', dead: 'off' }[u.mode];
+        bat.status = bat.cabsOut >= BAT_CABS ? 'fault' : u.mode === 'battery' ? 'warn' : u.mode === 'dead' ? 'off' : bat.cabsOut > 0 ? 'warn' : u.soc < 0.995 ? 'active' : 'ok';
       }
 
       // 供电与功率封顶：单路 UPS 容量不足以承载负载时，BMC 按比例限制 NPU 频率（按图纸的容量，单路带得动，正常不会触发）
@@ -614,7 +841,7 @@ export class Sim {
         },
         () => feeds.length === 2 && this.log('recover', pod.upss[0].id, `超节点 ${p} 恢复 A/B 双路供电，每套 UPS 负载率回到 ${pct(loadK)}，2N 冗余恢复`));
       this.edge(`feed0_${p}`, feeds.length === 0,
-        () => { const fu = pod.upss.find((u) => u.fault); this.log('impact', fu ? fu.id : pod.racks[0].id, `超节点 ${p} A/B 两路都没有电，整个超节点掉电：${num(pod.racks.length * NPU_PER_RACK)} 张 NPU 全部下电。其他超节点各有自己的变压器和 UPS，不受影响`, fu ? { join: 'fault' } : null); },
+        () => { const fu = pod.upss.find((u) => u.fault) || SIDES.map((x) => pod.bws[x]).find((x) => x && x.fault); this.log('impact', fu ? fu.id : pod.racks[0].id, `超节点 ${p} A/B 两路都没有电，整个超节点掉电：${num(pod.racks.length * NPU_PER_RACK)} 张 NPU 全部下电。其他超节点各有自己的变压器和 UPS，不受影响`, fu ? { join: 'fault' } : null); },
         () => this.log('recover', pod.racks[0].id, `超节点 ${p} 恢复供电，机柜重新上电`));
       // UPS 过载：超过额定容量后只能短时运行，超时保护跳闸
       const over = feeds.length === 1 && loadK > 1.0;
@@ -661,21 +888,44 @@ export class Sim {
 
   // ---------------- 冷却 ----------------
   stepCooling(dt) {
-    const c = this.comps, G1 = this.gen !== 'gen2';
-    // 当前一代：冷却塔、水力模块水泵、TMU 接在冷源 UPS 的输出上，中压失电时靠电池继续转；下一代冷源直接跟着中压
-    if (G1) this.coolSoc = c.mv.live ? Math.min(1, this.coolSoc + dt / BAT_RECHARGE) : Math.max(0, this.coolSoc - dt / COOL_UPS);
-    const mvLive = c.mv.live || (G1 && this.coolSoc > 0);
-    if (!mvLive) { this.coolBulk = true; this.plantDown = true; }
-    if (G1) this.edge('cool_ups', !c.mv.live && mvLive, () => this.log('action', 'ch_1_1', `冷源由 UPS 供电：冷却塔、水力模块的水泵和 TMU 接在冷源 UPS 的输出上，中压失电后不停机，供水温度不变。冷源 UPS 的电池能撑 ${fmtReal(COOL_UPS)}（假设）`));
-    this.edge('plant_nopower', !mvLive,
-      () => this.log('impact', 'ch_1_1', G1 ? '冷源 UPS 的电池放空，各分区 的冷却塔和水泵停机。没有蓄冷罐，只靠管路里的水，供水温度很快上升' : '各分区 冷站（冷机/冷却塔）失电停机，蓄冷罐放冷维持供水'),
-      () => this.log('action', 'ch_1_1', G1 ? '冷源恢复供电，水泵和冷却塔重新启动' : '冷站恢复供电，冷机重启中'));
+    const c = this.comps, G1 = this.gen !== 'gen2', G2 = !G1;
+    // 园区补水（当前一代）：中断后靠蓄水池，放空以后冷却塔失去蒸发补水，散热量降到 0（闭式 / 干工况不考虑）
+    const water = c.water;
+    if (water) {
+      water.level = water.fault ? Math.max(0, water.level - dt / WATER_HOLD) : Math.min(1, water.level + dt / WATER_REFILL);
+      water.status = water.fault ? 'fault' : water.level < 0.995 ? 'active' : 'ok';
+      const left = water.level * WATER_HOLD;
+      for (const h of [6, 1]) this.edge(`water_${h}h`, water.fault && left <= h * 3600 && left > 0, () => this.log('info', 'water', `补水仍然中断：蓄水池还能撑约 ${h} 小时（假设），放空以后全园区冷却塔的散热量降到 0`));
+      this.edge('water_dry', water.level <= 0,
+        () => this.log('impact', 'water', `蓄水池放空（补水中断已经 ${fmtReal(WATER_HOLD)}，假设）：全园区的冷却塔失去补水，散热量降到 0。各分区一次侧供水温度开始上升`),
+        () => this.log('recover', 'water', '补水恢复，冷却塔恢复散热，蓄水池开始补水'));
+    }
+    const dry = !!water && water.level <= 0;
 
-    let allRunning = true, anyHot = false;
+    let anyHot = false;
+    const toBat = [], stop = { empty: [], off: [], fault: [] }, back = [], restarted = [], cooled = [];
     for (const p of PODS) {
       const pod = this.pods[p];
+      // 冷源的电。当前一代：冷却塔、水力模块水泵、TMU（和风墙，假设）接在本分区冷源 UPS 的输出上，分区中压失电时靠它的电池继续转；
+      // 冷源 UPS 故障时转旁路（中压有电就不停，没有后备）。下一代：冷源直接跟着中压
+      let powered = G2 ? c.mv.live : pod.mvLive, why = '';
+      if (G1) {
+        const cu = pod.cups, was = cu.mode;
+        if (pod.mvLive) { cu.mode = cu.fault ? 'bypass' : 'online'; if (!cu.fault) cu.soc = Math.min(1, cu.soc + dt / BAT_RECHARGE); }
+        else if (this.on('C-CUPS') && !cu.fault && cu.soc > 0) {
+          cu.mode = 'battery'; cu.soc = Math.max(0, cu.soc - dt / COOL_UPS); powered = true;
+          if (was !== 'battery') { cu.tk = this.t; toBat.push(p); }
+        } else { cu.mode = 'dead'; why = cu.fault ? 'fault' : !this.on('C-CUPS') ? 'off' : 'empty'; }
+        cu.status = cu.fault ? 'fault' : cu.mode === 'battery' ? 'warn' : cu.mode === 'dead' ? 'off' : cu.soc < 0.995 ? 'active' : 'ok';
+      }
+      if (!powered && pod.coolOn) stop[why || 'empty'].push(p);
+      if (powered && !pod.coolOn) back.push(p);
+      pod.coolOn = powered;
+      if (!powered) { pod.coolBulk = true; pod.plantDown = true; }
+      if (dry) pod.coolBulk = true;
+
       const heat = pod.power;
-      const G2 = this.gen === 'gen2';
+      let allRunning = true;
       // 下一代：干冷器的能力随气温下降（出水比室外高 8℃，供回水温差 10℃，设计供水 40℃）；不够的部分由补冷冷机补
       const needTrim = G2 ? clamp((this.ambient + 8 - 40) / 10, 0, 1) : 0;
       let required = Math.max(1, Math.ceil(heat / CH_CAP - 0.02));
@@ -689,7 +939,7 @@ export class Sim {
         let running = 0;
         for (const u of units) {
           if (u.fault) u.mode = 'fault';
-          else if (!mvLive) u.mode = u.want ? 'nopower' : 'standby';
+          else if (!powered) u.mode = u.want ? 'nopower' : 'standby';
           else if (u.want) {
             if (u.mode === 'starting') {
               u.timer -= dt;
@@ -712,7 +962,7 @@ export class Sim {
         if (!required) for (const u of pod.chillers) u.want = false;
         else for (const u of pod.chillers.filter((x) => !x.fault).slice(0, required)) if (!u.want) { u.want = true; u.announce = true; }
         this.edge(`trim_${p}`, required > 0,
-          () => p === PODS[0] && this.log('action', pod.chillers[0].id, `室外 ${this.ambient}°C，超过空冷岛的设计点：干冷器只能带 ${pct(1 - needTrim)} 的负载，各分区 的补冷冷机启动（约 ${fmtReal(CH_START)}），这段时间靠蓄冷罐`),
+          () => p === PODS[0] && this.log('action', pod.chillers[0].id, `室外 ${this.ambient}°C，超过空冷岛的设计点：干冷器只能带 ${pct(1 - needTrim)} 的负载，各分区的补冷冷机启动（约 ${fmtReal(CH_START)}），这段时间靠蓄冷罐`),
           () => p === PODS[0] && this.log('recover', pod.chillers[0].id, '气温回落，补冷冷机退出，干冷器带全部负载'));
         nCH = plant(pod.chillers, CH_START, '冷机');
         pod.capacity = nCT * CH_CAP * (1 - needTrim) + nCH * TRIM_CAP;
@@ -722,21 +972,52 @@ export class Sim {
         nCH = plant(pod.chillers, HM_START, '水力模块泵组');
         required = needCT;
         nCT = plant(pod.towers, CT_START, '冷却塔');
-        pod.capacity = Math.min(nCH * HM_CAP, nCT * CH_CAP);
+        pod.capacity = Math.min(nCH * HM_CAP, dry ? 0 : nCT * CH_CAP);
       }
       pod.heat = heat; pod.nCH = nCH; pod.nCT = nCT;
       if (pod.capacity >= heat) pod.tfws += (T_FWS_SET - pod.tfws) * Math.min(1, dt / 60);
       else pod.tfws = Math.min(60, pod.tfws + ((heat - pod.capacity) / (G2 ? LOOP_C : LOOP_C1)) * dt);
       const hot = pod.tfws > 25.8;
-      if (hot) anyHot = true;
+      if (hot && pod.coolBulk) anyHot = true;
       this.edge(`tfws_${p}`, hot,
-        () => !this.coolBulk && this.log('impact', pod.chillers[0].id, `${zoneName(p)} 制冷量不足，一次侧供水温度开始上升`),
-        () => !this.coolBulk && this.log('recover', pod.chillers[0].id, `${zoneName(p)} 一次侧供水温度回落至 ${pod.tfws.toFixed(1)}°C，恢复正常`));
+        () => !pod.coolBulk && this.log('impact', pod.chillers[0].id, `${zoneName(p)} 制冷量不足，一次侧供水温度开始上升`),
+        () => !pod.coolBulk && this.log('recover', pod.chillers[0].id, `${zoneName(p)} 一次侧供水温度回落至 ${pod.tfws.toFixed(1)}°C，恢复正常`));
       const spare = G2 ? pod.towers.filter((u) => !u.fault && !u.want).length : Math.min(pod.chillers.filter((u) => !u.fault && !u.want).length, pod.towers.filter((u) => !u.fault && !u.want).length);
       pod.coolRed = pod.capacity < heat ? '不足' : spare > 0 ? 'N+1' : 'N';
+      if (pod.plantDown && powered && allRunning) { pod.plantDown = false; restarted.push(p); }
+      if (pod.coolBulk && powered && !dry && allRunning && !hot) { pod.coolBulk = false; cooled.push(p); }
+
+      // 风墙（当前一代）：4 台 3 用 1 备（假设），带机房里的风冷热量。不够时送风温度按一阶模型上升；冷冻水温度升高时送风温度跟着升
+      if (G1) {
+        const fws = pod.fws;
+        for (const f of fws) if (f.fault) f.want = false;
+        if (fws.filter((f) => f.want).length < FW_NEED) {
+          const sb = fws.find((f) => !f.want && !f.fault);
+          if (sb && this.on('C-FW')) { sb.want = true; sb.tk = this.t; this.hit('C-FW', true); this.log('action', sb.id, `${zoneName(p)} 备用风墙 ${sb.short} 自动投入（${N_FW} 台 ${FW_NEED} 用 1 备，假设），送风温度不变`, { mech: 'C-FW' }); }
+          else if (sb) this.edge(`nofw_${p}`, true, () => this.log('impact', sb.id, `${zoneName(p)} 风墙备机自动投入已关闭：只有 ${fws.filter((f) => f.want).length} 台风墙在转，风量不够，机房送风温度开始上升`));
+          else this.edge(`fwshort_${p}`, true, () => this.log('impact', fws[0].id, `${zoneName(p)} 只剩 ${fws.filter((f) => f.want).length} 台风墙，没有备机可投，风量不够，机房送风温度开始上升`));
+        } else { this.edges[`nofw_${p}`] = false; this.edges[`fwshort_${p}`] = false; }
+        let run = 0;
+        for (const f of fws) {
+          f.mode = f.fault ? 'fault' : !f.want ? 'standby' : powered ? 'running' : 'nopower';
+          if (f.mode === 'running') run++;
+          f.status = { running: 'ok', standby: 'standby', fault: 'fault', nopower: 'off' }[f.mode];
+        }
+        const target = Math.min(55, T_AIR_SET + (pod.tfws - T_FWS_SET) + (1 - Math.min(1, run / FW_NEED)) * AIR_RISE);
+        pod.tair += (target - pod.tair) * Math.min(1, dt / AIR_TAU);
+        this.edge(`tair_${p}`, pod.tair > T_AIR_WARN,
+          () => this.log('impact', fws[0].id, `${zoneName(p)} 机房送风温度超过 ${T_AIR_WARN}°C（此刻 ${pod.tair.toFixed(1)}°C），高温告警。超过 ${T_AIR_CAP}°C 这个分区的机柜要限频`),
+          () => this.log('recover', fws[0].id, `${zoneName(p)} 机房送风温度回落到 ${pod.tair.toFixed(1)}°C，告警解除`));
+        // 送风温度过高：这个分区的机柜限频（属于过温降频，关掉“过温降频”就不限）
+        const capWant = this.on('I-THERM') && (pod.tair > T_AIR_CAP || (pod.airCap < 1 && pod.tair > T_AIR_CAP - 2));
+        pod.airCap = capWant ? AIR_CAP_FREQ : 1;
+        this.edge(`aircap_${p}`, capWant,
+          () => { this.hit('I-THERM', true); this.log('action', pod.racks[0].id, `${zoneName(p)} 机房送风温度超过 ${T_AIR_CAP}°C：这个分区的 ${pod.racks.length} 个计算柜限频到 ${pct(AIR_CAP_FREQ)}（假设），减少发热`, { mech: 'I-THERM', title: '送风温度过高，限频' }); },
+          () => this.log('recover', pod.racks[0].id, `${zoneName(p)} 机房送风温度回落，机柜限频解除`));
+      }
 
       for (const sn of pod.sns) {
-        const cdu = sn.cdu, [p1, p2] = sn.pumps;
+        const cdu = sn.cdu, pumps = sn.pumps, N = pumps.length, need = N - 1, base = need / N;   // N 台里 N-1 台就够：平时都转，各出 1/N 的流量
         // 下一代的 TMU：控制器和供电有冗余，故障时多数情况由备用路接管，流量只短暂下降（接住的比例是厂商口径，没有验证）
         if (G2 && cdu.fault && cdu.tmuSeq !== cdu.faultSeq) {
           cdu.tmuSeq = cdu.faultSeq; cdu.absorbed = this.rand() < TMU_ABSORB; cdu.dipT = cdu.absorbed ? 3 : 0;
@@ -744,38 +1025,59 @@ export class Sim {
         }
         if (!cdu.fault) cdu.absorbed = false;
         if (cdu.dipT > 0) cdu.dipT -= dt;
-        const cduDead = cdu.fault && !(G2 && cdu.absorbed);
-        for (const [a, b] of [[p1, p2], [p2, p1]]) {
-          let target = 0.5;
-          if (a.fault || cduDead) { target = 0; a.boost = 0; a.boosted = false; }
-          else if (b.fault) {
+        const cduDead = cdu.fault && !(G2 && cdu.absorbed), noPower = G1 && !powered;   // 当前一代的 TMU 接在冷源 UPS 上，冷源没电它也停
+        let okN = 0, sum = 0, first = null;
+        for (const a of pumps) if (!a.fault) okN++;
+        for (const a of pumps) {
+          let target = base;
+          if (a.fault || cduDead || noPower) { target = 0; a.boost = 0; a.boosted = false; }
+          else if (okN < N) {
             a.boost += dt;
             if (a.boost >= PUMP_DETECT && this.on('C-PUMP')) {
               target = 1;
-              if (!a.boosted) { a.boosted = true; a.tk = this.t; this.hit('C-PUMP', true); this.log('action', a.id, `${a.name} 检测到流量下降，升速接管（泵 N+1 冗余）`, { mech: 'C-PUMP' }); }
+              if (!a.boosted) { a.boosted = true; a.tk = this.t; first ||= a; }
             }
           } else { a.boost = 0; a.boosted = false; }
           a.speed += clamp(target - a.speed, -dt * 0.6, dt * 0.35);
-          a.status = a.fault ? 'fault' : cduDead ? 'off' : a.boosted ? 'active' : 'ok';
+          a.status = a.fault ? 'fault' : cduDead || noPower ? 'off' : a.boosted ? 'active' : 'ok';
+          sum += a.speed;
         }
-        const target = cduDead ? 0.05 : cdu.dipT > 0 ? 0.6 : clamp(p1.speed + p2.speed, 0.05, 1);
+        if (first) {
+          this.hit('C-PUMP', okN >= need);
+          this.log('action', first.id, G2 ? `${first.name} 检测到流量下降，升速接管（泵 N+1 冗余）`
+            : `${cdu.name}：检测到 ${pumps.filter((a) => a.fault).map((a) => a.short).join('、')} 停转，其余 ${okN} 台升速接管${okN >= need ? `（${N} 台 ${need} 用 1 备），二次侧流量回到正常` : `；升到满速也只有 ${pct(okN / need)} 的流量，流量不足`}`, { mech: 'C-PUMP', ok: okN >= need ? undefined : false });
+        }
+        if (G1) {
+          this.edge(`tmu2_${sn.id}`, okN < need && !cduDead,
+            () => this.log('impact', cdu.id, `${cdu.name} 只剩 ${okN} 台 TMU 能转（需 ${need} 台）：二次侧流量不足，超节点 ${sn.id} 的机柜温度上升`));
+          this.edge(`nopump_${sn.id}`, okN < N && okN >= need && !this.on('C-PUMP') && !cduDead,
+            () => this.log('impact', cdu.id, `TMU 升速接管已关闭：${cdu.name} 坏了 ${N - okN} 台，其余不升速，二次侧流量降到 ${pct((okN * base) / need)}`));
+        }
+        const target = cduDead || noPower ? 0.05 : cdu.dipT > 0 ? 0.6 : clamp(sum / need, 0.05, 1);
         cdu.flow += (target - cdu.flow) * Math.min(1, dt / 0.6);
-        cdu.status = cdu.fault ? 'fault' : cdu.flow < 0.9 ? 'warn' : 'ok';
-        this.edge(`flow_${sn.id}`, cdu.flow < 0.8,
-          () => this.log('impact', cdu.id, `${cdu.name} 二次侧流量下降，超节点 ${sn.id} 冷板散热能力下降`),
-          () => this.log('recover', cdu.id, `${cdu.name} 二次侧流量恢复`));
+        cdu.status = cdu.fault ? 'fault' : noPower ? 'off' : cdu.flow < 0.9 ? 'warn' : 'ok';
+        // 冷源整体没电时不逐个超节点报（已经有一条合并的）
+        if (cdu.flow < 0.8 && !cdu.lowFlow && !noPower) { cdu.lowFlow = true; this.log('impact', cdu.id, `${cdu.name} ${cduDead ? '二次侧断流' : '二次侧流量下降'}，超节点 ${sn.id} 冷板散热能力下降`); }
+        else if (cdu.flow >= 0.8 && cdu.lowFlow) { cdu.lowFlow = false; this.log('recover', cdu.id, `${cdu.name} 二次侧流量恢复`); }
       }
     }
-    this.edge('tfws_bulk', this.coolBulk && anyHot,
-      () => this.log('impact', 'ch_1_1', G1 ? '冷源停机，各分区 一次侧供水温度上升' : '冷站停机期间各分区 一次侧供水温度上升（蓄冷罐放冷）'),
-      () => this.log('recover', 'ch_1_1', '各分区 一次侧供水温度回落至设定值'));
-    if (this.plantDown && mvLive && allRunning) { this.plantDown = false; this.log('recover', 'ch_1_1', G1 ? '各分区 水泵和冷却塔启动完成，恢复制冷' : '各分区 冷机重启完成，恢复制冷'); }
-    if (this.coolBulk && mvLive && allRunning && !anyHot) this.coolBulk = false;
+    // 分区一级的事件合并成一条（市电中断时所有分区同时发生）
+    const at = (ids) => (G1 ? this.pods[ids[0]].cups.id : 'ch_1_1');
+    if (toBat.length) { this.hit('C-CUPS', true); this.log('action', at(toBat), `冷源由 UPS 供电：${zonesText(toBat)}中压失电，冷却塔、水力模块的水泵和 TMU 接在冷源 UPS 的输出上，不停机，供水温度不变。冷源 UPS 的电池能撑 ${fmtReal(COOL_UPS)}（假设）`, { mech: 'C-CUPS' }); }
+    if (stop.empty.length) this.log('impact', at(stop.empty), G1 ? `冷源 UPS 的电池放空，${zonesText(stop.empty)}的冷却塔、水泵和 TMU 停机。没有蓄冷罐，只靠管路里的水，供水温度很快上升；TMU 停转后二次侧断流，机柜温度上升得更快` : '各分区冷站（冷机 / 干冷器）失电停机，蓄冷罐放冷维持供水', G1 ? { mech: 'C-CUPS', ok: false, title: '冷源 UPS 放空' } : null);
+    if (stop.off.length) this.log('impact', at(stop.off), `冷源接 UPS 已关闭：${zonesText(stop.off)}中压一失电，冷却塔、水泵和 TMU 立即停机，二次侧断流，机柜温度上升`);
+    if (stop.fault.length) { this.hit('C-CUPS', false); this.log('impact', at(stop.fault), `${zonesText(stop.fault)}的冷源 UPS 有故障，中压失电后没有后备：冷却塔、水泵和 TMU 立即停机，二次侧断流，机柜温度上升`, { mech: 'C-CUPS', ok: false, title: '冷源没有后备' }); }
+    if (back.length) this.log('action', at(back), G1 ? `${zonesText(back)}冷源恢复供电，水泵、冷却塔和 TMU 重新启动` : '冷站恢复供电，冷机重启中');
+    if (restarted.length) this.log('recover', at(restarted), G1 ? `${zonesText(restarted)}水泵和冷却塔启动完成，恢复制冷` : '各分区冷机重启完成，恢复制冷');
+    this.edge('tfws_bulk', anyHot,
+      () => this.log('impact', G1 ? PODS.map((p) => this.pods[p]).find((z) => z.coolBulk).chillers[0].id : 'ch_1_1', G1 ? `冷源停止散热，${zonesText(PODS.filter((p) => this.pods[p].coolBulk))}一次侧供水温度上升` : '冷站停机期间各分区一次侧供水温度上升（蓄冷罐放冷）'),
+      () => this.log('recover', 'ch_1_1', '一次侧供水温度回落至设定值'));
   }
 
   // ---------------- 机柜 / NPU / 超节点 ----------------
   stepRacks(dt) {
     let itPower = 0;
+    const thermOn = this.on('I-THERM');
     for (const p of PODS) {
       const pod = this.pods[p];
       let podPower = 0;
@@ -783,8 +1085,9 @@ export class Sim {
         const cdu = sn.cdu;
         for (const r of sn.racks) {
           const alive = r.powered && !r.fault && !r.off;
-          const thermal = r.temp > T_THROTTLE ? clamp(1 - ((r.temp - T_THROTTLE) / 12) * 0.7, 0.3, 1) : 1;
-          r.limit = alive ? Math.min(sn.capFreq, thermal) : 0;
+          // 过温降频关掉时不降频：温度一路升到下电线，直接保护下电
+          const thermal = thermOn && r.temp > T_THROTTLE ? clamp(1 - ((r.temp - T_THROTTLE) / 12) * 0.7, 0.3, 1) : 1;
+          r.limit = alive ? Math.min(sn.capFreq, thermal, pod.airCap) : 0;
           r.thermalLimited = alive && thermal < 0.98;
           if (alive && !r.alive) r.freq = r.limit;   // 修复 / 重新上电后在下一个 Checkpoint 周期以当前限频并入
           r.alive = alive;
@@ -810,10 +1113,10 @@ export class Sim {
         sn.power = rs.reduce((s, r) => s + r.power, 0);
         sn.healthy = ok.length;
         this.edge(`thermal_${sn.id}`, rs.some((r) => r.thermalLimited),
-          () => this.log('impact', rs[3].id, `超节点 ${sn.id} NPU 结温超过 ${T_THROTTLE}°C，触发过温降频`),
+          () => { this.hit('I-THERM', true); this.log('impact', rs[3].id, `超节点 ${sn.id} NPU 结温超过 ${T_THROTTLE}°C，触发过温降频`, { mech: 'I-THERM' }); },
           () => ok.length && this.log('recover', rs[3].id, `超节点 ${sn.id} NPU 温度回落，过温降频解除`));
         this.edge(`off_${sn.id}`, rs.every((r) => r.off || r.fault),
-          () => this.log('action', rs[3].id, `超节点 ${sn.id} 过温保护动作：机柜下电，避免硬件损坏`),
+          () => this.log('action', rs[3].id, `超节点 ${sn.id} 过温保护动作：${thermOn ? '' : '过温降频已关闭，温度直接升到下电线，'}NPU 结温达到 ${T_SHUTDOWN}°C，机柜下电，避免硬件损坏`, { story: '过温保护下电', cls: 'protect' }),
           () => this.log('recover', rs[3].id, `超节点 ${sn.id} 温度恢复正常，机柜重新上电，转为热备`));
 
         // 超节点内互联（互联柜多活，光路保护）
@@ -896,7 +1199,9 @@ export class Sim {
   stepKpi(dt) {
     const c = this.comps, k = this.kpi;
     k.itPower = this.itPower;
-    let coolP = 0, minFeeds = 2, nMin = 0, worstCool = 2, nCool = 0, podOk = 0, hotSn = 0, capped = 0, redundant = true;
+    let coolP = 0, minFeeds = 2, nMin = 0, worstCool = 2, nCool = 0, podOk = 0, hotSn = 0, hotAir = 0, capped = 0, redundant = true;
+    // 分区里当前一代新增的设施部件（进线、母线段、母联、母线槽、电池柜、冷源 UPS、风墙）：有没有不在正常状态的。母联合上算降级（冗余已经用掉）
+    const degraded = (x) => x.status === 'fault' || x.status === 'off' || x.status === 'warn' || x.closed;
     const coolRank = { '不足': 0, N: 1, 'N+1': 2 };
     for (const p of PODS) {
       const pod = this.pods[p];
@@ -907,14 +1212,16 @@ export class Sim {
       if (cr < worstCool) { worstCool = cr; nCool = 1; } else if (cr === worstCool) nCool++;
       const faulty = pod.upss.some((u) => u.status !== 'ok') || pod.txList.some((x) => x.status !== 'ok')
         || pod.chillers.concat(pod.towers).some((u) => u.status === 'fault' || u.status === 'off')
-        || pod.sns.some((s) => s.cdu.status !== 'ok' || s.pumps.some((x) => x.status !== 'ok') || s.icUp < ICS_PER_SN);
+        || pod.sns.some((s) => s.cdu.status !== 'ok' || s.pumps.some((x) => x.status !== 'ok') || s.icUp < ICS_PER_SN)
+        || pod.facil.some(degraded) || pod.tair > T_AIR_WARN;
       const snBad = pod.sns.some((s) => s.healthy < RACKS_PER_SN || s.freq < 0.97 || s.temp > T_THROTTLE || s.iso.size > 0 || s.racks.some((r) => r.uf.some((x) => x.mode.type === 'hard' || x.detected)));
       pod.health = pod.feeds === 0 || pod.sns.some((s) => s.healthy === 0 || s.icUp === 0) ? 'fault'
         : pod.feeds < 2 || pod.coolRed !== 'N+1' || faulty || snBad || pod.stoState !== 'ok' || pod.ctl !== 'ok' || pod.mgmts.some((m) => m.fault) ? 'warn' : 'ok';
       if (pod.health === 'ok') podOk++;
       if (pod.capFreq < 0.98) capped++;
       hotSn += pod.sns.filter((s) => s.temp > T_THROTTLE).length;
-      if (pod.feeds < 2 || pod.coolRed !== 'N+1' || pod.tfws > 25.8 || pod.upss.some((u) => u.mode !== 'online') || pod.stoState !== 'ok' || pod.mgmts.some((m) => m.fault) || pod.sns.some((s) => s.iso.size > 0)) redundant = false;
+      if (pod.tair > T_AIR_WARN) hotAir++;
+      if (pod.feeds < 2 || pod.coolRed !== 'N+1' || pod.tfws > 25.8 || pod.facil.some(degraded) || pod.tair > T_AIR_WARN || pod.upss.some((u) => u.mode !== 'online') || pod.stoState !== 'ok' || pod.mgmts.some((m) => m.fault) || pod.sns.some((s) => s.iso.size > 0)) redundant = false;
     }
     k.pue = (this.itPower * 1.035 + coolP) / Math.max(1, this.itPower);
     k.sla = this.jobs.reduce((s, j) => s + Math.min(1, j.thr), 0) / this.jobs.length;
@@ -923,10 +1230,10 @@ export class Sim {
     k.coolRed = ['不足', 'N', 'N+1'][worstCool] + (worstCool < 2 ? ` ×${nCool}` : '');
     k.coolSt = ['fault', 'warn', 'ok'][worstCool];
     k.podOk = podOk;
-    k.spare = this.snList.filter((s) => !s.job && s.healthy === RACKS_PER_SN && s.icUp > 0 && s.temp < T_THROTTLE && s.feeds > 0).length;
+    k.spare = this.on('R-SPARE') ? this.snList.filter((s) => !s.job && s.healthy === RACKS_PER_SN && s.icUp > 0 && s.temp < T_THROTTLE && s.feeds > 0).length : 0;
     k.spareAll = this.snList.length - this.jobs.length;
     k.alarms = Object.values(c).filter((x) => x.status === 'fault').length + this.unitFaults.filter((x) => !x.cleared && x.kind !== 'rack' && (x.mode.type === 'hard' || x.detected)).length
-      + this.jobs.filter((j) => j.status === 'warn' || j.status === 'fault').length + capped + hotSn;
+      + this.jobs.filter((j) => j.status === 'warn' || j.status === 'fault').length + capped + hotSn + hotAir;
 
     // 本次故障影响统计
     const ep = this.ep;
@@ -942,10 +1249,10 @@ export class Sim {
         for (const j of this.jobs) ep.lost += (1 - Math.min(1, j.thr)) * dt;
         if (impacted.length) { ep.degr += dt; ep.hit = true; ep.svcRec = null; }
         else if (ep.hit && ep.svcRec == null) ep.svcRec = this.t - ep.start;
-        const anyFault = Object.values(c).some((x) => x.fault || (x.devs && x.devs.some(Boolean))) || this.unitFaults.some((x) => !x.cleared) || this.jobs.some((j) => j.inc || j.dirty);
+        const anyFault = Object.values(c).some((x) => x.fault || partsOut(x) > 0 || (x.devs && x.devs.some(Boolean))) || this.unitFaults.some((x) => !x.cleared) || this.jobs.some((j) => j.inc || j.dirty);
         // 处置完成（contained）：业务都正常、各项冗余动作都已到位并稳定 3 秒。故障件此时只是被隔离，系统在降级冗余下运行，等待更换
         const settled = !impacted.length && c.mv.live && !this.upss.some((u) => u.mode === 'unstable' || u.mode === 'battery') && !this.gens.some((g) => g.mode === 'starting')
-          && !PODS.some((p) => { const pod = this.pods[p]; return pod.tfws > 26.5 || pod.ctl === 'switch' || pod.sns.some((x) => x.ovl > 0 || (x.feeds > 0 && x.capT > 0)); });
+          && !PODS.some((p) => { const pod = this.pods[p]; return pod.tfws > 26.5 || pod.tair > T_AIR_WARN || pod.ctl === 'switch' || pod.mvGroups.some((g) => g.tie.armed) || pod.sns.some((x) => x.ovl > 0 || (x.feeds > 0 && x.capT > 0)); });
         ep.calm = settled ? (ep.calm || 0) + dt : 0;
         if (!settled && ep.state === 'contained') ep.state = 'ongoing';
         if (!anyFault && redundant && !impacted.length && c.mv.source === 'utility' && k.alarms === 0) {
@@ -960,7 +1267,7 @@ export class Sim {
       const h = this.hist, put = (key, v) => (h.data[key] ||= []).push(v);
       h.t.push(this.t);
       for (const u of this.upss) { put('v_' + u.id, u.volt); put('load_' + u.id, (u.load / UPS_CAP) * 100); put('soc_' + u.id, u.soc * 100); }
-      for (const p of PODS) { put('tfws_' + p, this.pods[p].tfws); put('pw_' + p, this.pods[p].power / 1000); }
+      for (const p of PODS) { put('tfws_' + p, this.pods[p].tfws); put('pw_' + p, this.pods[p].power / 1000); put('tair_' + p, this.pods[p].tair); }
       for (const sn of this.snList) {
         put('freq_' + sn.id, sn.freq * 100);
         put('temp_' + sn.id, sn.temp);
@@ -982,7 +1289,7 @@ export class Sim {
 
   // 选中部件的详情
   describe(id) {
-    if (String(id).includes('/')) return this.describeUnit(id);
+    if (String(id).includes('/')) { const u = this.describeUnit(id); if (u) return u; id = String(id).split('/')[0]; }   // 互联柜里的单台互联设备没有单独的详情：给所在互联柜的
     const c = this.comps[id];
     const job = this.jobs.find((j) => j.id === id);
     if (job) {
@@ -1002,24 +1309,39 @@ export class Sim {
     switch (c.type) {
       case 'ups': case 'bat':
         rows.push(['运行模式', MODE_TEXT[u.mode]], ['输出电压', `${u.volt.toFixed(0)} V`],
-          ['负载', `${(u.load / 1000).toFixed(2)} MW（${pct(u.load / UPS_CAP)}）`], ['容量', this.gen === 'gen2' ? '3 MW' : `${UPS_PER_SIDE} 台 600kVA 并联`], [this.gen === 'gen2' ? 'BBU 电量' : '锂电 SOC', pct(u.soc)], ['供电范围', `超节点 ${u.sn} · ${u.side} 路`]);
+          ['负载', `${(u.load / 1000).toFixed(2)} MW（${pct(u.load / UPS_CAP)}）`], ['容量', this.gen === 'gen2' ? '3 MW' : `${UPS_PER_SIDE} 台 600kVA 并联${u.modsOut ? `，${u.modsOut} 台退出，剩 ${num(capOf(u))} kW` : ''}`], [this.gen === 'gen2' ? 'BBU 电量' : '锂电 SOC', pct(u.soc)], ['供电范围', `超节点 ${u.sn} · ${u.side} 路`]);
+        if (this.gen !== 'gen2') { const b = this.comps[u.bat]; rows.push(['电池柜', `${BAT_CABS - b.cabsOut} / ${BAT_CABS} 可用，满载备电约 ${fmtReal(Math.round((BAT_AUTONOMY * (BAT_CABS - b.cabsOut)) / BAT_CABS))}（假设）`]); }
         if (this.gen === 'gen2') { rows[0][1] = { online: '市电供电（800V 直流）', battery: 'CBU / BBU 放电' }[u.mode] || MODE_TEXT[u.mode]; rows.push(['备电', `侧柜：CBU 顶头十几秒，BBU 满载撑 ${fmtReal(BBU_AUTONOMY)}`]); }
         break;
       case 'bess': rows.push(['状态', c.fault ? '故障' : this.comps.mv.source === 'bess' ? '构网带载' : '待命（削峰、电网支撑）'], ['电量', pct(c.soc)], ['满载能撑', fmtReal(BESS_AUTONOMY)], ['作用', '市电失压后约 1 秒带上负载，撑到柴发并机']); break;
-      case 'gen': rows.push(['运行模式', MODE_TEXT[c.mode]], ['配置', `${N_GEN} 组并机，${GEN_NEED} 用 1 备`]); break;
+      case 'gen':
+        if (this.gen === 'gen2') rows.push(['运行模式', MODE_TEXT[c.mode]], ['配置', `${N_GEN} 组并机，${GEN_NEED} 用 1 备`]);
+        else rows.push(['运行模式', MODE_TEXT[c.mode]], ['配置', `${GEN_SETS} 台并机，${GEN_SETS_NEED} 用 1 备（图纸 7～9 用 1 备）`], ['能起机的机组', `${GEN_SETS - c.setsOut} / ${GEN_SETS}${GEN_SETS - c.setsOut < GEN_SETS_NEED ? '，带不动' : ''}`], ['带的分区', zonesText(c.zones)]);
+        break;
+      case 'genbus': { const g = this.comps[c.gen]; rows.push(['状态', c.fault ? '故障，机组并不上' : c.live ? '带电（柴发带载）' : '备用'], ['所属', g.name], ['带的分区', zonesText(g.zones)]); break; }
+      case 'mvf': rows.push(['状态', c.fault ? '故障' : c.live ? '带电' : '失电'], ['电源', { utility: '市电', gen: '柴发', bess: '园区储能', none: '无' }[pod.mvSrc]], ['下游', `${c.side} 段母线 · ${c.span}`]); break;
+      case 'mvb': rows.push(['状态', c.fault ? '故障退出' : c.live ? '带电' : '失电'], ['由谁带', c.live ? (pod.mvGroups[c.g - 1].tie.closed && !pod.mvGroups[c.g - 1].feeder[c.side].live ? '母联（另一段的进线）' : '本段进线') : '无'], ['下游', `${c.span} 的 ${c.side} 侧变压器`]); break;
+      case 'mvt': rows.push(['位置', c.closed ? '合闸（一段进线失电，由另一段带）' : c.armed ? '自投延时中' : '分闸（平时分列运行）'], ['自投', c.fault ? '拒动' : this.on('P-MVTIE') ? `启用，延时约 ${fmtReal(MVTIE_DELAY)}（假设）` : '已关闭'], ['范围', c.span]); break;
+      case 'lvt': rows.push(['位置', c.closed ? '合闸（一台变压器带两侧 UPS 的输入）' : c.armed ? '合闸延时中' : '分闸（平时分列运行）'], ['联锁', c.fault ? '拒动' : this.on('P-LVTIE') ? `启用，延时约 ${fmtReal(LVTIE_DELAY)}（假设）` : '已关闭'], ['所属', sn.name]); break;
+      case 'bw': rows.push(['状态', c.fault ? '故障，这一路到不了机柜' : c.live ? '带电' : '失电'], ['上游', this.comps[c.ups].short], ['下游', `${sn.name} 的机柜 ${c.side} 路`]); break;
+      case 'cups': rows.push(['运行模式', CUPS_TEXT[c.mode]], ['电量', pct(c.soc)], ['满电能撑', `${fmtReal(COOL_UPS)}（假设）`], ['带的负载', `${pod.name} 的冷却塔、水力模块水泵、TMU、风墙`], ['冷源接 UPS', this.on('C-CUPS') ? '启用' : '已关闭']); break;
+      case 'fw': rows.push(['运行模式', MODE_TEXT[c.mode]], ['配置', `${N_FW} 台 ${FW_NEED} 用 1 备（假设）`], ['机房送风温度', `${pod.tair.toFixed(1)} °C（告警 ${T_AIR_WARN}，限频 ${T_AIR_CAP}）`], ['机柜限频', pod.airCap < 1 ? pct(pod.airCap) : '无']); break;
+      case 'water': rows.push(['状态', c.fault ? '补水中断' : '正常'], ['蓄水池', pct(c.level)], ['还能撑', c.fault ? (c.level > 0 ? `约 ${fmtReal(Math.round((c.level * WATER_HOLD) / 60) * 60)}（假设满池 ${fmtReal(WATER_HOLD)}）` : '已经放空，冷却塔散热量为 0') : '—']); break;
       case 'utility': rows.push(['状态', c.fault ? '失压' : '正常供电'], ['园区 IT 负载', `${(this.itPower / 1000).toFixed(1)} MW`]); break;
       case 'mv': rows.push(['当前电源', { utility: '市电', gen: '柴发', bess: '园区储能', none: '无' }[c.source]], ['母线', c.live ? '带电' : '失电'], ['下游', `${this.snList.length} 个供电单元的 A/B 变压器`]); break;
-      case 'tx': rows.push(['状态', c.live ? '带电' : '失电'], ['下游', `超节点 ${c.sn} UPS-${c.side}`]); break;
+      case 'tx': rows.push(['状态', c.live ? '带电' : '失电'], ['下游', `超节点 ${c.sn} UPS-${c.side}`]);
+        if (sn.lvt) rows.push(['上游', this.comps[`mvb_${c.pod}_${sn.mvg}_${c.side}`].short], ['低压母联', sn.lvt.closed ? '合闸' : '分闸']);
+        break;
       case 'chiller': case 'tower':
         rows.push(['运行模式', MODE_TEXT[c.mode]], [`${ZONE_WORD} 一次侧供水`, `${pod.tfws.toFixed(1)} °C`],
           ['制冷量 / 热负荷', `${(pod.capacity / 1000).toFixed(1)} / ${(pod.heat / 1000).toFixed(1)} MW`], ['冷却冗余', pod.coolRed]);
         if (this.gen === 'gen2') rows.push(['室外气温', `${this.ambient} °C`], [c.type === 'tower' ? '干冷器能带' : '要补冷', c.type === 'tower' ? pct(1 - clamp((this.ambient + 8 - 40) / 10, 0, 1)) : pct(clamp((this.ambient + 8 - 40) / 10, 0, 1))]);
         break;
       case 'cdu':
-        rows.push(['二次侧流量', pct(c.flow)], ['泵1 / 泵2 转速', `${pct(sn.pumps[0].speed)} / ${pct(sn.pumps[1].speed)}`],
+        rows.push(['二次侧流量', pct(c.flow)], [this.gen === 'gen2' ? '泵1 / 泵2 转速' : `TMU 1–${sn.pumps.length} 转速`, sn.pumps.map((x) => (x.fault ? '故障' : pct(x.speed))).join(' / ')],
           ['服务对象', sn.name], ['最高结温', `${sn.temp.toFixed(1)} °C`]);
         break;
-      case 'pump': rows.push(['转速', pct(c.speed)], ['角色', c.boosted ? '升速接管' : '并联运行']); break;
+      case 'pump': rows.push(['转速', pct(c.speed)], ['角色', c.boosted ? '升速接管' : '并联运行'], ...(this.gen === 'gen2' ? [] : [['配置', `${sn.pumps.length} 台 ${sn.pumps.length - 1} 用 1 备`]])); break;
       case 'ic': if (c.devs && c.devs.some(Boolean)) rows.push(['失效的互联设备', c.devs.map((v, d) => (v ? d + 1 : 0)).filter(Boolean).join('、')], ['出柜带宽', pct(sn.upFrac ?? 1)]);
         rows.push(['所属', sn.name], ['互联设备（L2）', '4 台 · 每台 128 个 800G 光口'], ['在线互联柜', `${sn.icUp} / ${ICS_PER_SN}`], ['在线平面', `${sn.icUp * 2} / ${ICS_PER_SN * 2}`], ['互联带宽系数', pct(sn.net)]); break;
       case 'sto': rows.push(['角色', '检查点与数据集存储'], [`本${ZONE_WORD}存储`, { ok: '4/4 在线，冗余正常', degraded: '降级运行（容忍 1 柜）', down: '不可用' }[pod.stoState]], ['纠删码', '4 柜，容忍 1 柜离线']); break;
@@ -1033,7 +1355,7 @@ export class Sim {
         break;
       }
     }
-    return { name: c.name, status: c.status, rows, injectable: c.injectable, fault: c.fault, layer: c.layer, type: c.type, sn: c.sn || null };
+    return { name: c.name, status: c.status, rows, injectable: c.injectable, fault: c.fault || partsOut(c) > 0, layer: c.layer, type: c.type, sn: c.sn || null };
   }
 }
 

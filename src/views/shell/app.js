@@ -1,5 +1,5 @@
 import './style.css';
-import { Sim, PRESETS, PRESETS_GEN2, PODS, BUILDINGS, SN_PER_POD, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, UPS_CAP, UPS_PER_SIDE, STATUS_TEXT } from '../../sim/sim.js';
+import { Sim, PRESETS, PRESETS_GEN2, PODS, BUILDINGS, SN_PER_POD, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, UPS_CAP, UPS_PER_SIDE, STATUS_TEXT, LAYOUT, ZONE_WORD, zoneName } from '../../sim/sim.js';
 import { LAYERS, FTYPE, FAULT_MODES, MODE, MODE_OF_TYPE, MCLASS, MECHANISMS, MECH, fmtReal } from '../../data/library.ts';
 import { CAMPUS, capacity, levels } from '../../model/campus.ts';
 import { mountWorkbench } from '../workbench/Workbench.tsx';
@@ -35,7 +35,7 @@ function renderCrumbs() {
   const items = [['园区', () => twin.park()]];
   if (v.zone !== 'park') items.push(['1 号组团', () => twin.overview()]);
   if (idx >= 1) items.push([WINGS.find((b) => b.id === v.bld).name, () => twin.building(v.bld)]);
-  if (idx >= 2) items.push([`POD-${v.pod}`, () => twin.focusPod(v.pod)]);
+  if (idx >= 2) items.push([zoneName(v.pod), () => twin.focusPod(v.pod)]);
   if (idx >= 3 && v.sn) items.push([`超节点 ${v.sn}`, () => twin.focusSn(v.sn)]);
   if (idx >= 4) items.push([sim.comps[v.rack].short, () => twin.enter(v.rack)]);
   if (idx >= 4 && v.node != null) items.push([`节点 ${v.node + 1}`, () => twin.openNpu(null)]);
@@ -56,18 +56,19 @@ function renderCrumbs() {
 const N = { pod: PODS.length, sn: PODS.length * SN_PER_POD };
 function scaleInfo() {
   const v = view, racks = (sns) => `${num(sns * RACKS_PER_SN)} 计算柜 + ${num(sns * ICS_PER_SN)} 互联柜`, cards = (sns) => `<em>${num(sns * RACKS_PER_SN * NPU_PER_RACK)} 张 NPU 卡</em>`;
-  if (v.level === 'campus' && v.zone === 'park') { const L = Object.fromEntries(levels().map((l) => [l.id, l])), c = capacity(); return ['AIDC 园区（GW 级）', `${L.building.count} 栋机房楼（3 排 × 4 栋）+ ${CAMPUS.genBuildings} 栋柴发楼 · ${L.pod.count} 个 POD · ${num(L.sn.count)} 个超节点 · <em>${num(L.campus.cards)} 张 NPU 卡</em> · 峰值 IT ${(c.itMw / 1000).toFixed(2)} GW · ${CAMPUS.hv.stations} 座 220kV 变电站。只有 1 号组团逐柜仿真，其余是同构的外观`]; }
+  if (v.level === 'campus' && v.zone === 'park') { const L = Object.fromEntries(levels().map((l) => [l.id, l])), c = capacity(); return ['AIDC 园区（GW 级）', `${L.building.count} 栋机房楼（3 排 × 4 栋）+ ${CAMPUS.genBuildings} 栋柴发楼 · ${L.pod.count} 个 ${ZONE_WORD} · ${num(L.sn.count)} 个超节点 · <em>${num(L.campus.cards)} 张 NPU 卡</em> · 峰值 IT ${(c.itMw / 1000).toFixed(2)} GW · ${CAMPUS.hv.stations} 座 220kV 变电站。只有 1 号组团逐柜仿真，其余是同构的外观`]; }
+  if (v.level === 'campus' && LAYOUT === 'wuhu') return ['1 号楼', `逐柜仿真：1 号楼整栋（${N.pod} 个象限，每个象限 ${SN_PER_POD} 个超节点，按华为公开图纸）· ${N.sn} 个超节点 · ${racks(N.sn)} · ${cards(N.sn)} · IT 负载 ${mw(sim.kpi.itPower)} MW`];
   if (v.level === 'campus') return ['1 号楼 + 2 号楼南排', `逐柜仿真：1 号楼整栋（三排 12 个 POD）和 2 号楼南排（4 个 POD）· ${N.pod} 个 POD · ${N.sn} 个超节点 · ${racks(N.sn)} · ${cards(N.sn)} · IT 负载 ${mw(sim.kpi.itPower)} MW`];
   if (v.level === 'building') {
     const b = WINGS.find((x) => x.id === v.bld), p = b.pods.reduce((s, x) => s + sim.pods[x].power, 0), n = b.pods.length * SN_PER_POD;
-    return [b.name, `${b.pods.length} 个 POD · ${n} 个超节点 · ${racks(n)} · ${cards(n)} · IT 负载 ${mw(p)} MW`];
+    return [b.name, `${b.pods.length} 个 ${ZONE_WORD} · ${n} 个超节点 · ${racks(n)} · ${cards(n)} · IT 负载 ${mw(p)} MW`];
   }
   const pod = sim.pods[v.pod];
   if (v.level === 'pod') {
     // 供电按超节点分（一个超节点一个供电单元，A、B 两侧）：列出几个超节点双路 / 单路 / 失电；冷源按 POD 共用
     const n2 = pod.sns.filter((s) => s.feeds === 2).length, n1 = pod.sns.filter((s) => s.feeds === 1).length, n0 = pod.sns.length - n2 - n1;
     const feed = n2 === pod.sns.length ? `${n2} 个供电单元都是 A、B 双路` : [n2 && `${n2} 个双路`, n1 && `${n1} 个单路`, n0 && `${n0} 个失电`].filter(Boolean).join('、');
-    return [`POD-${v.pod}`, `${SN_PER_POD} 个超节点 · ${racks(SN_PER_POD)} · ${cards(SN_PER_POD)} · 4 存储柜 · ${mw(pod.power)} MW · 供电按超节点分：${feed} · 冷却 ${pod.coolRed}`];
+    return [zoneName(v.pod), `${SN_PER_POD} 个超节点 · ${racks(SN_PER_POD)} · ${cards(SN_PER_POD)} · 4 存储柜 · ${mw(pod.power)} MW · 供电按超节点分：${feed} · 冷却 ${pod.coolRed}`];
   }
   if (v.level === 'sn') {
     const sn = sim.sns[v.sn], j = sim.jobs.find((x) => x.sn === v.sn);
@@ -82,14 +83,14 @@ function scaleInfo() {
   if (c.type === 'ic') return [c.name, `4 台灵衢互联设备（L2）· 每台 128 个 800G 光口 · 承载 2 个平面 · ${c.power.toFixed(0)} kW · 连接本超节点 ${RACKS_PER_SN} 个计算柜`];
   if (c.type === 'cdu') return [c.name, `冷量分配单元 · 板式换热器 + 双泵（N+1）· 二次侧流量 ${pct(c.flow)}`];
   if (c.type === 'ups') return [c.name, `${UPS_PER_SIDE} 台 600kVA 并联（图纸）· 只带超节点 ${c.sn} · 负载 ${mw(c.load)} MW（${pct(c.load / UPS_CAP)}）· 每台配一个屋面电池柜，备电时间是假设`];
-  if (c.type === 'sto') return [c.name, `12 个存储节点 × 24 块 NVMe 盘 · 存放检查点和数据集 · 本 POD 4 柜纠删码（容忍 1 柜）`];
+  if (c.type === 'sto') return [c.name, `12 个存储节点 × 24 块 NVMe 盘 · 存放检查点和数据集 · 本${ZONE_WORD === 'POD' ? ' POD ' : '象限'}4 柜纠删码（容忍 1 柜）`];
   return [c.name, ''];
 }
 function updateScale() { const [t, s] = scaleInfo(); $('#scale').innerHTML = `<b>${t}</b><span>${s}</span>`; }
 
 // ---------- 状态 + 指标抽屉 ----------
 const KPIS = [
-  ['it', 'IT 负载', 'MW'], ['pue', 'PUE', ''], ['sla', '业务正常', ''], ['pod', 'POD 健康', ''],
+  ['it', 'IT 负载', 'MW'], ['pue', 'PUE', ''], ['sla', '业务正常', ''], ['pod', `${ZONE_WORD} 健康`, ''],
   ['pred', '供电冗余', ''], ['cred', '冷却冗余', ''], ['spare', '热备超节点', ''], ['alarm', '活动告警', ''],
 ];
 const kpiEls = {};
@@ -109,14 +110,14 @@ function updateKpis() {
   set('alarm', String(k.alarms), k.alarms ? 'fault' : 'ok');
   const st = $('#status'), bad = PODS.length - k.podOk;
   st.dataset.st = k.alarms ? 'fault' : bad ? 'warn' : 'ok';
-  st.lastChild.textContent = k.alarms ? `${k.alarms} 项告警` : bad ? `冗余降级 · ${bad} 个 POD` : `运行正常 · ${mw(k.itPower)} MW · PUE ${k.pue.toFixed(2)}`;
+  st.lastChild.textContent = k.alarms ? `${k.alarms} 项告警` : bad ? `冗余降级 · ${bad} 个 ${ZONE_WORD}` : `运行正常 · ${mw(k.itPower)} MW · PUE ${k.pue.toFixed(2)}`;
 }
 
 const podTiles = {};
 for (const b of BUILDINGS) {
   $('#podgrid').appendChild(el('div', 'bldname', b.name));
   for (const p of b.pods) {
-    const t = el('button', 'podtile', p); t.title = `进入 POD-${p}`;
+    const t = el('button', 'podtile', p); t.title = `进入 ${zoneName(p)}`;
     t.onclick = () => { userMoved(); twin.focusPod(p); };
     $('#podgrid').appendChild(t); podTiles[p] = t;
   }
@@ -129,7 +130,7 @@ function setPod(p) {
   if (!p || p === curPod) return;
   curPod = p;
   for (const pc of podCharts) pc.chart.setSeries(pc.series(p));
-  $('#pod-title').textContent = `POD-${p}`;
+  $('#pod-title').textContent = zoneName(p);
 }
 
 // 左侧库抽屉（故障注入 / 机制库 / 业务）与右侧指标抽屉
@@ -229,7 +230,7 @@ function targetFor(m) {
 }
 function renderCtx() {
   const ctx = injectCtx(), sel = selected && sim.describe(selected);
-  $('#inj-ctx').innerHTML = `注入位置：<b>${sel && sel.type !== 'job' ? sel.name : ctx.rack ? sim.comps[ctx.rack].name : ctx.sn ? `超节点 ${ctx.sn}` : `POD-${ctx.pod}`}</b><span>没有指定到的层级（机柜 / 节点 / NPU / 核）随机选取。先在 3D 里选中设备或进入内部，可以精确指定。</span>`;
+  $('#inj-ctx').innerHTML = `注入位置：<b>${sel && sel.type !== 'job' ? sel.name : ctx.rack ? sim.comps[ctx.rack].name : ctx.sn ? `超节点 ${ctx.sn}` : zoneName(ctx.pod)}</b><span>没有指定到的层级（机柜 / 节点 / NPU / 核）随机选取。先在 3D 里选中设备或进入内部，可以精确指定。</span>`;
 }
 function doInject(m, target) {
   const t = target || targetFor(m);
@@ -269,7 +270,13 @@ function buildFaultLib() {
     box.appendChild(b);
   }
 }
-{ const b = $('#btn-gen'); if (b) { b.textContent = GEN === 'gen2' ? '设施：下一代' : '设施：当前一代'; b.onclick = () => { try { localStorage.setItem('aidc.gen', GEN === 'gen2' ? 'gen1' : 'gen2'); } catch { /* 存不了就不切 */ } location.reload(); }; } }
+// 顶栏两组切换：园区布局（芜湖图纸 / POD）和设施架构（当前一代 / 下一代）。都是页面加载时定的，切换就是记下选择后重新加载
+{
+  const pick = (sel, cur, key) => { for (const b of $(sel).children) { b.classList.toggle('on', b.dataset.v === cur); b.onclick = () => { if (b.dataset.v === cur) return; try { localStorage.setItem(key, b.dataset.v); } catch { /* 存不了就不切 */ } location.reload(); }; } };
+  pick('#seg-layout', LAYOUT, 'aidc.layout'); pick('#seg-gen', GEN, 'aidc.gen');
+  const h = $('#lv-hint'); if (h) h.textContent = `点击逐级进入：园区 → 机房楼 → ${ZONE_WORD} → 超节点 → 机柜 / 设备内部；Esc 返回上一级。`;
+  const pt = $('#podgrid-title'); if (pt) pt.textContent = `${ZONE_WORD} 状态 `;
+}
 $('#btn-random').onclick = () => { const r = sim.injectRandom(); if (r) { setPaused(false); follow = true; focusKey = ''; twin.select(r.path); if (libTab) openLib(libTab); } };
 $('#chk-random').onchange = (e) => { randomOn = e.target.checked; randomAcc = 0; };
 
@@ -381,7 +388,7 @@ const AB = (prefix) => (key) => {
   if (k) return ['A', 'B'].map((s) => ({ key: `${prefix}_ups_${p}_${k}_${s}`, label: `UPS-${s}` }));
   return Array.from({ length: SN_PER_POD }, (_, i) => ['A', 'B'].map((s) => ({ key: `${prefix}_ups_${p}_${i + 1}_${s}`, label: `${i + 1}${s}`, color: SN_COLORS[i % SN_COLORS.length], dash: s === 'B' }))).flat();
 };
-const upsScope = (key) => (String(key).includes('-') ? `超节点 ${key}` : `POD-${key}`);
+const upsScope = (key) => (String(key).includes('-') ? `超节点 ${key}` : zoneName(key));
 const SN = (prefix) => (p) => Array.from({ length: SN_PER_POD }, (_, i) => ({ key: `${prefix}_${p}-${i + 1}`, label: `${p}-${i + 1}` }));
 const podCharts = [];
 const addPod = (cfg, series) => podCharts.push({ chart: mk('#charts-pod', { ...cfg, series: series(curPod) }), series });
@@ -404,7 +411,7 @@ function updateImpact() {
   if (ep.state === 'none') return;
   const rows = [
     ['故障点', ep.faults.join('、')],
-    ['影响范围', `${ep.pods.size}/${PODS.length} 个 POD · ${ep.sns.size}/${sim.snList.length} 个超节点 · ${ep.jobs.size}/${sim.jobs.length} 个业务`],
+    ['影响范围', `${ep.pods.size}/${PODS.length} 个 ${ZONE_WORD} · ${ep.sns.size}/${sim.snList.length} 个超节点 · ${ep.jobs.size}/${sim.jobs.length} 个业务`],
     ['业务降级时长', ep.hit ? sec(ep.degr) : '无影响'],
     ['业务恢复用时', !ep.hit ? '—' : ep.svcRec != null ? sec(ep.svcRec) : '恢复中…'],
     ['冗余', ep.redRec != null ? `已恢复，用时 ${sec(ep.redRec)}` : ep.state === 'contained' ? '降级运行，故障件待更换' : '处置中…'],
@@ -475,7 +482,7 @@ function chartDef(id) {
     case 'load': return { title: `UPS 负载率 · ${upsScope(key)}`, unit: '% 额定', min: 0, max: 100, ref: { v: 100, label: '额定容量' }, series: AB('load')(key) };
     case 'soc': return { title: `${GEN === 'gen2' ? 'BBU 电量' : '电池 SOC'} · ${upsScope(key)}`, unit: '%', min: 0, max: 100, series: AB('soc')(key) };
     case 'freq': return { title: `NPU 频率 · 超节点 ${key}`, unit: '% 额定', min: 0, max: 100, series: [{ key: 'freq_' + key, label: 'NPU 频率' }] };
-    case 'tfws': return { title: `一次侧供水温度 · POD-${key}`, unit: '°C', min: 20, max: 40, digits: 1, series: [{ key: 'tfws_' + key, label: '供水' }] };
+    case 'tfws': return { title: `一次侧供水温度 · ${zoneName(key)}`, unit: '°C', min: 20, max: 40, digits: 1, series: [{ key: 'tfws_' + key, label: '供水' }] };
     case 'flow': return { title: `CDU 二次侧流量 · 超节点 ${key}`, unit: '%', min: 0, max: 100, series: [{ key: 'flow_' + key, label: '流量' }] };
     // 每个 step 的耗时：降频后从 1.0 秒涨到 1.4 秒左右；加载检查点期间任务停着、没有 step，曲线断开；重算期间耗时是正常的，但算的是回滚丢掉的旧进度（图上用底色标出来）。
     // 不画累计进度，是因为横轴按阶段分段缩放以后，累计曲线的斜率在各段之间不能直接比

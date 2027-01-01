@@ -1,26 +1,60 @@
 // 3D 场景公共部分：布局常量、配色、几何小工具、各类设备的外形定义
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { LAYOUT } from '../../sim/layout.js';
 
 export const LED_OK = 0x86d1a4;   // 设备正常时指示灯用柔和的绿，不抢画面
 export const STATUS_COLOR = { ok: 0x35b56a, warn: 0xf5a020, fault: 0xe5383b, standby: 0x8fa0b3, active: 0x2f8cf0, off: 0x596370 };
 
-export const PITCH = 30;                          // POD 开间
-export const HALF_D = 12;                         // POD 进深的一半
-export const NPB = 4;                             // 每一排的 POD 数（一栋楼三排，各 4 个 POD）
+// 3D 支持两种园区布局（和仿真一致，见 src/sim/layout.js）：
+//  - pod ：一栋楼三排，每排 4 个 POD，每个 POD 4 个超节点。3D 里能单独剖开的体块（“根”）是楼的一排。
+//  - wuhu：按华为公开图纸。1 号楼 4 个象限（2 × 2），每个象限 13 个超节点。能单独剖开的体块是一个象限；“楼”这一级是整栋 1 号楼。
+// 尺寸都是示意，不按图纸比例；相对位置和数量按图纸。
+export const WUHU = LAYOUT === 'wuhu';
+export const PITCH = WUHU ? 64 : 30;              // 一个冷源分区（POD / 象限）的开间
+export const HALF_D = WUHU ? 14 : 12;             // 分区进深的一半
+export const NPB = WUHU ? 1 : 4;                  // 一个体块里并排几个分区
 export const B_HALF = (NPB * PITCH) / 2;
+/** 只画外观的机房楼（2 号楼和其余组团）沿用 POD 布局的体量，两种布局下园区总图一样。 */
+export const LOOK = { PITCH: 30, HALF_D: 12, NPB: 4, B_HALF: 60 };
 export const FLOOR_Y = [0.4, 7.4, 14.4, 21.4];    // 1F / 2F / 3F / 屋面 的楼面标高
 export const GAP = 7.5;                           // 剖面模式下每层额外拉开的高度
-// 3D 里按“排”搭建和进入：一栋实心方形楼里 12 个 POD 分南、中、北三排，每排 4 个。逐柜仿真的是 1 号楼三排 + 2 号楼南排。
-// 南排、中排正面朝南，北排转 180° 正面朝北；排与排之间是楼内的通道和管线夹层
 export const DC_X = [0, 160];
-export const WINGS = [
-  { id: '1', dc: '1', name: '1 号楼 · 南排', pods: ['1', '2', '3', '4'] }, { id: '2', dc: '1', name: '1 号楼 · 中排', pods: ['5', '6', '7', '8'] },
-  { id: '3', dc: '1', name: '1 号楼 · 北排', pods: ['9', '10', '11', '12'] }, { id: '4', dc: '2', name: '2 号楼 · 南排', pods: ['13', '14', '15', '16'] }];
-export const wingOf = (p) => String(Math.ceil(+p / NPB));
-export const BLD_POS = { 1: { x: DC_X[0], z: 54, rot: 0 }, 2: { x: DC_X[0], z: 0, rot: 0 }, 3: { x: DC_X[0], z: -54, rot: Math.PI }, 4: { x: DC_X[1], z: 54, rot: 0 } };
-export const podLX = (p) => (((+p - 1) % NPB) - (NPB - 1) / 2) * PITCH;         // POD 在楼内的局部 x
-export const SN_POS = { 1: [-6.4, 5.6], 2: [6.4, 5.6], 3: [-6.4, -5.6], 4: [6.4, -5.6] };   // 超节点在 POD 内的位置 [x, z]
+// 体块（根）：x / z / rot = 在园区里的位置；mx = 内部布置是否左右镜像（−1 镜像）；ps = 俯视平铺时楼层往哪边排（1 往北，−1 往南）；
+// hideFor = 进到这些体块里看时，挡在前面的这个体块整个隐去
+const POD_ROOTS = [
+  { id: '1', dc: '1', name: '1 号楼 · 南排', pods: ['1', '2', '3', '4'], x: DC_X[0], z: 54, rot: 0, mx: 1, ps: 1, hideFor: ['2'], west: true },
+  { id: '2', dc: '1', name: '1 号楼 · 中排', pods: ['5', '6', '7', '8'], x: DC_X[0], z: 0, rot: 0, mx: 1, ps: 1, west: true },
+  { id: '3', dc: '1', name: '1 号楼 · 北排', pods: ['9', '10', '11', '12'], x: DC_X[0], z: -54, rot: Math.PI, mx: 1, ps: 1, west: true },
+  { id: '4', dc: '2', name: '2 号楼 · 南排', pods: ['13', '14', '15', '16'], x: DC_X[1], z: 54, rot: 0, mx: 1, ps: 1, west: true }];
+// 图纸布局：象限 1、2 在南（西、东），3、4 在北。东边两个象限左右镜像，水力模块间、风墙间、冷却塔都在外侧，和图纸的对称关系一致
+const QUAD_X = PITCH / 2 + 3, QUAD_Z = 52;
+const QUAD_ROOTS = [
+  { id: '1', dc: '1', name: '象限 1', pods: ['1'], x: -QUAD_X, z: QUAD_Z, rot: 0, mx: 1, ps: -1, hideFor: ['3'], west: true, front: true },
+  { id: '2', dc: '1', name: '象限 2', pods: ['2'], x: QUAD_X, z: QUAD_Z, rot: 0, mx: -1, ps: -1, hideFor: ['4'], front: true },
+  { id: '3', dc: '1', name: '象限 3', pods: ['3'], x: -QUAD_X, z: -QUAD_Z, rot: 0, mx: 1, ps: 1, west: true },
+  { id: '4', dc: '1', name: '象限 4', pods: ['4'], x: QUAD_X, z: -QUAD_Z, rot: 0, mx: -1, ps: 1 }];
+export const ROOTS = WUHU ? QUAD_ROOTS : POD_ROOTS;
+// 层级里“楼”这一级：pod 布局是楼的一排（一个体块）；wuhu 布局是整栋 1 号楼（四个体块）
+export const WINGS = WUHU ? [{ id: '1', dc: '1', name: '1 号楼', pods: ['1', '2', '3', '4'], roots: ['1', '2', '3', '4'] }] : POD_ROOTS.map((r) => ({ ...r, roots: [r.id] }));
+export const wingOf = (p) => (WUHU ? '1' : String(Math.ceil(+p / 4)));
+/** 分区在哪个体块里。 */
+export const rootIdOf = (p) => (WUHU ? String(p) : wingOf(p));
+const ROOT_OF = Object.fromEntries(ROOTS.flatMap((r) => r.pods.map((p) => [p, r])));
+export const podLX = (p) => (WUHU ? 0 : (((+p - 1) % 4) - 1.5) * PITCH);         // 分区在体块内的局部 x
+export const SN_POS = { 1: [-6.4, 5.6], 2: [6.4, 5.6], 3: [-6.4, -5.6], 4: [6.4, -5.6] };   // pod 布局：超节点在 POD 内的位置 [x, z]
+// wuhu 布局：象限里 5 列 × 3 行的格子（未镜像的坐标，外侧在 −x）。超节点 1–4 在前排、5–8 在中排、9–13 在后排，正好是三个中压组；
+// 前排、中排内侧各空一格：2F 放存储 / 管理柜，3F 是中压室，1F 放冷源 UPS。外侧 9 米一条：1F 水力模块间、2F 风墙间、屋面冷却塔
+export const Q = { X0: -17.6, DX: 10.8, ROW_Z: [8.6, 0, -8.6], SN_DX: 1.8, SPARE_X: -17.6 + 4 * 10.8 };
+export const quadCell = (k) => { const r = k <= 4 ? 0 : k <= 8 ? 1 : 2, c = k - [1, 5, 9][r]; return { r, c, x: Q.X0 + c * Q.DX, z: Q.ROW_Z[r] }; };
+/** 超节点中心在体块内的局部坐标 [x, z]。 */
+export const snLocal = (p, k) => { if (!WUHU) return [podLX(p) + SN_POS[k][0], SN_POS[k][1]]; const q = quadCell(k); return [ROOT_OF[p].mx * (q.x + Q.SN_DX), q.z]; };
+/** 超节点的列头（TMU / 二次侧立管、3F 的变压器）在它的哪一侧：+1 = +x。 */
+export const snSide = (p, k) => (WUHU ? -ROOT_OF[p].mx : Math.sign(SN_POS[k][0]));
+/** 后排超节点的标签抬高一些，不被前排的压住。 */
+export const snRaise = (k) => (WUHU ? quadCell(k).r * 1.7 : k > 2 ? 2.6 : 0);
+/** 超节点所在的中压组（分区内的序号，从 1 起）：wuhu 每象限 3 组（1–4、5–8、9–13），pod 每个 POD 1 组。 */
+export const mvGroupOf = (k) => (WUHU ? quadCell(k).r + 1 : 1);
 // 机柜的真实尺寸取自昇腾官网规格：计算柜和灵衢互联柜都是 600 × 2250 × 1400 mm（宽 × 高 × 深）。
 // 机柜模型是按 0.8 × 2.6 × 1.5（存储 / 管理柜深 1.3）建的，摆放时按下面的比例缩到真实尺寸；存储和管理柜按通用的 600 × 2250 × 1200 机柜。
 export const CAB_SCALE = { rack: [0.75, 2.25 / 2.6, 1.4 / 1.5], ic: [0.75, 2.25 / 2.6, 1.4 / 1.5], sto: [0.75, 2.25 / 2.6, 1.2 / 1.3], mgmt: [0.75, 2.25 / 2.6, 1.2 / 1.3] };
@@ -60,10 +94,11 @@ export const ledStrips = (w, h, d) => {
 };
 export const NODE_YS = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => 0.46 + n * 0.235 + (n >= 4 ? 0.15 : 0));   // 机柜内 8 个计算节点的安装高度
 export const rackDoors = () => mg([gBox(0.66, 2.1, 0.03, 0, 0.2, 0.75), gBox(0.66, 2.1, 0.03, 0, 0.2, -0.75)]);
-// 一组柴发并机组 = 12 台集装箱式柴发，两排对置，中间是电缆通道
-// 柴发：每组 12 台排成一排，五组一栋柴发楼。参与仿真的四组在南端对着 1、2 号楼的两栋柴发楼里，每栋两组；其余三组只画外观
-export const GEN_SLOTS = [];
-for (let i = 0; i < 12; i++) GEN_SLOTS.push([(i - 5.5) * 4.8, 0, 1]);
+// 柴发：参与仿真的四组每组 9 台（8 用 1 备，图纸是 7～9 用 1 备），排成一排，西端是这一组的并机母线柜；只画外观的几组仍按 12 台画。
+// 五组一栋柴发楼。参与仿真的四组在南端对着 1、2 号楼的两栋柴发楼里，每栋两组
+export const GEN_SLOTS = [], GEN_SLOTS_LOOK = [];
+for (let i = 0; i < 9; i++) GEN_SLOTS.push([(i - 4) * 4.8, 0, 1]);
+for (let i = 0; i < 12; i++) GEN_SLOTS_LOOK.push([(i - 5.5) * 4.8, 0, 1]);
 export const GEN_ROW_Z = [-25, -12.5, 0, 12.5, 25];   // 柴发楼里五组的位置（相对楼中心）
 export const GEN_BLD_Z = 141;
 export const GEN_POS = [[DC_X[0], GEN_BLD_Z + GEN_ROW_Z[0]], [DC_X[0], GEN_BLD_Z + GEN_ROW_Z[1]], [DC_X[1], GEN_BLD_Z + GEN_ROW_Z[0]], [DC_X[1], GEN_BLD_Z + GEN_ROW_Z[1]]];
@@ -213,7 +248,7 @@ export const KIND = {
       ['pipeR', mg([gCylZ(0.14, 2.9, 0.62, 1.2, 1.5, 12), gCylX(0.14, 0.3, 0.72, 1.2, 0.1, 12)])],
       ['pipeCW', mg([gCylZ(0.14, 1.1, -0.62, 1.8, -2.4, 12), gCylZ(0.14, 0.4, -0.62, 1.2, -2.75, 12), gCylZ(0.14, 0.3, -0.62, 1.2, -1.95, 12), gCylX(0.14, 0.5, -0.35, 1.8, -1.85, 12)])],
       ['light', gBox(0.7, 1.5, 0.36, 0.95, 0.4, 2.6)], ['glass', gBox(0.3, 0.2, 0.02, 0.95, 1.4, 2.79)]] },
-  gen: { size: [58, 3.4, 11], color: 0xd6dad5, lift: 1.6,
+  gen: { size: [42, 3.4, 11], color: 0xd6dad5, lift: 1.6,
     body: () => mg(GEN_SLOTS.map(([x, z]) => gBox(3.2, 3.4, 11, x, 0, z))),
     led: () => mg(GEN_SLOTS.flatMap(([x, z, s]) => [gBox(2.7, 0.08, 0.3, x, 3.4, z - s * 5), gBox(2.7, 0.16, 0.06, x, 2.9, z - s * 5.52)])),
     // 每台：底座油箱、进风端百叶、侧面检修门（门缝、把手）、顶部散热风机和消音器、排烟管、角件
@@ -263,6 +298,60 @@ Object.assign(KIND, {
     led: () => mg([-7.5, -2.5, 2.5, 7.5].map((z) => gBox(11.6, 0.12, 0.06, 0, 2.5, z + 1.32))),
     deco: () => [['dark', mg([-7.5, -2.5, 2.5, 7.5].flatMap((z) => [gBox(12.1, 0.14, 2.7, 0, -0.02, z), ...[-4, -2, 0, 2, 4].map((x) => gBox(0.04, 2.5, 0.03, x, 0.2, z + 1.31)), ...[-4.6, 4.6].map((x) => gCyl(0.34, 0.05, x, 2.95, z, 14))]))],
       ['copper', mg([-7.5, -2.5, 2.5, 7.5].map((z) => gBox(11.9, 0.1, 0.012, 0, 2.2, z + 1.312)))]] },
+});
+// ── 第 3 步新增的部件（中压分组、母联、母线槽、冷源 UPS、单台 TMU、风墙、补水）。柜子的长相都是示意 ──
+const cabFront = (xs, w, h, zf) => xs.flatMap((x) => [gBox(0.025, h - 0.25, 0.02, x - w / 2, 0.12, zf), gBox(w * 0.62, 0.42, 0.02, x, 0.28, zf), gBox(w * 0.5, 0.2, 0.02, x, h * 0.62, zf)]);
+Object.assign(KIND, {
+  // 10kV 中压开关柜的一段母线：4 面柜并排（图纸一段 9 面，这里缩成 4 面），柜顶一条母线室
+  mvbus: { size: [2.6, 2.4, 1.4], color: 0xd9dde0, lift: 0.7,
+    deco: () => [['dark', mg([gBox(2.66, 0.1, 1.46, 0, 0, 0), gBox(0.025, 2.15, 0.02, 1.3, 0.12, 0.705), ...cabFront([-0.975, -0.325, 0.325, 0.975], 0.65, 2.4, 0.705)])],
+      ['glass', mg([-0.975, -0.325, 0.325, 0.975].map((x) => gBox(0.2, 0.12, 0.012, x, 1.52, 0.716)))],
+      ['steel', mg([-0.975, -0.325, 0.325, 0.975].map((x) => gBox(0.04, 0.22, 0.05, x + 0.2, 1.05, 0.72)))], ['copper', gBox(2.5, 0.07, 0.12, 0, 2.4, -0.35)]] },
+  // 单面中压柜：进线柜
+  mvcab: { size: [0.9, 2.4, 1.4], color: 0xd9dde0, lift: 0.7,
+    deco: () => [['dark', mg([gBox(0.96, 0.1, 1.46, 0, 0, 0), ...cabFront([0], 0.9, 2.4, 0.705)])], ['glass', gBox(0.24, 0.12, 0.012, 0, 1.52, 0.716)],
+      ['steel', gBox(0.04, 0.22, 0.05, 0.28, 1.05, 0.72)], ['ceramic', mg([-0.25, 0, 0.25].map((x) => gCyl(0.06, 0.3, x, 2.4, -0.35, 10)))]] },
+  // 母联柜（中压）：深一点的颜色，和母线段区分
+  mvtie: { size: [0.9, 2.4, 1.4], color: 0xaebac2, lift: 0.7,
+    deco: () => [['dark', mg([gBox(0.96, 0.1, 1.46, 0, 0, 0), ...cabFront([0], 0.9, 2.4, 0.705)])], ['glass', gBox(0.24, 0.12, 0.012, 0, 1.52, 0.716)],
+      ['copper', mg([gBox(0.5, 0.05, 0.012, 0, 2.0, 0.712), gBox(0.9, 0.07, 0.12, 0, 2.4, -0.35)])]] },
+  // 低压母联柜：两台变压器低压母线之间的联络开关（图纸标“电气联锁”）
+  lvt: { size: [1.6, 2.3, 0.66], color: 0xc4cace, lift: 0.6,
+    deco: () => [['dark', mg([gBox(1.64, 0.08, 0.7, 0, 0, 0), ...[-0.4, 0.4].map((x) => gBox(0.03, 2.0, 0.02, x, 0.15, 0.335)), gBox(0.5, 0.5, 0.02, 0, 1.2, 0.335)])],
+      ['copper', gBox(0.36, 0.05, 0.012, 0, 1.45, 0.348)], ['steel', gBox(0.05, 0.2, 0.05, 0.2, 1.3, 0.35)]] },
+  // 母线槽的插接箱：UPS 输出母线下到 2F 后，经它分到两排机柜上方的小母线
+  bw: { size: [0.5, 0.36, 0.5], color: 0xc4cace, lift: 0.5,
+    led: () => mg([-1, 1].map((s) => gBox(0.3, 0.05, 0.02, 0, 0.2, s * 0.26))),
+    deco: () => [['dark', mg([gBox(0.54, 0.03, 0.54, 0, 0.36, 0), ...[-1, 1].map((s) => gBox(0.2, 0.12, 0.02, 0, 0.04, s * 0.255))])]] },
+  // 柴发并机母线柜：一排中压柜（机组进线 + 两路出线），沿进深方向排
+  genbus: { size: [1.6, 2.6, 9], color: 0xd9dde0, lift: 1.2,
+    led: () => mg([gBox(0.07, 0.07, 8.2, 0.7, 2.6, 0), gBox(0.05, 0.07, 8.2, 0.83, 2.2, 0)]),
+    deco: () => [['dark', mg([gBox(1.66, 0.12, 9.06, 0, 0, 0), ...Array.from({ length: 12 }, (_, k) => gBox(0.02, 2.3, 0.025, 0.805, 0.15, -4.5 + k * 0.75)),
+        ...Array.from({ length: 11 }, (_, k) => gBox(0.02, 0.45, 0.45, 0.805, 0.35, -4.125 + k * 0.75))])],
+      ['glass', mg(Array.from({ length: 11 }, (_, k) => gBox(0.012, 0.12, 0.2, 0.812, 1.6, -4.125 + k * 0.75)))], ['copper', gBox(0.14, 0.08, 8.6, -0.4, 2.6, 0)]] },
+  // 冷源 UPS：一排柜（整流 / 逆变 + 电池柜），给冷却塔、水力模块水泵和 TMU 供电
+  cups: { size: [2.4, 2.2, 0.8], color: 0xbfd0d6, lift: 0.7,
+    deco: () => [['dark', mg([gBox(2.44, 0.08, 0.84, 0, 0, 0), ...[-0.6, 0, 0.6].map((x) => gBox(0.03, 1.9, 0.02, x, 0.15, 0.405)),
+        ...[-0.9, -0.3, 0.3, 0.9].flatMap((x) => Array.from({ length: 4 }, (_, k) => gBox(0.46, 0.022, 0.02, x, 0.22 + k * 0.06, 0.407)))])],
+      ['glass', mg([-0.9, -0.3].map((x) => gBox(0.26, 0.16, 0.012, x, 1.5, 0.41)))], ['steel', mg([-0.9, -0.3, 0.3, 0.9].map((x) => gBox(0.03, 0.2, 0.04, x + 0.2, 1.05, 0.42)))],
+      ['cabBat', mg([0.3, 0.9].map((x) => gBox(0.4, 0.5, 0.012, x, 1.25, 0.41)))]] },
+  // 单台 TMU（图纸的叫法；就是一台 CDU 模块）：窄柜，下部进风格栅，上部显示屏，柜顶一对接口
+  tmu1: { size: [0.7, 2.0, 1.0], color: 0xaebfc9, auto: 'fault', lift: 0.5,
+    led: () => mg([-1, 1].map((s) => gBox(0.5, 0.05, 0.02, 0, 1.78, s * 0.51))),
+    deco: () => [['dark', mg([gBox(0.74, 0.08, 1.04, 0, 0, 0), ...Array.from({ length: 6 }, (_, k) => gBox(0.5, 0.022, 0.02, 0, 0.2 + k * 0.055, 0.506)), gBox(0.26, 0.2, 0.02, 0, 1.38, 0.506)])],
+      ['glass', gBox(0.2, 0.14, 0.012, 0, 1.41, 0.512)], ['pipeS', gCyl(0.05, 0.2, -0.16, 2.0, -0.3, 10)], ['pipeR', gCyl(0.05, 0.2, 0.16, 2.0, -0.3, 10)]] },
+  // 风墙：一台冷冻水盘管 + 一面风机阵列，正面（+z）朝机房送风
+  fw: { size: [4.6, 3.2, 1.0], color: 0xd2d7da, lift: 0.6,
+    led: () => gBox(4.2, 0.06, 0.03, 0, 3.05, 0.51),
+    deco: () => [['dark', mg([gBox(4.66, 0.1, 1.06, 0, 0, 0), ...[-1.65, -0.55, 0.55, 1.65].flatMap((x) => [0.85, 2.05].flatMap((y) => [gCylZ(0.48, 0.05, x, y, 0.5, 18), gCylZ(0.1, 0.09, x, y, 0.52, 10)]))])],
+      ['steel', mg([-1.65, -0.55, 0.55, 1.65].flatMap((x) => [0.85, 2.05].flatMap((y) => [gBox(1.0, 0.02, 0.02, x, y, 0.545), gBox(0.02, 1.0, 0.02, x, y - 0.5, 0.545)])))],
+      ['alu', mg(Array.from({ length: 30 }, (_, k) => gBox(0.04, 2.8, 0.05, -2.18 + k * 0.15, 0.2, -0.5)))],
+      ['pipeS', gCylX(0.07, 4.6, 0, 3.32, -0.3, 10)], ['pipeR', gCylX(0.07, 4.6, 0, 3.32, -0.05, 10)]] },
+  // 园区补水：两只蓄水罐（图纸上是柴发楼地下的水池，这里画成地面水罐，位置是示意），罐壁上的一条是液位计
+  water: { size: [23, 9, 9.6], color: 0xeef0f1, lift: 1.5,
+    body: () => mg([-6.5, 6.5].map((x) => gCyl(4.6, 8, x, 0, 0, 24))),
+    led: () => mg([-6.5, 6.5].map((x) => gBox(0.5, 7.6, 0.3, x + 4.7, 0.2, 0))),
+    deco: () => [['light', mg([-6.5, 6.5].map((x) => gCyl(4.75, 1.1, x, 8, 0, 24, 0.4)))], ['pipeCW', mg([gCylX(0.22, 4, 0, 0.5, 0, 12), gCylZ(0.22, 5.2, 0, 0.5, -2.6, 12)])]] },
 });
 KIND.dcps = { ...KIND.ups, color: 0x59636c };   // 800V 直流配电柜：沿用并柜的外形，深色
 KIND.tmu = { ...KIND.cdu, color: 0x8fb4c4 };    // TMU：沿用 CDU 的外形，换色
@@ -345,11 +434,14 @@ export function grainTexture(base, spread, repeat, joints = 0) {
 }
 
 // 俯视模式：当前机房楼的四个楼层抬到同一高度、沿进深方向平铺（1F 原位，2F / 3F / 屋面依次排开）
-export const PLAN_Y = 34, PLAN_PITCH = 28;
+export const PLAN_Y = 34, PLAN_PITCH = 2 * HALF_D + 4;
 export const PLAN_Z = [0, -PLAN_PITCH, -2 * PLAN_PITCH, -3 * PLAN_PITCH];
 export const PLAN_MID = -1.5 * PLAN_PITCH;
 export const DIR_TOP = new THREE.Vector3(0, 1, 0.0015).normalize();        // 正俯视，楼的长边横向
 export const DIR_TOP_SIDE = new THREE.Vector3(0.0015, 1, 0).normalize();   // 正俯视，转 90°：四个楼层从左到右排开
+export const DIR_TOP_SIDE2 = new THREE.Vector3(-0.0015, 1, 0).normalize();  // 同上，反过来排（图纸布局南边的象限，楼层往南排开）
+export const DIR_BLD = new THREE.Vector3(0.22, 0.95, 1).normalize();         // 图纸布局看整栋楼：抬高到能越过南边两个象限看到北边两个
+export const DIR_QUAD = new THREE.Vector3(0.3, 0.78, 1).normalize();         // 图纸布局看一个象限：进深里有三排设备，比 DIR_IN 抬高一些
 
 // 机柜网孔门的透明度贴图：白 = 不透明的钢板，黑 = 孔。交错排列的圆孔，开孔率约 45%
 export function perfTexture() {

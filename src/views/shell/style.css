@@ -31,6 +31,7 @@ h4 small, summary small { font-weight: 400; color: var(--faint); margin-left: 4p
 #crumbs .up { border: 1px solid var(--line); color: var(--ink); margin-right: 6px; padding: 2px 9px; }
 .tb { border: 0; padding: 5px 11px; }
 .tb.on { background: var(--ink); color: #fff; }
+.tbseg { margin: 0 2px; flex: none; } .tbseg button { padding: 4px 9px; white-space: nowrap; }
 #status { display: flex; align-items: center; gap: 7px; border: 0; padding: 5px 11px; margin-right: 6px; color: var(--muted); font-variant-numeric: tabular-nums; }
 #status i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
 #status[data-st="warn"] { color: var(--ink); } #status[data-st="warn"] i { background: var(--warn); }
@@ -528,3 +529,9 @@ body:has(#story:not(.hidden)) { --r: 420px; }
 .wb-subtabs button.on { color: var(--ink); font-weight: 600; background: #fff; border-color: var(--line); }
 .wb-subtabs .wb-note { margin: 0 0 0 auto; font-size: 12px; }
 .wb-tabs button.next { margin-left: 18px; font-style: italic; }
+/* 出处角标：不显眼，悬停或点开看出处 */
+.cite { display: inline-block; position: relative; margin-left: 3px; padding: 0 3px; font-size: 9px; line-height: 13px; border-radius: 3px; color: #8a949e; border: 1px solid #d5dbe1; background: #fff; cursor: help; vertical-align: 2px; font-style: normal; font-weight: 400; user-select: none; }
+.cite:hover { color: #27313b; border-color: #8a949e; }
+.cite-assumed { border-style: dashed; } .cite-user { color: #127a3d; border-color: #9fd3b4; }
+.cite-pop { position: absolute; z-index: 30; left: 0; top: 16px; width: 340px; padding: 8px 10px; font-size: 12px; line-height: 1.5; color: #27313b; background: #fff; border: 1px solid #c5ccd3; border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.12); white-space: normal; text-align: left; cursor: text; }
+.cite-pop b { display: block; margin-bottom: 2px; }

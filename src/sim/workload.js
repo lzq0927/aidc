@@ -370,6 +370,7 @@ export const workloadMethods = {
     let best = null, bs = -Infinity;
     for (const s of this.snList) {
       if (this.busy.has(s.id) || s.id === j.sn || this.pods[s.pod].ctl === 'down') continue;
+      if (!this.on('R-SPARE') && this.standby.has(s.id)) continue;   // 热备超节点关掉：预留的那几个不能用，只剩别的任务腾出来的
       if (s.racks.some((r) => r.uf.length)) continue;
       const cc = this.snCap(s, j.kind);
       if (cc <= cap + 0.1) continue;
@@ -461,6 +462,7 @@ export const workloadMethods = {
               { mech: 'D-DEGR', sn: j.sn, cluster: cl, ...(cl.verdict === 'uniform' ? { title: '聚类判定：整体同步降频' } : null) });
             });
             const tgt = this.findTarget(j, cap);
+            if (!tgt && !this.on('R-SPARE')) this.edge(`nospare_${j.id}`, true, () => this.log('impact', j.id, `热备超节点已关闭：${j.name} 没有可以倒换的目标，只能在超节点 ${j.sn} 原地降级运行，等故障修复`, { mech: 'R-SPARE', ok: false }));
             if (tgt) {
               j.target = tgt; j.degr = 0; leaving.add(pod.id); this.sns[tgt].tk = this.t;
               const link = { from: j.sn, to: tgt };
@@ -477,7 +479,7 @@ export const workloadMethods = {
               }
             }
           }
-        } else if (j.degr === 0) { for (const k of ['tol_', 'wait_', 'nomig_', 'degr_']) this.edges[k + j.id] = false; }
+        } else if (j.degr === 0) { for (const k of ['tol_', 'wait_', 'nomig_', 'degr_', 'nospare_']) this.edges[k + j.id] = false; }
       }
     } else if (j.state === 'incident') {
       j.inc.timer -= dt;
@@ -528,9 +530,11 @@ export const workloadMethods = {
           : `任务倒换：超节点 ${j.from} 不可用，${j.name}（P${j.prio}）在热备超节点 ${tgt} 重建副本并切换流量`, { mech: 'R-MIGRATE', flow: train ? 'done' : 'run', ...link });
         if (train) this.log('action', j.id, `CKPT 回滚：在超节点 ${tgt} 回到最近一次检查点。${ckptWords(ck, rb)}`, { mech: 'R-CKPT', flow: 'run', ...link });
       } else if (cap > 0.3) {
-        j.from = j.sn; j.state = 'migrating'; j.timer = j.total = train ? ck.restore : 60; this.edges[`queue_${j.id}`] = false;
+        j.from = j.sn; j.state = 'migrating'; j.timer = j.total = train ? ck.restore : 60; this.edges[`queue_${j.id}`] = false; this.edges[`nospare_${j.id}`] = false;
         const rb = train ? this.ckptRollback(j, ck) : null;
         this.log('action', j.id, train ? `CKPT 回滚：超节点 ${j.sn} 恢复可用，${j.name} 原地回到最近一次检查点。${ckptWords(ck, rb)}` : `调度器：超节点 ${j.sn} 恢复可用，${j.name} 原地重启`, train ? { mech: 'R-CKPT', flow: 'run' } : null);
+      } else if (!this.on('R-SPARE') && this.on('R-MIGRATE') && (j.prio < 2 || !this.on('I-PRIO'))) {
+        this.edge(`nospare_${j.id}`, true, () => this.log('impact', j.id, `热备超节点已关闭：${j.name} 没有可以倒换的目标，排队等超节点 ${j.sn} 修复`, { mech: 'R-SPARE', ok: false }));
       } else if (j.prio >= 2 && this.on('I-PRIO')) {
         this.edge(`queue_${j.id}`, true, () => { this.hit('I-PRIO'); this.log('action', j.id, `调度策略：${j.name}（P${j.prio} 批处理）不抢占热备，排队等待超节点 ${j.sn} 恢复`, { mech: 'I-PRIO', hide: true }); });
       }
