@@ -6,6 +6,7 @@
 // 没有预设结局；关掉某个机制再注入同一故障，会走出不同的路径。
 // 这些方法混入 Sim（见 sim.js 末尾）。
 import { MODE, MECH, tDemo, fmtReal } from '../data/library.ts';
+import { zoneName } from './layout.js';
 import { simulate as flowSave, simulateLoad as flowLoad, defaults as flowDefaults } from './flow/ckptflow.ts';
 import { derive } from '../model/profile.ts';
 import { clusterFreq, npuSeries, dropStats } from './cluster.ts';
@@ -446,7 +447,7 @@ export const workloadMethods = {
           } else if (pod.ctl === 'down') {
             this.edge(`ctl_${j.id}`, true, () => this.log('impact', j.id, `${j.name}：管理面不可用，无法发起倒换`));
           } else if (capped && leaving.has(pod.id)) {
-            this.edge(`wait_${j.id}`, true, () => this.log('action', j.id, `调度器：POD-${pod.id} 已有任务迁出，${j.name} 暂缓倒换，等待功率余量恢复`));
+            this.edge(`wait_${j.id}`, true, () => this.log('action', j.id, `调度器：${zoneName(pod.id)} 已有任务迁出，${j.name} 暂缓倒换，等待功率余量恢复`));
           } else {
             // 集群劣化检测：整个超节点一起变慢（普遍降频 / 机柜不可用），不是个别 rank 掉队，隔离节点解决不了，只能把任务整体迁走
             this.edge(`degr_${j.id}`, true, () => {
@@ -455,7 +456,7 @@ export const workloadMethods = {
               const cl = this.clusterOf(cur), g = cl.groups[0], num = (n) => n.toLocaleString('en-US');
               this.hit('D-DEGR', true);
               this.log('action', j.id, cl.verdict === 'uniform'
-                ? `整体降频判定：${j.name} 每个 step 的耗时连续 ${fmtReal(MECH['D-DEGR'].real)}高于正常值。对超节点 ${j.sn} 的 ${num(cl.n)} 张 NPU 按频率聚类：只分出 1 类，中心 ${pct(g.center)}，最高和最低只差 ${Math.max(1, Math.round(cl.spread * 100))} 个点，没有掉队的卡${cl.drop ? `；回看这段时间的采样，它们是在 ${Math.max(1, Math.ceil(cl.drop.within))} 秒之内从 ${pct(cl.drop.from)} 一起降下来的` : ''}。这是整体同步降频（所有卡同时降、降幅一样），${capped ? `和 POD-${pod.id} 正在执行的功率封顶对得上` : '原因在公共的供电或冷却上'}。不是个别节点的问题，隔离节点解决不了，需要把任务整体迁走`
+                ? `整体降频判定：${j.name} 每个 step 的耗时连续 ${fmtReal(MECH['D-DEGR'].real)}高于正常值。对超节点 ${j.sn} 的 ${num(cl.n)} 张 NPU 按频率聚类：只分出 1 类，中心 ${pct(g.center)}，最高和最低只差 ${Math.max(1, Math.round(cl.spread * 100))} 个点，没有掉队的卡${cl.drop ? `；回看这段时间的采样，它们是在 ${Math.max(1, Math.ceil(cl.drop.within))} 秒之内从 ${pct(cl.drop.from)} 一起降下来的` : ''}。这是整体同步降频（所有卡同时降、降幅一样），${capped ? `和 ${zoneName(pod.id)} 正在执行的功率封顶对得上` : '原因在公共的供电或冷却上'}。不是个别节点的问题，隔离节点解决不了，需要把任务整体迁走`
                 : `集群劣化检测：超节点 ${j.sn} 可用算力只剩 ${pct(cap)}（${ok.length}/${cur.racks.length} 柜可用），不是个别节点的问题。判定为集群劣化：需要把 ${j.name} 迁走`,
               { mech: 'D-DEGR', sn: j.sn, cluster: cl, ...(cl.verdict === 'uniform' ? { title: '聚类判定：整体同步降频' } : null) });
             });
@@ -468,7 +469,7 @@ export const workloadMethods = {
                 this.moveJob(j, tgt); j.state = 'migrating'; j.timer = j.total = ck.restore; this.hit('R-MIGRATE', true);
                 const rb = this.ckptRollback(j, ck); link.from = j.from;
                 if (capped) cur.migKey = `R-MIGRATE|${j.id}`;
-                this.log('action', j.id, `任务倒换：停掉超节点 ${j.from} 上的 ${j.name}，在 POD-${this.sns[tgt].pod} 的热备超节点 ${tgt} 重新拉起${capped ? `。故障的 UPS 要等现场更换，限频短时间内解除不了，原地等不划算；POD-${this.sns[tgt].pod} 是另一个供电域，不受这次限频影响` : ''}`, { mech: 'R-MIGRATE', flow: 'done', ...link });
+                this.log('action', j.id, `任务倒换：停掉超节点 ${j.from} 上的 ${j.name}，在 ${zoneName(this.sns[tgt].pod)} 的热备超节点 ${tgt} 重新拉起${capped ? `。故障的 UPS 要等现场更换，限频短时间内解除不了，原地等不划算；${zoneName(this.sns[tgt].pod)} 是另一个供电域，不受这次限频影响` : ''}`, { mech: 'R-MIGRATE', flow: 'done', ...link });
                 this.log('action', j.id, `CKPT 回滚：在超节点 ${tgt} 回到最近一次检查点。${ckptWords(ck, rb)}`, { mech: 'R-CKPT', flow: 'run', ...link });
               } else {
                 j.state = 'scaling'; j.timer = j.total = 60;   // 推理副本在目标超节点拉起约 1 分钟（假设）
@@ -523,7 +524,7 @@ export const workloadMethods = {
         const link = { from: j.from, to: tgt }, rb = train ? this.ckptRollback(j, ck) : null;
         // 训练：任务直接在热备超节点上重新拉起（这一步是瞬时的），随后的 CKPT 回滚才花时间；推理：重建副本需要时间，切完流量才算完成
         this.log('action', j.id, train
-          ? `任务倒换：${this.sns[j.from].feeds === 0 ? `超节点 ${j.from} 已经掉电，停掉上面中断的 ${j.name}（P${j.prio}）` : `超节点 ${j.from} 不可用，停掉上面中断的 ${j.name}（P${j.prio}）`}，在 POD-${this.sns[tgt].pod} 的热备超节点 ${tgt} 重新拉起${this.sns[j.from].feeds === 0 ? `。超节点 ${tgt} 有自己的变压器和 UPS，${feedWords(this.sns[tgt])}` : ''}`
+          ? `任务倒换：${this.sns[j.from].feeds === 0 ? `超节点 ${j.from} 已经掉电，停掉上面中断的 ${j.name}（P${j.prio}）` : `超节点 ${j.from} 不可用，停掉上面中断的 ${j.name}（P${j.prio}）`}，在 ${zoneName(this.sns[tgt].pod)} 的热备超节点 ${tgt} 重新拉起${this.sns[j.from].feeds === 0 ? `。超节点 ${tgt} 有自己的变压器和 UPS，${feedWords(this.sns[tgt])}` : ''}`
           : `任务倒换：超节点 ${j.from} 不可用，${j.name}（P${j.prio}）在热备超节点 ${tgt} 重建副本并切换流量`, { mech: 'R-MIGRATE', flow: train ? 'done' : 'run', ...link });
         if (train) this.log('action', j.id, `CKPT 回滚：在超节点 ${tgt} 回到最近一次检查点。${ckptWords(ck, rb)}`, { mech: 'R-CKPT', flow: 'run', ...link });
       } else if (cap > 0.3) {
@@ -568,7 +569,7 @@ export const workloadMethods = {
           }
           if (this.ep.state === 'none') j.ideal = j.step;   // 没有故障时两条线重合；故障期间"不出故障时的进度"按满速继续往前走，作为参照
           if (j.ckptT >= ck.every) {
-            if (pod.stoState === 'down') { if (!j.ckptFail) { j.ckptFail = true; this.log('impact', j.id, `${j.name} 检查点保存失败：POD-${pod.id} 存储不可用，故障时将回滚更多进度`); } }
+            if (pod.stoState === 'down') { if (!j.ckptFail) { j.ckptFail = true; this.log('impact', j.id, `${j.name} 检查点保存失败：${zoneName(pod.id)} 存储不可用，故障时将回滚更多进度`); } }
             else { j.ckptFail = false; j.saving = ck.block * (pod.stoState === 'degraded' ? 3 : 1); j.ckptT = 0; }
           }
         }
