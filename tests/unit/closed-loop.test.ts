@@ -3,7 +3,7 @@ import { casesOf, matchCase } from '../../src/platform/cases.ts';
 import { risks } from '../../src/platform/risks.ts';
 import { facilityLoss } from '../../src/remap/aidc-scenario.ts';
 import { init, get, set, toggleMechanism } from '../../src/platform/design.ts';
-import { normalize, parseGuest, PROTOCOL } from '../../src/platform/bridge.ts';
+import { connect, normalize, parseGuest, PROTOCOL } from '../../src/platform/bridge.ts';
 import { add, all, reset, remove } from '../../src/platform/feedback.ts';
 import { FEEDBACK_EDGES } from '../../src/platform/stages.ts';
 import { parseCatalog, MECH, MODE, repairOverride, demandOverride } from '../../src/data/catalog.ts';
@@ -64,6 +64,36 @@ describe('回馈与内网接入', () => {
     expect(normalize(cfg)?.origin).toBe('https://example.test');
     for(const origin of ['*','https://else.test','null']) expect(normalize({...cfg,origin})).toBeNull();
     for(const url of ['','abc','data:,','https://name:password@example.test']) expect(normalize({...cfg,url})).toBeNull();
+  });
+  it('握手只发给配置窗口，拒绝其他窗口与来源，解绑后不收回馈', () => {
+    const channel = new EventTarget();
+    vi.stubGlobal('addEventListener', channel.addEventListener.bind(channel));
+    vi.stubGlobal('removeEventListener', channel.removeEventListener.bind(channel));
+    const peer = { postMessage: vi.fn() };
+    const cfg = normalize({stage:'design', url:'https://example.test/design'})!;
+    const context = { gen:'gen2' as const, layout:'wuhu', risks:[], target:{facilityHours:2.628, availability:.9997} };
+    const emit = (data:object, source:object = peer, origin = cfg.origin) => {
+      channel.dispatchEvent(Object.assign(new Event('message'), { source, origin, data:{p:PROTOCOL, ...data} }));
+    };
+    const before = all();
+    const link = connect({contentWindow:peer} as unknown as HTMLIFrameElement, cfg, () => context);
+    try {
+      emit({type:'ready', name:'设计', version:'1'});
+      expect(peer.postMessage).toHaveBeenCalledWith({p:PROTOCOL, type:'hello', stage:'design', context}, cfg.origin);
+      const data = {type:'feedback',items:[{...sample, to:'analyze', from:'field', gen:'gen1', status:'accepted'}]};
+      emit(data, {});
+      emit(data, peer, 'https://other.test');
+      expect(all()).toBe(before);
+      emit(data);
+      expect(all()[0]).toMatchObject({from:'design',to:'analyze',gen:'gen2',source:'embed',status:'open'});
+      link.dispose();
+      emit(data);
+      expect(all()).toHaveLength(before.length + 1);
+    } finally {
+      link.dispose();
+      for (const item of all()) if (!before.includes(item)) remove(item.id);
+      vi.unstubAllGlobals();
+    }
   });
   it('恢复示例不删除用户回馈',()=>{
     const f=add({...sample,kind:'review',source:'local',from:'verify',to:'design'});
