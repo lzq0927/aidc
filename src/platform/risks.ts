@@ -23,7 +23,7 @@ const LINK: Record<string, { modes: string[]; mechs: string[]; presets?: string[
   'gen-bus': { modes: ['GENBUS-hard'], mechs: ['P-GEN'] },
   'gen-group': { modes: ['GEN-hard'], mechs: ['P-GEN'], presets: ['utility_gen'], drive: 'UTIL-hard' },   // 起机失败本身就是机制没成，要验的是市电中断时它起得来
   'gen-set': { modes: ['GEN-hard'], mechs: ['P-GEN'], drive: 'UTIL-hard' },
-  'cool-riser': { modes: [], mechs: [] },
+  'cool-riser': { modes: ['RISER-hard'], mechs: ['C-RISER'] },   // 一对立管退出，其余立管互带（带不带得动是假设）
   // 当前一代
   'gen1:pod-tx': { modes: ['TX-hard'], mechs: ['P-2N', 'P-LVTIE'] },
   'gen1:lv-tie': { modes: ['LVT-hard'], mechs: ['P-LVTIE'], drive: 'TX-hard' },   // 它自己的故障是拒动，要验的是变压器故障时它自投
@@ -34,7 +34,7 @@ const LINK: Record<string, { modes: string[]; mechs: string[]; presets?: string[
   'gen1:cool-module': { modes: ['CHILLER-hard', 'FANWALL-hard'], mechs: ['C-PUMP', 'C-FW', 'C-CUPS'] },
   'gen1:cool-pump': { modes: ['CHILLER-hard'], mechs: ['C-PUMP'], presets: ['ups_chiller'] },
   'gen1:cool-cdu': { modes: ['CDU-hard', 'PUMP-hard'], mechs: ['C-PUMP'] },
-  'gen1:cool-loop': { modes: [], mechs: [] },
+  'gen1:cool-loop': { modes: ['CABLEAK-hard'], mechs: ['C-LEAK'] },   // 一台计算柜漏液，检出后关断这台柜的支路
   // 下一代
   'gen2:pod-sst': { modes: ['SST-hard'], mechs: ['P-2N'], presets: ['g2_sst_dc'] },
   'gen2:pod-dcbus': { modes: ['DCBUS-hard', 'DCSHORT-hard', 'SSCB-hard'], mechs: ['P-SSCB', 'P-2N'], presets: ['g2_short', 'g2_sst_dc'] },

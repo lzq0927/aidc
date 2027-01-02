@@ -114,6 +114,8 @@ export const FAULT_MODES: FaultMode[] = [
   M('TOWER-hard', 'cooling', '冷却塔', 'tower', 'hard', '风机故障停机', null, { field: 'tower', gen: 'gen1', symptom: '冷却塔停机', effect: '本分区散热量下降，备用冷却塔自动投入' }),
   M('CUPS-hard', 'cooling', '冷源 UPS', 'cups', 'hard', '冷源 UPS 故障', null, { field: 'ups', gen: 'gen1', symptom: '冷源 UPS 故障，转旁路由中压直接供电', effect: '中压正常时冷却塔、水泵、TMU 不停，只是没有后备；之后中压一失电（例如市电中断、柴发还没并上），这个分区的冷源立即停机' }),
   M('FANWALL-hard', 'cooling', '风墙', 'fw', 'hard', '风墙故障', null, { field: 'fw', gen: 'gen1', symptom: '一台风墙的风机停转', effect: '每个分区 4 台风墙 3 用 1 备（假设），带机房里约 10% 的风冷热量：备机自动投入则送风温度不变；不够时送风温度上升，超过 35°C 告警，超过 40°C 这个分区的机柜限频到 90%（假设）' }),
+  M('CABLEAK-hard', 'cooling', '二次侧管路与快接头（一台计算柜的支路）', 'sec', 'hard', '计算柜二次侧漏液', null, { field: 'sec', gen: 'gen1', src: '本项目的因果模型；冷板和快接头的泄漏率没有查到公开数据', symptom: '一台计算柜的快接头、软管或冷板渗漏，冷却液滴到柜底的集液盘', effect: '漏液传感器约 30 秒（假设）告警，关断这台柜的二次侧支路阀并把这台柜下电：损失一台计算柜，同一个超节点其余的柜流量不变，任务按柜故障的恢复流程走。检测和关断关掉时没人发现漏点，二次侧液位约 3 分钟（假设）降到保护线，TMU 停泵，整个超节点断流、过温降频、保护下电' }),
+  M('RISER-hard', 'cooling', '冷却水立管与干管（一对）', 'riser', 'hard', '一对立管泄漏或阀门故障', null, { field: 'pipe', src: '本项目的因果模型；每个分区 8 对立管按图纸，阀门和分段图上没有', symptom: '一对冷却水立管泄漏或阀门故障，这一对退出', effect: '关断这一对立管的隔离阀，其余 7 对加大流量带走全部热量（能不能带得动图上看不出，按十次里九次能带得动算，假设）。隔离互带关掉或没带得动时，这个分区能带走的热量只剩设计值的 7/8：负载高于这个数时一次侧供水温度上升，整个分区的机柜过温降频' }),
   M('WATER-hard', 'cooling', '园区补水', 'water', 'hard', '补水中断', null, { field: 'water', gen: 'gen1', symptom: '市政补水中断，冷却塔靠蓄水池补水', effect: '蓄水够 12 小时（假设）；放空后全园区冷却塔的散热量降到 0（闭式 / 干工况不考虑），供水温度上升，机柜过温' }),
   // ---------- 冷却 · 下一代（空冷岛 + 绝热喷淋 + 补冷冷机 + 蓄冷罐，TMU）。取值都是假设 ----------
   M('DRY-hard', 'cooling', '空冷岛干冷器', 'tower', 'hard', '干冷器风机故障停机', null, { field: 'dry', gen: 'gen2', symptom: '一台干冷器的风机停转', effect: '本分区散热量下降，备用干冷器自动投入；备用也起不来时散热量不足，由补冷冷机和蓄冷罐补' }),
@@ -131,10 +133,11 @@ export const FAULT_MODES: FaultMode[] = [
 export const MODE: Record<string, FaultMode> = Object.fromEntries(FAULT_MODES.map((m) => [m.id, m]));
 // 部件类型 → 默认故障模式（点设备"注入故障"时用）
 export const MODE_OF_TYPE: Record<string, string> = { ups: 'UPS-hard', tx: 'TX-hard', utility: 'UTIL-hard', gen: 'GEN-hard', cdu: 'CDU-hard', pump: 'PUMP-hard', chiller: 'CHILLER-hard', tower: 'TOWER-hard', rack: 'POWER-hard', ic: 'FABRIC-hard', sto: 'STORAGE-hard', mgmt: 'MGMT-hard',
-  bat: 'BAT-hard', bw: 'BUSWAY-hard', lvt: 'LVT-hard', mvf: 'MVF-hard', mvb: 'MVB-hard', mvt: 'MVT-hard', genbus: 'GENBUS-hard', cups: 'CUPS-hard', fw: 'FANWALL-hard', water: 'WATER-hard' };
+  bat: 'BAT-hard', bw: 'BUSWAY-hard', lvt: 'LVT-hard', mvf: 'MVF-hard', mvb: 'MVB-hard', mvt: 'MVT-hard', genbus: 'GENBUS-hard', cups: 'CUPS-hard', fw: 'FANWALL-hard', water: 'WATER-hard',
+  sec: 'CABLEAK-hard', riser: 'RISER-hard' };
 /** 下一代：同一种部件编号对应的设备换了，默认故障模式也换；新增的部件（储能、CBU、固态断路器、喷淋、蓄冷罐、一次泵、二次侧）只有下一代有。 */
 export const MODE_OF_TYPE_G2: Record<string, string> = { ups: 'DCBUS-hard', tx: 'SST-hard', bat: 'BBU-hard', cbu: 'CBU-hard', scb: 'DCSHORT-hard', bess: 'BESS-hard',
-  cdu: 'TMU-hard', pump: 'TMUPUMP-hard', chiller: 'TRIM-hard', tower: 'DRY-hard', spray: 'SPRAY-hard', tes: 'TES-hard', hm: 'HMP-hard', sec: 'SECLEAK-hard' };
+  cdu: 'TMU-hard', pump: 'TMUPUMP-hard', chiller: 'TRIM-hard', tower: 'DRY-hard', spray: 'SPRAY-hard', tes: 'TES-hard', hm: 'HMP-hard', sec: 'SECLEAK-hard', riser: 'RISER-hard' };
 export type GenId = 'gen1' | 'gen2';
 /** 这一代设施下适用的条目（故障模式或机制）：不写 gen 的两代都适用。 */
 export const forGen = <T extends { gen?: GenId }>(list: readonly T[], gen: GenId = 'gen1'): T[] => list.filter((m) => !m.gen || m.gen === gen);
@@ -196,6 +199,9 @@ export const MECHANISMS: Mechanism[] = [
     g2: { name: 'TMU 泵升速接管', desc: '下一代每个超节点一台 TMU，里面两台循环泵 1 用 1 备（平时各出一半流量，假设）：一台停转时另一台升到满速，二次侧流量不变；关掉后流量降到 50%，机柜温度上升' } }),
   R('C-CUPS', 'protect', 'cooling', '冷源接 UPS', '当前一代每个冷源分区一套冷源 UPS，带这个分区的冷却塔、水力模块水泵和 TMU：分区中压失电时冷源不停，电池约 10 分钟（假设）。关掉后中压一失电冷源就停，供水温度上升、二次侧断流，机柜很快过温。只有当前一代', { toggle: true, real: 600, gen: 'gen1' }),
   R('C-FW', 'protect', 'cooling', '风墙 N+1', '每个冷源分区 4 台风墙 3 用 1 备（假设），带机房里约 10% 的风冷热量；运行的风墙故障时备机自动投入。关掉后备机不自动投入，送风温度上升：超过 35°C 告警，超过 40°C 这个分区的机柜限频到 90%（假设）。备机这一次起动也可能失败，仿真里按公开的风机起动失败概率抽样。只有当前一代', { toggle: true, ...D('fw'), gen: 'gen1' }),
+  R('C-LEAK', 'protect', 'cooling', '漏液检测与分支关断', '当前一代：每台计算柜柜底有集液盘和漏液传感器，二次侧支路上有关断阀。快接头、软管或冷板渗漏时约 30 秒（假设）告警，关断这台柜的支路并把这台柜下电，漏点被隔离，损失一台柜。关掉后没人发现漏点，二次侧液位约 3 分钟（假设）降到保护线，TMU 停泵，整个超节点断流。传感器和关断阀图纸上没有，是假设；仿真里不抽样，开着就按检出算', { toggle: true, real: 30, gen: 'gen1' }),
+  R('C-RISER', 'protect', 'cooling', '立管隔离与互带', '每个冷源分区 8 对冷却水立管（图纸）。一对泄漏或阀门故障时关断它的隔离阀，其余 7 对加大流量带走全部热量。阀门和分段在另一张系统图上，本册没有，“十次里九次能隔离并带得动”是假设，仿真里按它抽样。关掉或没带得动时这个分区能带走的热量只剩设计值的 7/8', { toggle: true, real: 60, ...D('riser-iso'),
+    g2: { name: '立管隔离与互带', desc: '下一代沿用每个分区 8 对一次侧立管（假设）。一对泄漏或阀门故障时关断它的隔离阀，其余 7 对加大流量带走全部热量；“十次里九次能隔离并带得动”是假设，仿真里按它抽样。关掉或没带得动时这个分区能带走的热量只剩设计值的 7/8，差的部分先靠蓄冷罐' } }),
   R('C-TES', 'protect', 'cooling', '蓄冷罐放冷', '下一代：冷站失电、补冷冷机还在起动或制冷量不足时，差的那部分由蓄冷罐放冷补上，供水温度不变；满罐按满载可放约 10 分钟（假设），缺口小就撑得久。放空以后只靠管路里的水，供水温度约 3 分钟升 20°C（满载，假设）。放冷要靠一次泵（假设一次泵和 TMU 接在有 BBU 后备的直流母线上）。关掉后蓄冷罐旁通。当前一代图纸上没有蓄冷罐，靠冷源 UPS', { toggle: true, real: 600, gen: 'gen2' }),
   R('C-SPRAY', 'protect', 'cooling', '空冷岛绝热喷淋', '下一代：室外气温超过空冷岛的设计点（32°C，假设）时喷淋投入，把干冷器的进风温度降低约 5°C（假设），干冷器能多带一部分负载；还不够的由补冷冷机补。空冷岛有没有绝热喷淋没有查到公开资料，是假设。喷淋泵这一次起动也可能失败，仿真里借用备用电动泵的起动失败概率抽样；喷淋用水和补水没有建模', { toggle: true, gen: 'gen2', ...D('spray') }),
   R('C-TRIM', 'protect', 'cooling', '补冷冷机按需起动', '下一代：干冷器（加喷淋）带不动全部负载时，按缺口起动补冷冷机（每个分区 4 台 3 用 1 备，3 台合起来带 40% 的设计负荷，假设），起动约 5 分钟（假设），这段时间靠蓄冷罐。关掉后补冷冷机不起动。每台这一次起动也可能失败，仿真里按公开的冷水机组起动失败概率抽样，失败的那台记成故障，由别的冷机顶上', { toggle: true, real: 300, gen: 'gen2', ...D('chiller') }),

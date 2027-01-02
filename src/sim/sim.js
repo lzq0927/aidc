@@ -97,6 +97,7 @@ const TES_HOLD = 600;        // s，蓄冷罐满罐按设计热负荷能放冷�
 const TES_RECHARGE = 1800;   // s，蓄冷罐回充到满（假设）
 const REFILL_HOLD = 4 * 3600; // s，二次侧漏液时 TMU 的补液箱够补多久（假设）
 const SEC_HOLD = 180;        // s，不补液时二次侧液位从正常降到保护线要多久（假设）
+const RISER_PAIRS = 8;       // 每个冷源分区的冷却水立管对数（图纸：每象限 8 对；POD 布局和下一代沿用这个数，假设）。各对平分流量，设计负载时正好带满（假设）
 const POD_PEAK = SN_PER_POD * (RACKS_PER_SN * (RACK_IDLE + RACK_DYN) + ICS_PER_SN * IC_POWER);   // kW，一个冷源分区的设计热负荷（全部机柜满载）
 const TRIM_CAP = 0.4 * POD_PEAK / 3;   // kW，单台补冷冷机的制冷量：4 台 3 用 1 备，3 台合起来带 40% 的设计热负荷（假设，和 generation.ts 的 trimShare 一致）
 // 下一代里，沿用的部件编号对应的设备换了名字：日志里的称呼跟着换
@@ -144,7 +145,9 @@ const ovlLimit = (k) => (k <= 1.25 ? tDemo(600) : tDemo(60));
 //    机制 → 数据表的行；备机自动投入（C-STANDBY）按部件类型和代际分。
 const DEMAND_FIELD = { 'P-MVTIE': 'mvt', 'P-LVTIE': 'lvt', 'P-GEN': 'gen-start', 'P-BYP': 'ups-bypass', 'C-FW': 'fw', 'C-STANDBY': 'hm',
   // 下一代：储能黑启动、固态断路器切除、喷淋泵起动、补冷冷机起动、TMU 冗余接管。除冷机和喷淋泵以外没有公开数据，是假设
-  'P-BESS': 'bess', 'P-SSCB': 'sscb', 'C-SPRAY': 'spray', 'C-TRIM': 'chiller', 'C-TMU2N': 'tmu-redund' };
+  'P-BESS': 'bess', 'P-SSCB': 'sscb', 'C-SPRAY': 'spray', 'C-TRIM': 'chiller', 'C-TMU2N': 'tmu-redund',
+  // 两代都有：一对立管退出后其余立管带不带得动（假设）
+  'C-RISER': 'riser-iso' };
 const STANDBY_FIELD = { gen1: { chiller: 'hm', tower: 'tower' }, gen2: { chiller: 'chiller', tower: 'dry', hm: 'pump' } };
 /** 可以用 forceFail 指定失败的按需动作（机制 id）。 */
 export const DEMAND_MECHS = Object.keys(DEMAND_FIELD);
@@ -155,7 +158,7 @@ export const demandFailed = (u, p) => u < p;
 // 2. 现场更换要多久：设施部件按类型取数据表（公开的修理时间 + 到场和备件等待，假设）；计算侧的部件（机柜、互联柜、存储、管理）仍按 ReMAP 的 2 小时。
 //    部件类型 → 数据表的行。母联换的是断路器；冷源 UPS 按 UPS 模块；TMU 组的公共部分、单台 TMU 各有一行。
 const REPAIR_FIELD = { utility: 'hv-station', gen: 'gen-run', genbus: 'genbus', mv: 'mvb', mvf: 'mvf', mvb: 'mvb', mvt: 'mv-breaker', tx: 'tx', lvt: 'lv-breaker', ups: 'ups', bat: 'bat', bw: 'bw', cups: 'ups',
-  chiller: 'hm', tower: 'tower', cdu: 'tmu-common', pump: 'tmu', fw: 'fw', water: 'water', bess: 'bess' };
+  chiller: 'hm', tower: 'tower', cdu: 'tmu-common', pump: 'tmu', fw: 'fw', water: 'water', bess: 'bess', sec: 'sec', riser: 'pipe' };
 const REPAIR_FIELD_G2 = { psu: 'dcdc', tx: 'sst', ups: 'dcbus', bat: 'bbu', cbu: 'cbu', scb: 'sscb', chiller: 'chiller', tower: 'dry', hm: 'pump', tes: 'tes', spray: 'spray', sec: 'sec' };   // 下一代：同一个部件编号对应的设备换了，另有下一代才有的部件
 /** 这种部件现场更换用数据表的哪一行；计算侧的部件返回 null。 */
 export const repairFieldOf = (type, gen = 'gen1') => (gen === 'gen2' && REPAIR_FIELD_G2[type]) || REPAIR_FIELD[type] || null;
@@ -196,6 +199,7 @@ const MONITOR = {
   mvf: ['电力监控', '10kV 进线失压'], mvb: ['电力监控', '母线保护动作'], mvt: ['电力监控', '母联开关控制回路异常'], lvt: ['动环监控', '母联开关控制回路异常'], bat: ['电池管理系统', '电池柜告警并切除'],
   bw: ['动环监控', '母线槽 / 插接箱保护跳闸'], genbus: ['电力监控', '并机母线故障'], cups: ['动环监控', '冷源 UPS 故障'], fw: ['冷站群控', '风墙风机停转'], water: ['冷站群控', '补水压力低'],
   ic: ['网管', '端口全部 down'], sto: ['存储管理', '心跳丢失'], mgmt: ['管理面心跳', '主用管理柜失联'],
+  riser: ['冷站群控', '立管压力 / 流量异常'],
 };
 
 // 下一代：同一种部件上有几条故障模式，监控看到的现象按故障模式写（没有列的按部件类型）
@@ -334,8 +338,11 @@ export class Sim {
         stoState: 'ok', ctl: 'ok', mgmtAct: 0, mgmtT: 0, ovl: 0, capT: 0, relT: 0, capOK: false,
         // 分区的中压电源（当前一代按分区判断：市电 / 带它的柴发组）、冷源是否有电、送风温度和它引起的限频
         mvLive: true, mvSrc: 'utility', coolOn: true, coolBulk: false, plantDown: false, tair: T_AIR_SET, airCap: 1,
-        gen: G2 ? null : this.gens[genOf(p) - 1], cups: null, fws: [], mvGroups: [], facil: [], hms: [], tes: null, spray: null, nHM: 0,
+        gen: G2 ? null : this.gens[genOf(p) - 1], cups: null, fws: [], mvGroups: [], facil: [], hms: [], tes: null, spray: null, nHM: 0, risers: [], riserLost: 0,
       });
+      // 冷却水立管（下一代是一次侧立管）：每个分区 RISER_PAIRS 对。absorbed = 这一对退出后其余立管带住了
+      for (let i = 1; i <= RISER_PAIRS; i++) pod.risers.push(C(`riser_${p}_${i}`, `${zoneName(p)} ${G2 ? '一次侧' : '冷却水'}立管 ${i}`, 'riser', 'cooling', { pod: p, absorbed: false, short: `立管 ${i}` }));
+      pod.facil.push(...pod.risers);
       for (let i = 1; i <= 4; i++) pod.stos.push(C(`sto_${p}_${i}`, `${zoneName(p)} 存储柜 ${i}`, 'sto', 'storage', { pod: p, short: `存储 ${i}` }));
       for (let i = 1; i <= 2; i++) pod.mgmts.push(C(`mgmt_${p}_${i}`, `${zoneName(p)} 管理柜 ${i}`, 'mgmt', 'mgmt', { pod: p, short: `管理 ${i}` }));
       // 部件类型沿用 chiller：下一代是补冷冷机（4 台），当前一代是水力模块里的泵组（3 组，没有冷机）
@@ -397,7 +404,8 @@ export class Sim {
         sn.pumps = Array.from({ length: nT }, (_, n) => n + 1).map((n) => C(`cdu_${p}_${k}_p${n}`, G2 ? `TMU ${id} 泵${n}` : `超节点 ${id} TMU-${n}`, 'pump', 'cooling',
           { pod: p, sn: id, speed: (nT - 1) / nT, boost: 0, boosted: false, short: G2 ? `泵${n}` : `TMU-${n}` }));
         // 下一代的二次侧环路（集管、软管、快接头、冷板）：level = 环路液位，reserve = TMU 补液箱的余量
-        if (G2) { sn.sec = C(`sec_${p}_${k}`, `超节点 ${id} 二次侧环路`, 'sec', 'cooling', { pod: p, sn: id, level: 1, reserve: 1, short: `二次侧 ${id}` }); pod.facil.push(sn.sec); }
+        // 当前一代也有这个部件：一台计算柜的支路漏液（leak = 漏的那台柜，cut = 支路已经关断），没有补液箱
+        sn.sec = C(`sec_${p}_${k}`, G2 ? `超节点 ${id} 二次侧环路` : `超节点 ${id} 二次侧管路`, 'sec', 'cooling', { pod: p, sn: id, level: 1, reserve: 1, leak: null, cut: false, detT: 0, short: `二次侧 ${id}` }); pod.facil.push(sn.sec);
         // 机柜分两排（和 3D、2D 的排布一致）：前一半计算柜和互联柜在第 1 排，后一半在第 2 排。下一代的直流支路按排分
         for (let i = 1; i <= ICS_PER_SN; i++) {
           const ic = C(`ic_${p}_${k}_${i}`, `互联柜 ${id} IC-${i}`, 'ic', 'compute', { pod: p, sn: id, powered: true, power: IC_POWER, row: i <= ICS_PER_SN / 2 ? 0 : 1, short: `IC-${i}` });
@@ -405,7 +413,7 @@ export class Sim {
         }
         for (let i = 0; i < RACKS_PER_SN; i++) {
           const r = C(`rack_${p}_${k}_${i + 1}`, `计算柜 ${id}-${pad2(i + 1)}`, 'rack', 'compute',
-            { pod: p, sn: id, idx: i, row: i < RACKS_PER_SN / 2 ? 0 : 1, psuOut: 0, freq: 1, limit: 1, temp: 45, power: RACK_IDLE, util: 0, off: false, powered: true, bias: (biasRng.next() * 2 - 1) * 1.6, short: `${id}-${pad2(i + 1)}` });
+            { cut: false, pod: p, sn: id, idx: i, row: i < RACKS_PER_SN / 2 ? 0 : 1, psuOut: 0, freq: 1, limit: 1, temp: 45, power: RACK_IDLE, util: 0, off: false, powered: true, bias: (biasRng.next() * 2 - 1) * 1.6, short: `${id}-${pad2(i + 1)}` });
           sn.racks.push(r); pod.racks.push(r); this.racks.push(r);
         }
         this.sns[id] = sn; this.snList.push(sn); pod.sns.push(sn);
@@ -545,7 +553,7 @@ export class Sim {
       case 'cups': return `cups_${p}`;
       case 'fw': return `fw_${p}_1`;
       case 'water': return 'water';
-      // 下一代才有的部件（当前一代没有这些部件，注入会返回 null）
+      // 下一代才有的部件（当前一代没有这些部件，注入会返回 null）；最后两条 sec、riser 两代都有
       case 'scb': return `scb_${p}_${sn.k}_A_1`;
       case 'cbu': return `cbu_${p}_${sn.k}_A`;
       case 'psu': return sn.racks[0].id;
@@ -554,6 +562,7 @@ export class Sim {
       case 'tes': return `tes_${p}`;
       case 'hm': return `hm_${p}_1`;
       case 'sec': return `sec_${p}_${sn.k}`;
+      case 'riser': return `riser_${p}_1`;
     }
     return null;
   }
@@ -1080,7 +1089,7 @@ export class Sim {
       // 下一代：每排机柜看自己这条支路。一排的两路都没电（母线段失电或固态断路器跳开），这一排掉电
       if (G2) for (const row of [0, 1]) pod.rowFeeds[row] = pod.upss.filter((u) => u.feedOK && !pod.scbs[u.side][row].open).length;
       for (const r of pod.racks) {
-        r.powered = G2 ? pod.rowFeeds[r.row] > 0 && r.psuOut < PSU_MODS : feeds.length > 0;
+        r.powered = G2 ? pod.rowFeeds[r.row] > 0 && r.psuOut < PSU_MODS : feeds.length > 0 && !r.cut;   // 当前一代：漏液的那台柜关断支路后下电
         if (r.powered && !r.fault && !r.off) { idle += RACK_IDLE; dyn += RACK_DYN * r.util; }
       }
       for (const ic of pod.ics) { ic.powered = G2 ? pod.rowFeeds[ic.row] > 0 : feeds.length > 0; if (ic.powered && !ic.fault) idle += IC_POWER; }
@@ -1244,6 +1253,27 @@ export class Sim {
         }
         return running;
       };
+      // 立管：一对退出时关断隔离阀，其余各对加大流量互带（带不带得动是假设的概率）。没带住的每一对让这个分区能带走的热量少 1/RISER_PAIRS；
+      // 互带只够顶一对（假设）：已经有一对靠互带顶着，再坏的都算没带住
+      let lostR = 0, heldR = 0;
+      for (const rz of pod.risers) {
+        if (rz.fault && rz.isoSeq !== rz.faultSeq) {
+          rz.isoSeq = rz.faultSeq;
+          const off = !this.on('C-RISER'), busy = pod.risers.some((x) => x !== rz && x.fault), why = off || busy ? null : this.demandFail('C-RISER');
+          rz.absorbed = !off && !busy && !why;
+          if (!off && !busy) this.hit('C-RISER', rz.absorbed);
+          if (rz.absorbed) { rz.tk = this.t; this.log('action', rz.id, `立管隔离与互带：关断${rz.name}的隔离阀，其余 ${RISER_PAIRS - 1} 对立管加大流量，${zoneName(p)}能带走的热量不变（带得动是假设）。这一对等现场修；修好之前再坏一对就带不动了`, { mech: 'C-RISER' }); }
+          else this.log('impact', rz.id, off ? `立管隔离与互带已关闭：${rz.name}退出，其余立管不加大流量，${zoneName(p)}能带走的热量少 1/${RISER_PAIRS}`
+            : busy ? `${zoneName(p)}已经有一对立管退出、靠其余立管顶着，${rz.name}再退出就带不动了（互带只够顶一对，假设）：能带走的热量少 1/${RISER_PAIRS}`
+              : `${rz.name}退出后其余立管没有带得动。${why}。${zoneName(p)}能带走的热量少 1/${RISER_PAIRS}`, off || busy ? null : { mech: 'C-RISER', ok: false, title: '立管没有带得动' });
+        }
+        if (!rz.fault) rz.absorbed = false;
+        if (rz.fault) { if (rz.absorbed) heldR++; else lostR++; }
+        rz.status = rz.fault ? 'fault' : 'ok';
+      }
+      pod.riserLost = lostR;
+      const riserCap = lostR > 0 ? ((RISER_PAIRS - lostR) / RISER_PAIRS) * POD_PEAK : Infinity;
+      this.edge(`riser_${p}`, lostR > 0, null, () => this.log('recover', pod.risers[0].id, `${zoneName(p)} 的立管恢复，能带走的热量回到设计值`));
       let nCH, nCT;
       if (G2) {
         // 空冷岛：干冷器留 1 台备用。干冷器的能力随进风温度下降：出水比进风高 8°C，供回水温差 10°C，设计点 DRY_DESIGN 时正好带满（都是假设）
@@ -1287,7 +1317,7 @@ export class Sim {
         // 冷源带得走多少：干冷器 + 补冷冷机；差的部分由蓄冷罐放冷补；再受一次泵流量限制
         // 超过设计点以后按“干冷器只能带负载的 dryFrac”算：在转的干冷器是按负载配的，备用的那台不另外多带（假设）
         const dryCap = dryFrac >= 1 ? nCT * CH_CAP : dryFrac * Math.min(heat, nCT * CH_CAP);
-        const plantCap = dryCap + nCH * TRIM_CAP, pumpCap = nHM * HM_CAP, gap = Math.max(0, Math.min(heat, pumpCap) - plantCap);
+        const plantCap = Math.min(dryCap + nCH * TRIM_CAP, riserCap), pumpCap = nHM * HM_CAP, gap = Math.max(0, Math.min(heat, pumpCap) - plantCap);   // 立管少一对：空冷岛到水力模块这一段带得走的热量受限
         const tes = pod.tes, tesOK = this.on('C-TES') && !tes.fault;
         tes.out = gap > 0 && tesOK && tes.level > 0 ? gap : 0;
         if (tes.out > 0) tes.level = Math.max(0, tes.level - (dt / TES_HOLD) * (gap / POD_PEAK));
@@ -1305,7 +1335,7 @@ export class Sim {
         nCH = plant(pod.chillers, HM_START, '水力模块泵组');
         required = needCT;
         nCT = plant(pod.towers, CT_START, '冷却塔');
-        pod.capacity = Math.min(nCH * HM_CAP, dry ? 0 : nCT * CH_CAP);
+        pod.capacity = Math.min(nCH * HM_CAP, dry ? 0 : nCT * CH_CAP, riserCap);
       }
       pod.heat = heat; pod.nCH = nCH; pod.nCT = nCT;
       if (pod.capacity >= heat) pod.tfws += (T_FWS_SET - pod.tfws) * Math.min(1, dt / 60);
@@ -1366,7 +1396,29 @@ export class Sim {
         if (cdu.dipT > 0) cdu.dipT -= dt;
         // 下一代的二次侧环路：漏液时 TMU 从补液箱不停机补液；补液关掉或补液箱放空后液位下降，到保护线 TMU 停泵
         const sec = sn.sec;
-        if (sec) {
+        if (G1) {
+          // 当前一代：一台计算柜的支路漏液。柜底漏液传感器告警后关断这台柜的支路阀并把它下电（检测时间是假设，开着就按检出算，不抽样）；
+          // 检测和关断关掉时漏点没人处理，环路液位持续下降，到保护线 TMU 停泵，整个超节点断流
+          if (sec.fault && sec.leakSeq !== sec.faultSeq) { sec.leakSeq = sec.faultSeq; sec.leak = sn.racks[(sec.faultSeq - 1) % sn.racks.length]; sec.cut = false; sec.detT = 0; }
+          const lk = sec.leak;
+          if (sec.fault && !sec.cut) {
+            if (this.on('C-LEAK')) {
+              sec.detT += dt;
+              if (sec.detT >= MECH['C-LEAK'].real) {
+                sec.cut = true; lk.cut = true; sec.tk = this.t; this.hit('C-LEAK', true);
+                this.log('action', lk.id, `漏液检测与分支关断：${lk.name} 柜底的漏液传感器告警，关断这台柜的二次侧支路阀，这台柜下电退出（从漏液到关断约 ${MECH['C-LEAK'].real} 秒，假设）。漏点被隔离，超节点 ${sn.id} 其余 ${sn.racks.length - 1} 台计算柜的流量不变；这台柜等现场换接头`, { mech: 'C-LEAK' });
+              }
+            } else sec.detT = 0;
+            sec.level = Math.max(0, sec.level - dt / SEC_HOLD);
+          } else if (!sec.fault || sec.cut) sec.level = Math.min(1, sec.level + dt / 60);
+          if (!sec.fault && lk) { this.log('recover', lk.id, `${lk.name} 的漏点已经修好：${lk.cut ? '支路阀打开，重新上电' : '不再漏液'}`); lk.cut = false; sec.leak = null; sec.cut = false; }
+          if (sec.level <= 0) sec.dry = true; else if (sec.level >= 1 && (!sec.fault || sec.cut)) sec.dry = false;
+          this.edge(`noleak_${sn.id}`, sec.fault && !sec.cut && !this.on('C-LEAK'), () => this.log('impact', sec.id, `漏液检测与分支关断已关闭：${lk.name} 在漏液，没有传感器告警，也没有关断支路。超节点 ${sn.id} 二次侧液位持续下降，约 ${fmtReal(SEC_HOLD)}（假设）到保护线`));
+          this.edge(`secdry_${sn.id}`, !!sec.dry,
+            () => this.log('impact', sec.id, `超节点 ${sn.id} 二次侧液位降到保护线：${cdu.name} 停泵保护（防止泵吸空），整个超节点二次侧断流`),
+            () => this.log('recover', sec.id, `超节点 ${sn.id} 二次侧补液完成，${cdu.name} 重新启动`));
+          sec.status = sec.fault ? 'fault' : sec.level < 0.995 ? 'active' : 'ok';
+        } else if (sec) {
           const refill = sec.fault && this.on('C-REFILL') && sec.reserve > 0;
           if (refill) sec.reserve = Math.max(0, sec.reserve - dt / REFILL_HOLD);
           else if (sec.fault) sec.level = Math.max(0, sec.level - dt / SEC_HOLD);
@@ -1708,7 +1760,9 @@ export class Sim {
       case 'spray': rows.push(['运行模式', c.fault ? '故障' : c.mode === 'running' ? '喷淋中' : '备用（气温不高，不开）'], ['室外气温', `${this.ambient} °C（设计点 ${DRY_DESIGN} °C，假设）`], ['进风降温', `约 ${SPRAY_GAIN} °C（假设）`], ['干冷器能带', pct(pod.dryFrac ?? 1)]); break;
       case 'tes': rows.push(['状态', c.fault ? '故障退出' : !this.on('C-TES') ? '已旁通' : c.out > 0 ? '放冷中' : c.level < 0.995 ? '回充中' : '满罐待命'], ['蓄冷量', pct(c.level)], ['此刻放冷', `${(c.out / 1000).toFixed(1)} MW`], ['满罐能放', `按设计负载约 ${fmtReal(TES_HOLD)}（假设）`]); break;
       case 'hm': rows.push(['运行模式', MODE_TEXT[c.mode]], ['配置', `${N_HM} 组 ${N_HM - 1} 用 1 备（假设）`], ['在转', `${pod.nHM} 组`], [`${ZONE_WORD} 一次侧供水`, `${pod.tfws.toFixed(1)} °C`]); break;
-      case 'sec': rows.push(['状态', c.fault ? '漏液' : '正常'], ['环路液位', pct(c.level)], ['补液箱余量', pct(c.reserve)], ['还能补', c.fault ? (c.reserve > 0 && this.on('C-REFILL') ? `约 ${fmtReal(Math.round((c.reserve * REFILL_HOLD) / 60) * 60)}（假设）` : '没有在补') : '—'], ['二次侧流量', pct(sn.cdu.flow)]); break;
+      case 'riser': rows.push(['状态', c.fault ? (c.absorbed ? '已隔离，其余立管带着' : '退出，没有带住') : '正常'], ['配置', `每个${ZONE_WORD} ${RISER_PAIRS} 对，各带 1/${RISER_PAIRS}（对数按图纸，余量是假设）`], [`${ZONE_WORD}能带走的热量`, pod.riserLost > 0 ? `设计值的 ${RISER_PAIRS - pod.riserLost}/${RISER_PAIRS}` : '设计值'], [`${ZONE_WORD} 一次侧供水`, `${pod.tfws.toFixed(1)} °C`]); break;
+      case 'sec': if (this.gen !== 'gen2') { rows.push(['状态', c.fault ? (c.cut ? '漏液，支路已关断' : '漏液') : '正常'], ['环路液位', pct(c.level)], ['漏液的柜', c.leak ? c.leak.name : '—'], ['检测与关断', this.on('C-LEAK') ? `约 ${MECH['C-LEAK'].real} 秒关断这台柜（假设）` : '已关闭']); break; }
+        rows.push(['状态', c.fault ? '漏液' : '正常'], ['环路液位', pct(c.level)], ['补液箱余量', pct(c.reserve)], ['还能补', c.fault ? (c.reserve > 0 && this.on('C-REFILL') ? `约 ${fmtReal(Math.round((c.reserve * REFILL_HOLD) / 60) * 60)}（假设）` : '没有在补') : '—'], ['二次侧流量', pct(sn.cdu.flow)]); break;
       case 'bess': rows.push(['状态', c.fault ? '故障' : this.comps.mv.source === 'bess' ? '构网带载' : '待命（削峰、电网支撑）'], ['电量', pct(c.soc)], ['满载能撑', fmtReal(BESS_AUTONOMY)], ['构网（黑启动）', c.fmode === 'BESSGFM-hard' && c.fault ? '失败' : this.on('P-BESS') ? '启用' : '已关闭'], ['作用', '市电失压后约 1 秒带上负载，撑到柴发并机']); break;
       case 'gen':
         if (this.gen === 'gen2') rows.push(['运行模式', MODE_TEXT[c.mode]], ['配置', `${N_GEN} 组并机，${GEN_NEED} 用 1 备`]);
