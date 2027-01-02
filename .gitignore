@@ -4,3 +4,7 @@ dist/
 *.log
 _*.patch
 _*.mjs
+
+# 内网配置和数据只在部署环境维护
+/data/*.override.json
+/public/config/embeds.json

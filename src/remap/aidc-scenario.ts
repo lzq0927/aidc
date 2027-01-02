@@ -13,6 +13,7 @@ import { topologyScenario } from './topology-scenario';
 import { CAMPUS, DRAWING } from '../model/campus.ts';
 import { FIELD, LEVEL_NAME, LOGISTICS_HOURS, atLeastFail, failOnDemandOf, rateOf, repairHoursOf, repairNoteOf, standbyUnavailability, TEST_INTERVAL_HOURS, type Level } from '../data/field-data.ts';
 
+import { catalogLabel, facilityOverrides } from '../data/catalog.ts';
 const YEAR = 8760;
 /** “多少年一遇”折成 FIT（次 / 10^9 器件小时）。 */
 const fitOf = (years: number) => 1e9 / (years * YEAR);
@@ -249,6 +250,19 @@ export const FACILITY_GEN2: FacilitySpec[] = [
     ...guess(150, 4, `冷板和快接头的泄漏率${NO_DATA}；全液冷后每柜接头更多，假设漏液率是当前的两倍`), ...guessAbsorb(0, '没有冗余'), switchSeconds: 0,
     blastCards: G2_CAB_CARDS, blast: '一台计算柜（四分之一个超节点）', redundancy: 'TMU 不停机补液只争取时间（补液箱约 4 小时，假设），漏点还是要停这台柜修；全液冷后每柜接头更多（假设漏液率是当前的两倍），一台柜的卡数是当前的 4 倍' },
 ];
+// 事件故障与可用度设施项并非一一对应，禁止自动把单次事件的频率套给整个设施项。
+for (const gen of ['gen1','gen2'] as const) {
+  const specs = gen === 'gen1' ? FACILITY : FACILITY_GEN2;
+  for (const {id, mtbfYears, repairHours, absorbed} of facilityOverrides(gen)) {
+    const i = specs.findIndex(f => f.id === id);
+    if (i < 0) throw new Error('未知设施项 ' + gen + '/' + id);
+    const f = { ...specs[i] }, note = '数据源 · ' + catalogLabel;
+    if (mtbfYears != null) { f.mtbfYears = mtbfYears; f.level = 'user'; f.rateNote = note; }
+    if (repairHours != null) { f.repairHours = repairHours; f.repairLevel = 'user'; f.repairNote = note; }
+    if (absorbed != null) { f.absorbed = absorbed; f.absorbLevel = 'user'; f.absorbNote = note; }
+    specs[i] = f;
+  }
+}
 export const facilityOf = (gen: GenId = 'gen1') => (gen === 'gen2' ? FACILITY_GEN2 : FACILITY);
 export const facilityGroupsOf = (gen: GenId = 'gen1') => (gen === 'gen2' ? FACILITY_GROUPS_GEN2 : FACILITY_GROUPS);
 /** 一项设施的取值从哪来，写成一段话：给模型的 evidence 和页面的悬停说明用。 */
@@ -284,10 +298,12 @@ export const eqHours = (f: FacilitySpec) => (f.noRestart ? 0 : RESTART_HOURS) + 
 
 /** 只看设施侧（假设计算侧不出故障）：每种设备一年有几次冗余接不住、折合整个任务停多少小时。
  *  on = 启用哪些措施（默认按 enabled）；pessimistic = 新形态设备打折：故障次数翻倍、接不住的比例变成 3 倍。 */
-export function facilityLoss(gen: GenId = 'gen1', opts: { on?: Set<string>; pessimistic?: boolean; absorbCap?: number } = {}) {
+export function facilityLoss(gen: GenId = 'gen1', opts: { mtbf?: { id:string; years:number }; on?: Set<string>; pessimistic?: boolean; absorbCap?: number } = {}) {
   const ms = facilityMeasures(gen).filter((m) => (opts.on ? opts.on.has(m.id) : m.enabled));
   const rows = facilityOf(gen).map((f) => {
-    let rate = f.units / f.mtbfYears, miss = 1 - f.absorbed;
+    const years = opts.mtbf?.id === f.id ? opts.mtbf.years : f.mtbfYears;
+    if (!(years > 0)) throw new RangeError("故障间隔必须为正数");
+    let rate = f.units / years, miss = 1 - f.absorbed;
     for (const m of ms) if (m.ids.includes(f.id)) { if (m.absorbTo != null) miss = Math.min(miss, 1 - m.absorbTo); if (m.cut != null) rate *= 1 - m.cut; }
     if (opts.pessimistic && f.novel) { rate *= 2; miss = Math.min(1, miss * 3); }
     if (opts.absorbCap != null) miss = Math.max(miss, 1 - opts.absorbCap);
@@ -295,7 +311,7 @@ export function facilityLoss(gen: GenId = 'gen1', opts: { on?: Set<string>; pess
     return { id: f.id, group: f.group, name: f.name, perYear, hoursPerYear, blastCards: f.blastCards, blast: f.blast, repairHours: f.repairHours, novel: !!f.novel, share: 0 };
   });
   const hoursPerYear = rows.reduce((a, r) => a + r.hoursPerYear, 0);
-  for (const r of rows) r.share = r.hoursPerYear / hoursPerYear;
+  for (const r of rows) r.share = hoursPerYear ? r.hoursPerYear / hoursPerYear : 0;
   return { rows, hoursPerYear, availability: 1 - hoursPerYear / YEAR };
 }
 

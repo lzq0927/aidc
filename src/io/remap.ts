@@ -3,7 +3,7 @@
 // 导出：把超节点形态的数量关系写成 ReMAP 的拓扑字段。
 // ReMAP 的字段定义抄自 D:\code\sys_reliability\packages\core\src\model.ts（2026-12-04）；ReMAP 改了定义，这里要跟着改，tests/unit/remap.test.ts 用一份真实模型文件把关。
 import { z } from 'zod';
-import type { FaultMode } from '../data/library.ts';
+import type { FaultMode } from '../data/catalog.ts';
 import { derive, type SupernodeProfile } from '../model/profile.ts';
 
 export const REMAP_VERSION = 'remap-core.v1';

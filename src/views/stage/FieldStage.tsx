@@ -3,7 +3,7 @@ import type { GenId } from '../../remap/aidc-scenario.ts';
 import { INCIDENTS, RATES, incidentsOf, ratesOf, type FieldRate, type Incident } from '../../platform/field.ts';
 import { risks } from '../../platform/risks.ts';
 import { add } from '../../platform/feedback.ts';
-import { MODE } from '../../data/library.ts';
+import { MODE } from '../../data/catalog.ts';
 import { go } from '../../platform/route.ts';
 import { toast } from '../shared/toast.ts';
 
@@ -13,9 +13,9 @@ const say = (to: keyof typeof NAME) => toast(`已回馈给${NAME[to]}`, { label:
 function IncidentRow({ i, gen }: { i: Incident; gen: GenId }) {
   const r = risks(gen).find((x) => x.id === i.facility);
   const push = (to: 'analyze' | 'design' | 'verify') => {
-    const common = { from: 'field' as const, source: 'demo' as const, target: i.facility ? { kind: 'risk' as const, id: i.facility, name: r?.name ?? i.facility } : undefined };
+    const common = { gen, modeId: i.mode ?? undefined, from: 'field' as const, source: 'demo' as const, target: i.facility ? { kind: 'risk' as const, id: i.facility, name: r?.name ?? i.facility } : undefined };
     if (to === 'analyze') add({ ...common, to, kind: i.mode ? 'rate' : 'mode', title: i.mode ? `现网发生过：${i.title}` : `现网这条故障库里没有：${i.title}`, detail: `${i.at} ${i.site}。${i.what} ${i.impact} ${i.handled} 从发现到恢复 ${i.hours} 小时。${i.mode ? `对应故障模式 ${i.mode}，请核对故障率和修复时长。` : '故障模式库里没有对得上的条目，建议补一条，并看看可用度模型里要不要加这一项。'}` });
-    if (to === 'design') add({ ...common, to, kind: 'defect', title: `现网这起事件说明措施没覆盖到：${i.title}`, detail: `${i.at} ${i.site}。${i.what} ${i.impact} 现在选的措施里没有挡住它的，请看要不要加。` });
+    if (to === 'design') add({ ...common, to, kind: 'review', title: `请复核保护措施覆盖情况 · ${i.title}`, detail: `${i.at} ${i.site}。${i.what} ${i.impact} 请核对当前措施能否覆盖此事件及其影响。` });
     if (to === 'verify') add({ ...common, to, kind: 'scenario', title: `要求还原现网场景：${i.title}`, detail: `${i.at} ${i.site}。${i.what} ${i.impact} 请在评测里按这个过程跑一遍，看机制的动作顺序和时间对不对得上。` });
     say(to);
   };
@@ -41,7 +41,7 @@ function IncidentRow({ i, gen }: { i: Incident; gen: GenId }) {
 function RateRow({ r, gen }: { r: FieldRate; gen: GenId }) {
   const risk = risks(gen).find((x) => x.id === r.facility);
   const push = () => {
-    add({ from: 'field', to: 'analyze', kind: 'rate', source: 'demo',
+    add({ gen, from: 'field', to: 'analyze', kind: 'rate', source: 'demo',
       title: `现网实测和模型取值不一致：${r.label}`,
       detail: `${r.note} 样本：${r.samples}。`,
       target: { kind: 'risk', id: r.facility, name: risk?.name ?? r.facility },

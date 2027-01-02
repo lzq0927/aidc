@@ -5,8 +5,9 @@
 //   3. 对方把回馈条目、跳转请求、需要的高度送回来。
 // 协议号 remap-aidc/1。对方不认这个协议也能用——不回消息就只是一个嵌进来的页面，回馈靠本平台这边手工录。
 
-import { add, type FeedbackInput } from './feedback.ts';
-import type { StageId } from './stages.ts';
+import { z } from 'zod';
+import { add, payload } from './feedback.ts';
+import { STAGE, type StageId } from './stages.ts';
 
 export const PROTOCOL = 'remap-aidc/1';
 
@@ -39,7 +40,7 @@ export type HostMsg =
 
 export type GuestMsg =
   | { p: typeof PROTOCOL; type: 'ready'; name: string; version: string }
-  | { p: typeof PROTOCOL; type: 'feedback'; items: FeedbackInput[] }
+  | { p: typeof PROTOCOL; type: 'feedback'; items: z.infer<typeof payload>[] }
   | { p: typeof PROTOCOL; type: 'navigate'; stage: StageId; anchor?: string }
   | { p: typeof PROTOCOL; type: 'height'; px: number };
 
@@ -49,10 +50,11 @@ const KEY = 'remap-aidc.embeds.v1';
 export function normalize(e: Partial<Embed> | null | undefined): Embed | null {
   if (!e || typeof e.url !== 'string' || !e.stage) return null;
   if (!['analyze', 'design', 'verify', 'field'].includes(e.stage)) return null;
-  let origin = '';
-  try { const u = new URL(e.url, typeof location === 'undefined' ? 'http://localhost' : location.href); if (!/^https?:$/.test(u.protocol)) return null; origin = u.origin; } catch { return null; }
-  if (e.origin && e.origin !== '*') origin = e.origin;
-  return { stage: e.stage, url: e.url, origin, title: e.title || '内网平台', note: e.note };
+  try {
+    const u = new URL(e.url);
+    if (!/^https?:$/.test(u.protocol) || u.username || u.password || (e.origin != null && e.origin !== u.origin)) return null;
+    return { stage: e.stage, url: u.href, origin: u.origin, title: typeof e.title === 'string' && e.title || '内网平台' };
+  } catch { return null; }
 }
 
 /** 本人在页面上填的（存在浏览器里）。 */
@@ -90,6 +92,22 @@ export async function fetchEmbedConfig(): Promise<Embed[]> {
 }
 export async function initEmbeds() { site = await fetchEmbedConfig(); if (site.length) fire(); }
 
+const guest = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('ready'), name: z.string().max(128), version: z.string().max(48) }),
+  z.object({ type: z.literal('height'), px: z.number().int().min(100).max(8000) }),
+  z.object({ type: z.literal('navigate'), stage: z.enum(['analyze','design','verify','field']), anchor: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/).optional() }),
+  z.object({ type: z.literal('feedback'), items: z.array(payload).min(1).max(50) }),
+]);
+
+export function parseGuest(data: unknown, from: StageId) {
+  if (!data || typeof data !== 'object' || !('p' in data) || data.p !== PROTOCOL) return null;
+  const result = guest.safeParse(data);
+  if (!result.success) return null;
+  const m = result.data;
+  if (m.type === 'feedback' && m.items.some(it => !STAGE[from].feedback.includes(it.to))) return null;
+  return m;
+}
+
 export interface BridgeHandlers {
   onReady?: (name: string, version: string) => void;
   onNavigate?: (stage: StageId, anchor?: string) => void;
@@ -104,10 +122,10 @@ export function connect(frame: HTMLIFrameElement, embed: Embed, ctx: () => Embed
   const post = (m: HostMsg) => frame.contentWindow?.postMessage(m, embed.origin);
   const onMsg = (e: MessageEvent) => {
     if (e.source !== frame.contentWindow || e.origin !== embed.origin) return;   // 只认这个 iframe 和配置里的 origin
-    const m = e.data as GuestMsg | undefined;
-    if (!m || m.p !== PROTOCOL) return;
-    if (m.type === 'ready') { h.onReady?.(m.name, m.version); post({ p: PROTOCOL, type: 'hello', stage: embed.stage, context: ctx() }); }
-    else if (m.type === 'feedback') for (const it of m.items) add({ ...it, from: embed.stage, source: 'embed' });
+    const m = parseGuest(e.data, embed.stage);
+    if (!m) return;
+    if (m.type === 'ready') { clearTimeout(t); h.onReady?.(m.name, m.version); post({ p: PROTOCOL, type: 'hello', stage: embed.stage, context: ctx() }); }
+    else if (m.type === 'feedback') for (const it of m.items) add({ ...it, from: embed.stage, gen: ctx().gen, source: 'embed' });
     else if (m.type === 'navigate') h.onNavigate?.(m.stage, m.anchor);
     else if (m.type === 'height') h.onHeight?.(m.px);
   };

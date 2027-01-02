@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { derive } from '../../model/profile.ts';
-import { FAULT_MODES } from '../../data/library.ts';
+import { FAULT_MODES } from '../../data/catalog.ts';
 import { buildEvidence, validateEvidence } from '../../io/evidence.ts';
 import { importReport, parseRemapModel, topologyForRemap } from '../../io/remap.ts';
 import { TopologyTab } from './TopologyTab.tsx';
@@ -38,7 +38,7 @@ const LEAD: Record<Tab, string> = {
   arch: `从园区到一张卡，分五张图画出当前一代的整体结构：每层有什么、各几个、谁给谁供电供冷。`,
   sum: '把计算、供电、制冷放在一起算：一个训练任务在整座 AIDC 上的可用度是多少，达不达标。',
   weak: '把整座的故障损失拆到模块，从大到小排出来，回答“先改哪里”。',
-  risk: '交给可靠性设计的那份清单：每条风险现在多少损失、有哪些机制兜着、有哪些措施可选、评测跑不跑得了。',
+  risk: '按预期年损失识别设施风险，选择保护措施和评测场景。',
   inbox: '设计、评测、现网运行送回来的条目：要改什么、改成多少，由这一环决定采纳还是退回。',
   spec: 'Atlas 950 超节点的官方规格，以及每个数出自哪份公开资料、哪些是推算。',
   src: '页面上每个数的出处：华为公开图纸、官方资料、ReMAP、二手报道、推算还是假设。',

@@ -1,7 +1,7 @@
 // 主线程这边调 worker 跑评测用例。worker 起不来（例如在没有 worker 的环境里）就退回到同步跑。
 import { verifyCase, type CaseVerdict } from './verify.ts';
 import type { Req, Res } from './verify.worker.ts';
-import type { GenId } from '../data/library.ts';
+import type { GenId } from '../data/catalog.ts';
 
 let worker: Worker | null = null;
 let seq = 0;
@@ -24,10 +24,10 @@ function ensure(): Worker | null {
 const layoutOf = () => { try { return localStorage.getItem('aidc.layout') === 'pod' ? 'pod' : 'wuhu'; } catch { return 'wuhu'; } };
 
 /** 跑一条用例。modeId 以 preset: 开头的是组合场景。 */
-export async function run(modeId: string, mechIds: string[], gen: GenId, sec?: number): Promise<CaseVerdict> {
+export async function run(modeId: string, mechIds: string[], gen: GenId, sec?: number, disabled: string[] = []): Promise<CaseVerdict> {
   const w = ensure();
-  if (!w) return verifyCase(modeId, mechIds, gen, sec);
+  if (!w) return verifyCase(modeId, mechIds, gen, sec, disabled);
   const id = ++seq;
-  const req: Req = { id, modeId, mechIds, gen, sec, layout: layoutOf() };
+  const req: Req = { id, modeId, mechIds, gen, sec, disabled, layout: layoutOf() };
   return new Promise<CaseVerdict>((ok, no) => { waiting.set(id, { ok, no }); w.postMessage(req); });
 }

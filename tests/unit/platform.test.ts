@@ -100,9 +100,13 @@ describe('top 风险清单', () => {
     expect(gaps('gen1').map((r) => r.id)).toContain('cool-loop');
   });
 
-  it('下一代的二次侧有对应故障，缺口比当前一代少', () => {
+  it('下一代覆盖二次侧泄漏，不能借用仅当前一代支持的故障来填补缺口', () => {
     expect(risks('gen2').find((r) => r.id === 'cool-loop')!.modes.map((m) => m.id)).toEqual(['SECLEAK-hard']);
-    expect(gaps('gen2').length).toBeLessThan(gaps('gen1').length);
+    expect(gaps('gen2').map(r => r.id).sort()).toEqual(['cool-riser', 'mv-feed', 'mv-tie']);
+    for (const r of risks('gen2').filter(r => ['mv-feed', 'mv-bus', 'mv-tie', 'gen-bus'].includes(r.id))) {
+      expect(r.modes).toHaveLength(0);
+      expect(r.drive).toBeNull();
+    }
   });
 
   it('一句话结论和模型对得上', () => {

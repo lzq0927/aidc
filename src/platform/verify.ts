@@ -1,8 +1,8 @@
 // 评测环的跑法：在一份独立的仿真里注入一条故障，机制开一遍、关一遍，比较结果。
 // 和 3D 里正在跑的那份仿真互不影响；同一个种子，同样的输入每次结果一样。
-import { PRESETS, PRESETS_GEN2, Sim } from '../sim/sim.js';
+import { SC_START, PRESETS, PRESETS_GEN2, Sim } from '../sim/sim.js';
 import { buildSteps, type Step } from '../sim/story.ts';
-import type { GenId } from '../data/library.ts';
+import { MECH, MODE, type GenId } from '../data/catalog.ts';
 
 /** 一次注入跑完以后的结果。 */
 export interface Run {
@@ -41,7 +41,7 @@ interface SimLike {
   comps: Record<string, { name?: string }>;
   mstat: Record<string, { n: number; ok: number } | undefined>;
   advance(sec: number): void;
-  inject(target: string, mode: string): void;
+  inject(target: string, mode: string): unknown;
   pickTarget(mode: string, o: { pod: string }): string;
   forceFail(id: string, n: number): void;
   runPreset(p: unknown): void;
@@ -62,11 +62,12 @@ export function runCase(modeId: string, o: { off?: string[]; fail?: string[]; se
     if (!p) throw new Error(`评测：没有这个组合场景 ${modeId}`);
     sim.runPreset(p);
     target = p.title;
-    sim.advance(sec + 60);
+    sim.advance(sec + SC_START);
   } else {
     sim.advance(60);
+    if (!Object.hasOwn(MODE, modeId) || (MODE[modeId].gen && MODE[modeId].gen !== gen)) throw new Error('此代设施没有该故障模式');
     target = sim.pickTarget(modeId, { pod: '1' });
-    sim.inject(target, modeId);
+    if (!target || !sim.inject(target, modeId)) throw new Error('当前布局无法注入该故障');
     sim.advance(sec);
   }
   const steps = buildSteps(sim as never);
@@ -124,7 +125,7 @@ export interface CaseVerdict {
   /** 机制开着时走出来了。 */
   pass: boolean;
   /** 机制到底有没有用：worse = 关掉以后结果更差；fired = 最终结论一样，但机制确实动作过；none = 开关没有任何区别。 */
-  effect: 'worse' | 'fired' | 'none';
+  effect: 'worse' | 'better' | 'fired' | 'none';
   why: string;
   /** 高温类场景：判据和别的不一样。 */
   heat: boolean;
@@ -134,19 +135,22 @@ export interface CaseVerdict {
 export const HEAT_SLA = 0.95;
 
 /** 一条风险的用例：注入一遍，再把指定的机制关掉跑第二遍，比较两次。 */
-export function verifyCase(modeId: string, mechIds: string[], gen: GenId, sec?: number): CaseVerdict {
-  const o_sec = sec;
-  const on = runCase(modeId, { gen, sec, watch: mechIds });
-  const off = mechIds.length ? runCase(modeId, { off: mechIds, gen, sec, watch: mechIds }) : null;
+export function verifyCase(modeId: string, candidates: string[], gen: GenId, sec = 7200, disabled: string[] = []): CaseVerdict {
+  const enabled = (id: string) => MECH[id]?.toggle && MECH[id].on && (!MECH[id].gen || MECH[id].gen === gen);
+  const baseline = disabled.filter(enabled);
+  const mechIds = candidates.filter(id => enabled(id) && !baseline.includes(id));
+  const on = runCase(modeId, { gen, sec, off: baseline, watch: mechIds });
+  const off = mechIds.length ? runCase(modeId, { off: [...baseline, ...mechIds], gen, sec, watch: mechIds }) : null;
   // 高温类场景：气温不落，事件就一直算在过程中，拿"有没有走到已处置"判它没有意义，看的是降载幅度
   const heat = modeId.startsWith('preset:') && presetById(modeId.slice(7), gen)?.ambient != null;
   const pass = heat ? on.minSla >= HEAT_SLA : on.state === 'recovered' || on.state === 'contained';
   const fired = mechIds.filter((id) => (on.mech[id]?.n ?? 0) > 0);
-  const effect: CaseVerdict['effect'] = off && worse(off, on) ? 'worse' : fired.length ? 'fired' : 'none';
+  const effect: CaseVerdict['effect'] = off && worse(off, on) ? 'worse' : off && worse(on, off) ? 'better' : fired.length ? 'fired' : 'none';
   const why = !pass
-    ? heat ? `机制都开着，最低 SLA 还是掉到 ${(on.minSla * 100).toFixed(1)}%，超过了判据允许的 ${((1 - HEAT_SLA) * 100).toFixed(0)}% 降载——这个气温超出了空冷岛的能力。`
-      : `机制都开着，跑完 ${Math.round((o_sec ?? 7200) / 3600)} 小时仍然是"${STATE_NAME[on.state] ?? on.state}"，没有走到已处置。`
-    : !off ? '这条故障对应的机制都不可开关，没法做开 / 关对比，只能看它本来就走出来了。'
+    ? heat ? `当前方案最低 SLA 降至 ${(on.minSla * 100).toFixed(1)}%，超过了判据允许的 ${((1 - HEAT_SLA) * 100).toFixed(0)}% 降载——这个气温超出了空冷岛的能力。`
+      : `当前方案运行 ${dur(sec)}后仍为"${STATE_NAME[on.state] ?? on.state}"，没有走到已处置。`
+    : !off ? '当前方案满足处置判据，未选择可关闭的对照机制。'
+      : effect === 'better' ? '关闭后部分指标改善，请核对降载保护与业务损失之间的权衡。'
       : effect === 'worse' ? `关掉 ${mechIds.join('、')} 以后结果更差：${diffText(off, on)}。`
         : effect === 'fired' ? `${fired.map((id) => `${id} 动作了 ${on.mech[id].n} 次、成功 ${on.mech[id].ok} 次`).join('，')}，但在这个观察窗口里关掉它最终结论一样。它保住的是过程中的某一段（看下面的过程），不是最终结论——要分出差别，把窗口调短到动作发生的那几分钟再看。`
           : `关掉 ${mechIds.join('、')} 以后结果一样，这几条机制在整个过程里一次都没有动作。要么兜住这条故障的不是它们，要么仿真里没有建这条路径。`;

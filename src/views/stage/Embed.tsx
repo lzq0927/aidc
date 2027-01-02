@@ -15,7 +15,7 @@ const contextOf = (gen: GenId): EmbedContext => {
     gen, layout: layoutNow(),
     risks: risks(gen, 10).map((r) => ({ id: r.id, name: r.name, hours: +r.hours.toFixed(4) })),
     target: { facilityHours: d.targetHours, availability: b.availability },
-    design: { mechOff: [], measures: d.measures },
+    design: { mechOff: d.mechOff, measures: d.measures },
   };
 };
 

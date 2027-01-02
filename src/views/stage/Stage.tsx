@@ -8,6 +8,8 @@ import { useFeedback } from '../../platform/feedback.ts';
 import { StageFlow } from './StageFlow.tsx';
 import { DesignStage } from './DesignStage.tsx';
 import { VerifyStage } from './VerifyStage.tsx';
+import { FieldEvidence } from './FieldEvidence.tsx';
+import { FieldEntry } from './FieldEntry.tsx';
 import { FieldStage } from './FieldStage.tsx';
 import { Inbox } from './Inbox.tsx';
 import { EmbedSlot, useEmbed } from './Embed.tsx';
@@ -17,15 +19,17 @@ type Sid = Exclude<StageId, 'analyze'>;
 /** 每一环的子页：编号、名称、这一页回答什么。最后两页（回馈、内网平台）三环相同。 */
 export const SUBS: Record<Sid, [string, string, string][]> = {
   design: [
-    ['plan', '方案', '针对分析交来的 top 风险选措施，收益实时重算，看够不够目标。勾选只改算出来的数，不改现场。'],
+    ['plan', '方案', '针对风险配置措施和保护机制，比较年损失与目标差距。'],
     ['mech', '机制', '兜住这些风险靠哪些机制：各自的成功率、耗时、出处，以及它兜着哪几条风险。'],
     ['check', '自检', '按现在的方案逐条检查设计本身说不说得通；有问题的直接回馈给可靠性分析。'],
   ],
   verify: [
-    ['cases', '用例', '同一条故障跑两遍——机制都开着、把可开关的关掉——比较结论、影响范围和时序。仿真推演，不是真机实测。'],
+    ['cases', '用例', '用相同输入比较设计方案与关闭保护机制后的故障影响和处置时间。结果来自仿真。'],
   ],
   field: [
-    ['incidents', '故障事件', '现网真发生过的故障：对应模型里的哪一项、库里有没有这条故障模式，逐条回馈给前三环。'],
+    ['incidents', '故障事件', '示例事件与模型的对应关系，可逐条回馈给分析、设计和评测。'],
+    ['evidence', '评测交接', '核对本次会话的评测结果、设计配置和遗留问题。'],
+    ['entry', '录入反馈', '登记现场事件或参数变化，选择对应评测场景与接收环节。'],
     ['rates', '实测对照', '现网实测的故障率、修复时长和模型取值并排放；不一致的回馈给可靠性分析换取值重算。'],
   ],
 };
@@ -68,8 +72,8 @@ function Stage({ gen }: { gen: GenId }) {
         </div>
         <span className="grow" />
         <div className="pg-tools">
-          {v.stage === 'field' && <span className="pg-chip" title="这一环的两张表是照着模型里真有的设施项编的示例，用来把闭环走通；真数据在内网，接进来以后会换掉">示例数据 · 真数据在内网</span>}
-          {s.impl === 'partial' && <span className="st-tag" title={s.note}>本平台实现了一部分 · 其余在内网</span>}
+          {v.stage === 'field' && ['incidents','rates'].includes(v.sub) && <span className="pg-chip" title="这一环的两张表是照着模型里真有的设施项编的示例，用来把闭环走通；真数据在内网，接进来以后会换掉">示例数据 · 真数据在内网</span>}
+          {s.impl === 'partial' && <span className="st-tag" title={s.note}>仿真环境</span>}
         </div>
       </nav>
       <p className="pg-lead"><b>{cur[1]}</b><span title={cur[2]}>{cur[2]}</span><StageFlow stage={v.stage} /></p>
@@ -78,7 +82,7 @@ function Stage({ gen }: { gen: GenId }) {
           : cur[0] === 'embed' ? <EmbedSlot stage={v.stage} gen={gen} />
             : v.stage === 'design' ? <DesignStage gen={gen} sub={cur[0]} param={v.param} />
               : v.stage === 'verify' ? <VerifyStage gen={gen} param={v.param} />
-                : <FieldStage gen={gen} sub={cur[0]} />}
+                : cur[0] === 'evidence' ? <FieldEvidence /> : cur[0] === 'entry' ? <FieldEntry gen={gen} /> : <FieldStage gen={gen} sub={cur[0]} />}
       </div>
     </>
   );

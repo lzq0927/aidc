@@ -44,7 +44,7 @@ export function register(s: Source) {
   layers = [...layers.filter((l) => l.id !== s.id), s];
   fire();
 }
-export function unregister(id: string) { layers = layers.filter((l) => l.id !== id); fire(); }
+export function unregister(id: string) { if (id === 'builtin') return; layers = layers.filter((l) => l.id !== id); fire(); }
 
 const merge = <T extends { id: string }>(base: T[], add: T[] | undefined): T[] => {
   if (!add?.length) return base;

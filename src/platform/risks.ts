@@ -3,7 +3,7 @@
 // 设施项和故障码之间没有公共键，下面这张表是人工对的，改任何一边都要回来核一次。
 
 import { facilityGroupsOf, facilityLoss, facilityMeasures, facilityOf, type GenId } from '../remap/aidc-scenario.ts';
-import { MECH, MODE } from '../data/library.ts';
+import { MECH, MODE, modeFor, mechFor } from '../data/catalog.ts';
 import { presetById } from './verify.ts';
 
 /**
@@ -93,15 +93,18 @@ export function risks(gen: GenId = 'gen1', n?: number): Risk[] {
   const out = loss.rows.slice().sort((a, b) => b.hoursPerYear - a.hoursPerYear).map((r) => {
     const link = LINK[`${gen}:${r.id}`] ?? LINK[r.id] ?? { modes: [], mechs: [] };
     const spec = specs.get(r.id);
+    const supports = (item: {gen?:GenId} | undefined) => item && (!item.gen || item.gen === gen);
+    const modes = link.modes.filter(id => supports(MODE[id])).map(id => ({id, name:modeFor(MODE[id],gen).name}));
+    const drive = link.drive && (link.drive.startsWith('preset:') ? presetById(link.drive.slice(7),gen) : supports(MODE[link.drive]))
+      ? link.drive : modes[0]?.id ?? null;
     return {
       id: r.id, name: r.name, group: r.group, groupName: groups.get(r.group) ?? r.group,
       hours: r.hoursPerYear, share: r.share, perYear: r.perYear, blast: r.blast, novel: r.novel,
       basis: spec?.basis ?? 'assumed',
-      modes: link.modes.filter((id) => MODE[id]).map((id) => ({ id, name: MODE[id].name })),
-      mechs: link.mechs.filter((id) => MECH[id]).map((id) => ({ id, name: MECH[id].name, toggle: MECH[id].toggle, cls: MECH[id].cls })),
+      modes, drive,
+      mechs: link.mechs.filter(id => supports(MECH[id])).map(id => ({id, name:mechFor(MECH[id],gen).name, toggle:MECH[id].toggle, cls:MECH[id].cls})),
       presets: (link.presets ?? []).map((id) => presetById(id, gen)).filter((p) => p != null).map((p) => ({ id: p.id, title: p.title })),
-      drive: link.drive ?? link.modes.find((id) => MODE[id]) ?? null,
-      driveNote: link.drive ? '它自己那条故障压不到这些机制——机制要么在它之前动作，要么平时根本不投，所以用上一级的故障或组合场景来验。' : null,
+      driveNote: drive && drive === link.drive ? '用上游故障或组合场景触发保护动作，单一设备故障可能无法覆盖该机制。' : null,
       measures: ms.filter((m) => m.ids.includes(r.id)).map((m) => ({ id: m.id, name: m.name, enabled: m.enabled,
         effect: m.absorbTo != null ? `冗余接住的比例提到 ${(m.absorbTo * 100).toFixed(1)}%` : `故障率降 ${Math.round((m.cut ?? 0) * 100)}%` })),
     } satisfies Risk;

@@ -2,10 +2,10 @@
 import { useEffect, useMemo } from 'react';
 import { facilityMeasures, type GenId } from '../../remap/aidc-scenario.ts';
 import { risks, type Risk } from '../../platform/risks.ts';
-import { DEFAULT_TARGET_AVAIL, benefit, hoursOfAvail, resetMeasures, set, toggleMeasure, useDesign } from '../../platform/design.ts';
+import { DEFAULT_TARGET_AVAIL, benefit, hoursOfAvail, resetMeasures, set, toggleMechanism, toggleMeasure, useDesign } from '../../platform/design.ts';
 import { add } from '../../platform/feedback.ts';
 import { go } from '../../platform/route.ts';
-import { MCLASS, MECHANISMS, fmtReal, forGen, mechFor } from '../../data/library.ts';
+import { MCLASS, MECH, MECHANISMS, fmtReal, forGen, mechFor } from '../../data/catalog.ts';
 import { toast } from '../shared/toast.ts';
 import { setSub } from './Stage.tsx';
 
@@ -67,9 +67,10 @@ function Plan({ gen, param }: { gen: GenId; param?: string }) {
   const b = useMemo(() => benefit(d), [d]);
   const ms = useMemo(() => facilityMeasures(gen), [gen]);
   useEffect(() => { if (param && rs.some((r) => r.id === param)) set({ risk: param }); }, [param, rs]);
+  useEffect(() => { document.querySelector('#stages .st-pick.on')?.scrollIntoView({block:'nearest'}); }, [d.risk]);
   const sel = rs.find((r) => r.id === d.risk) ?? rs[0];
   const rowOf = (id: string) => b.rows.find((r) => r.id === id);
-  const top = rs.slice(0, 12), maxH = Math.max(...top.map((r) => r.hours), 1e-9);
+  const top = rs, maxH = Math.max(...b.rows.map(r => r.hoursPerYear), 1e-9);
   const nowOf = (r: Risk) => rowOf(r.id)?.hoursPerYear ?? r.hours;
 
   return (
@@ -91,7 +92,7 @@ function Plan({ gen, param }: { gen: GenId; param?: string }) {
         <div className="st-panel">
           <div className="st-list-h">分析交来的 TOP 风险<span>按现在的方案 · 小时 / 年</span></div>
           {top.map((r) => (
-            <button key={r.id} className={'st-pick' + (sel?.id === r.id ? ' on' : '')} onClick={() => set({ risk: r.id })}>
+            <button key={r.id} className={'st-pick' + (sel?.id === r.id ? ' on' : '')} onClick={() => setSub('plan', r.id)}>
               <span className="r1"><b>{r.name}</b><span className="num">{h3(nowOf(r))}</span></span>
               <span className="r2">{r.groupName} · 措施 {r.measures.filter((m) => d.measures.includes(m.id)).length}/{r.measures.length} · 机制 {r.mechs.length}{r.modes.length === 0 ? ' · 仿真里没有这条故障' : ''}</span>
               <span className="bar"><i style={{ width: `${(nowOf(r) / maxH) * 100}%` }} /></span>
@@ -124,9 +125,14 @@ function Plan({ gen, param }: { gen: GenId; param?: string }) {
                 );
               })}
 
-            <h4>兜这条风险的机制</h4>
+            <h4>保护机制 · 事件评测方案</h4>
+            <p className="st-hint">开关作用于所有关联用例。上方年损失由措施模型估算，机制效果需通过事件仿真验证。</p>
             {sel.mechs.length === 0 ? <p className="st-hint">事件仿真里没有对应的机制条目。</p>
-              : <div className="st-tags">{sel.mechs.map((m) => <button key={m.id} className="st-tag" title={`${m.id} · ${m.toggle ? '评测里可以关掉做对比' : '结构本来就有，不可开关'}。点击看这条机制`} onClick={() => setSub('mech', m.id)}>{m.name}</button>)}</div>}
+              : sel.mechs.map(m => <div className="st-row" key={m.id}>
+                  <label><input type="checkbox" disabled={!m.toggle || !MECH[m.id].on} checked={MECH[m.id].on && !d.mechOff.includes(m.id)}
+                    onChange={() => toggleMechanism(m.id)} />{m.name}</label>
+                  <button className="go" onClick={() => setSub('mech', m.id)}>{m.id} · 详情</button>
+                </div>)}
 
             <h4>评测</h4>
             <p className="st-hint" style={{ margin: 0 }}>
@@ -182,7 +188,12 @@ function Checks({ gen }: { gen: GenId }) {
   const d = useDesign();
   const rs = useMemo(() => risks(gen), [gen]);
   const b = useMemo(() => benefit(d), [d]);
-  const cs = checks(gen, rs, b, d.targetHours), bad = cs.filter((c) => c.bad).length;
+  const cs = checks(gen, rs, b, d.targetHours);
+  if (d.mechOff.length) {
+    const detail = '方案已关闭 ' + d.mechOff.join('、') + '，请核对设施模型中的冗余假设，并对关联故障重新评测。';
+    cs.push({ id: 'disabled', text: detail, bad: true, fb: { kind: 'defect', to: 'analyze', title: '保护机制关闭，需复核冗余假设', detail } });
+  }
+  const bad = cs.filter((c) => c.bad).length;
   return (
     <div className="st-page narrow">
       <div className="st-kpis">
@@ -195,7 +206,7 @@ function Checks({ gen }: { gen: GenId }) {
         {cs.map((c) => (
           <div key={c.id} className={'st-verdict ' + (c.bad ? 'no' : 'ok')}>
             <b>{c.bad ? '要处理' : '没问题'}</b><span>{c.text}</span>
-            {c.fb && <button onClick={() => { add({ from: 'design', to: c.fb!.to, kind: c.fb!.kind, title: c.fb!.title, detail: c.fb!.detail, source: 'local' }); toast('已回馈给可靠性分析', toAnalyzeInbox); }}>回馈给分析</button>}
+            {c.fb && <button onClick={() => { add({ gen, from: 'design', to: c.fb!.to, kind: c.fb!.kind, title: c.fb!.title, detail: c.fb!.detail, source: 'local' }); toast('已回馈给可靠性分析', toAnalyzeInbox); }}>回馈给分析</button>}
           </div>
         ))}
       </div>

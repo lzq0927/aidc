@@ -5,7 +5,7 @@
 // 不同点：这里是过程仿真——故障打在具体的 AICore / NPU / 节点 / 机柜上，每一级恢复是否成功由机制库的成功率现场抽样，
 // 没有预设结局；关掉某个机制再注入同一故障，会走出不同的路径。
 // 这些方法混入 Sim（见 sim.js 末尾）。
-import { MODE, MECH, tDemo, fmtReal } from '../data/library.ts';
+import { MODE, MECH, tDemo, fmtReal } from '../data/catalog.ts';
 import { zoneName } from './layout.js';
 import { simulate as flowSave, simulateLoad as flowLoad, defaults as flowDefaults } from './flow/ckptflow.ts';
 import { derive } from '../model/profile.ts';

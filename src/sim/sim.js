@@ -16,7 +16,7 @@
 // 这是因果模型而不是脚本动画：故障注入任意部件后，影响沿 供电→机柜→NPU→业务 或 冷却→温度→NPU→业务 自动传播。
 // 时间是真实秒。用 advance(span) 往前走：内部按变步长推进，事件刚发生时步长小，之后放大。
 
-import { FAULT_MODES, MODE, MECHANISMS, MECH, modeOfType, tDemo, fmtReal } from '../data/library.ts';
+import { demandOverride, repairOverride, FAULT_MODES, MODE, MECHANISMS, MECH, modeOfType, tDemo, fmtReal } from '../data/catalog.ts';
 import { FIELD, LOGISTICS_HOURS, demandText, repairHoursOf } from '../data/field-data.ts';
 import { derive, topology } from '../model/profile.ts';
 import { ATLAS950 } from '../data/profiles.ts';
@@ -127,7 +127,7 @@ const T_THROTTLE = 85;       // °C，NPU 过温降频阈值
 const T_SHUTDOWN = 105;      // °C，过温保护下电阈值
 const TOPO = topology(ATLAS950);
 const CROSS_SHARE = 0.2;      // 满带宽时跨柜通信占一个训练 step 的比例（假设）；出柜带宽剩 f 时速度 = 1 / (1 − c + c / f)
-const SC_START = 3.5;        // s，场景开始后延迟注入故障（留出镜头到位的时间）
+export const SC_START = 3.5;        // s，场景开始后延迟注入故障（留出镜头到位的时间）
 export const HIST_DT = 0.1;
 export const HIST_MAX = 4000; // 曲线最多保留的点数；采样间隔随"距上一个事件多久"放大
 // 功率封顶控制器：检测到过载后延迟下发限频，再按斜率把频率压下来；余量恢复后保持一段时间再慢慢放开
@@ -488,15 +488,17 @@ export class Sim {
    */
   demandFail(mechId, type) {
     if (this.silent) return null;
-    const field = demandFieldOf(mechId, this.gen, type), p = (FIELD[field] && FIELD[field].failOnDemand) || 0, stat = p > 0 ? demandText(field) : '数据表里没有这个动作的失败概率';
+    const field = demandFieldOf(mechId, this.gen, type), override = demandOverride(mechId, this.gen);
+    const p = override ?? FIELD[field]?.failOnDemand ?? 0, stat = override != null ? '覆盖数据，按需失败概率 ' + p : p > 0 ? demandText(field) : '数据表里没有这个动作的失败概率';
     if (this.forced[mechId] > 0) { this.forced[mechId]--; return `这次动作失败（演示：用 forceFail 指定的失败；${stat}）`; }
     return this.sampleDemand && p > 0 && demandFailed(this.demandRng.next(), p) ? `这次动作失败（${stat}）` : null;
   }
 
   /** 设施部件从故障到现场换好要多久（秒）：按部件类型取数据表。 */
-  repairSeconds(c) { return repairSecondsOf(c.type === 'rack' && c.psuOut ? 'psu' : c.type, this.gen); }
+  repairSeconds(c) { return repairOverride(c.fmode) ?? repairSecondsOf(c.type === 'rack' && c.psuOut ? 'psu' : c.type, this.gen); }
   /** 现场更换的说明：日志里写明这段时间是怎么来的。 */
   repairHow(c) {
+    if (repairOverride(c.fmode) != null) return '已现场更换（按覆盖数据，用时 ' + fmtReal(this.repairSeconds(c)) + '）';
     const f = repairFieldOf(c.type === 'rack' && c.psuOut ? 'psu' : c.type, this.gen), r = f && FIELD[f];
     if (!r || r.mttrHours == null) return '已现场更换';
     if (c.type === 'utility' || c.type === 'water') return `已现场更换（${fmtReal(this.repairSeconds(c))}后恢复，${r.level === 'assumed' ? '假设' : '公开数据的平均值'}）`;

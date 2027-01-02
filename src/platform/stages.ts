@@ -1,6 +1,6 @@
 // 平台的四个环节和它们之间的关系。
 // 故事线：分析排出 top 风险 → 设计选机制算收益 → 评测验证机制真能兜住 → 现网运行把实测送回前面三步。
-// 第四环叫"现网运行"而不叫"现网反馈 / 回馈"：回馈是环与环之间的关系（后三环都能往回送），不是某一环的名字。
+// 现网反馈可直接影响前三环，具体流向见 feedback。
 // 每个环节要么由本平台自己实现，要么留出位置给内网的平台以 iframe 接进来（契约见 bridge.ts）。
 
 export type StageId = 'analyze' | 'design' | 'verify' | 'field';
@@ -33,7 +33,7 @@ export interface Stage {
 export const STAGES: Stage[] = [
   {
     id: 'analyze', no: '01', name: '可靠性分析', en: 'ANALYZE', path: '#/analyze',
-    question: '这座 AIDC 现在能做到多少、离目标差多少、先改哪里。', brief: '找出 top 风险和薄弱点',
+    question: '这座 AIDC 现在能做到多少、离目标差多少、先改哪里。', brief: '识别关键风险与薄弱环节',
     inputs: ['公开图纸和规格', '公开故障率和修复时长', 'ReMAP 故障事件库', '现网校正过的取值'],
     outputs: ['分层可用度（计算 / 供电 / 制冷）', '薄弱点排序', 'top 风险清单'],
     feedback: [],
@@ -42,7 +42,7 @@ export const STAGES: Stage[] = [
   },
   {
     id: 'design', no: '02', name: '可靠性设计', en: 'DESIGN', path: '#/design',
-    question: '针对 top 风险上哪些机制和措施，算出来够不够目标。', brief: '针对风险定机制，算收益够不够',
+    question: '针对 top 风险上哪些机制和措施，算出来够不够目标。', brief: '选择保护机制，量化设计收益',
     inputs: ['分析给的 top 风险和指标目标', '机制库和措施库'],
     outputs: ['设计方案（机制开关 + 措施集）', '预期收益和离目标的差距'],
     feedback: ['analyze'],
@@ -51,7 +51,7 @@ export const STAGES: Stage[] = [
   },
   {
     id: 'verify', no: '03', name: '可靠性评测', en: 'VERIFY', path: '#/verify',
-    question: '设计的机制在故障下真能兜住吗，兜住用了多久。', brief: '把故障跑一遍，验证机制兜得住',
+    question: '设计的机制在故障下真能兜住吗，兜住用了多久。', brief: '注入故障，验证保护效果',
     inputs: ['设计方案里的机制开关', '现网要求还原的场景'],
     outputs: ['用例通过与否', '实际动作时序', '没兜住的缺口'],
     feedback: ['design', 'analyze'],
@@ -59,8 +59,8 @@ export const STAGES: Stage[] = [
     note: '本平台用事件仿真跑同一条故障的"机制开 / 机制关"两遍作为用例；实物试验台和现场测试在内网平台，按 iframe 接入。',
   },
   {
-    id: 'field', no: '04', name: '现网运行', en: 'OPERATE', path: '#/field',
-    question: '现网真发生了什么，实测的数和模型里的差多少。', brief: '用现网事件和实测数据校正前三环',
+    id: 'field', no: '04', name: '现网反馈', en: 'FEEDBACK', path: '#/field',
+    question: '现网真发生了什么，实测的数和模型里的差多少。', brief: '复盘现网事件，校准模型参数',
     inputs: ['现网故障事件', '现网实测故障率和修复时长'],
     outputs: ['校正后的取值', '要补的故障模式', '要还原的场景'],
     feedback: ['verify', 'design', 'analyze'],
@@ -82,7 +82,7 @@ const EDGE_TEXT: Record<string, string> = {
   'field>analyze': '实测故障率 · 修复时长 · 新故障模式',
 };
 
-/** 回馈关系：from 这一环能回馈给 to 这一环。首页上画的弧线就是这张表。 */
+/** 回馈关系：from 这一环能回馈给 to 这一环。首页上的回馈路径就是这张表。 */
 export const FEEDBACK_EDGES: { from: StageId; to: StageId; what: string }[] =
   STAGES.flatMap((s) => s.feedback.map((to) => ({ from: s.id, to, what: EDGE_TEXT[`${s.id}>${to}`] ?? '' })));
 

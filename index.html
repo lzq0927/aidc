@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light" />
+  <link rel="icon" href="data:," />
   <title>ReMAP-AIDC · AIDC 端到端可靠性平台</title>
   <!-- 首屏样式直接写在这里：脚本和样式表还没到的时候，页面上只有这一张启动画面，不会露出没排版的文字。
        切换园区布局 / 设施架构要重新加载页面，重新加载前后盖的也是这一张，所以看起来是一次连续的过渡。 -->
@@ -47,13 +48,16 @@
   </script>
 
   <div id="view"></div>
+  <div id="route-loading" role="status" hidden></div>
 
   <!-- 常驻导航栏：所有页面同一条，位置不变。首页和 3D 上是透明 / 玻璃的，进了各环节是实底 -->
   <header id="appbar">
     <button id="ab-brand" title="回到总览">
-      <svg viewBox="0 0 20 20" aria-hidden="true">
-        <circle cx="10" cy="10" r="7.4" fill="none" stroke="currentColor" stroke-opacity="0.28" stroke-width="1.7" stroke-dasharray="9.1 2.52" stroke-linecap="round" />
-        <circle cx="10" cy="10" r="7.4" fill="none" stroke="var(--accent)" stroke-width="1.7" stroke-dasharray="9.1 37.4" stroke-linecap="round" />
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <path fill="#266aff" d="M16 1 31 9 16 17 1 9Z"/>
+        <path fill="#1245cb" d="M1 12 14.5 19.3V31L1 23.6Z"/>
+        <path fill="#509aff" d="M31 12 17.5 19.3V31L31 23.6Z"/>
+        <path fill="#c6e4ff" d="M16 7 31 15 28 16.7 13 8.6Z"/>
       </svg>
       <b>ReMAP-AIDC</b>
     </button>
@@ -63,7 +67,7 @@
       <button data-to="analyze">可靠性分析<em></em></button>
       <button data-to="design">可靠性设计<em></em></button>
       <button data-to="verify">可靠性评测<em></em></button>
-      <button data-to="field">现网运行<em></em></button>
+      <button data-to="field">现网反馈<em></em></button>
       <i class="sep"></i>
       <button data-to="twin"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1.2 12.4 4.3v5.4L7 12.8 1.6 9.7V4.3Z M1.6 4.3 7 7.4l5.4-3.1M7 7.4v5.4" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round" /></svg>3D 孪生</button>
       <u id="ab-ind"></u>

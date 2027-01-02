@@ -2,7 +2,8 @@
 // 每条故障可以在一份独立的仿真里注入一次，把过程一步步列出来（不影响 3D 里正在跑的那份）。
 // 过程和耗时都是仿真估算，没有真机实测。设施的故障率、按需失败概率、修复时间取设施可靠性数据表（src/data/field-data.ts），每个数旁边挂出处角标。
 import { useMemo, useState } from 'react';
-import { FAULT_MODES, MECHANISMS, MCLASS, FTYPE, fmtReal, forGen, modeFor, mechFor, type FaultMode, type GenId, type Layer, type Mechanism } from '../../data/library.ts';
+import { FAULT_MODES, MECHANISMS, MCLASS, FTYPE, fmtReal, forGen, modeFor, mechFor, type FaultMode, type GenId, type Layer, type Mechanism } from '../../data/catalog.ts';
+import { originOf, BUILTIN } from '../../platform/source.ts';
 import { FIELD, LOGISTICS_HOURS, repairNoteOf } from '../../data/field-data.ts';
 import { Sim } from '../../sim/sim.js';
 import { buildSteps, CLS_NAME, type Step } from '../../sim/story.ts';
@@ -10,7 +11,7 @@ import { Cite, FieldCite } from './Cite.tsx';
 
 const LNAME: Record<string, string> = { power: '供电', cooling: '制冷' };
 const clock = (s: number) => (s < 60 ? `${s.toFixed(1)} 秒` : s < 3600 ? `${(s / 60).toFixed(1)} 分钟` : `${(s / 3600).toFixed(1)} 小时`);
-const perYear = (v: number) => (v >= 0.1 ? `${v.toFixed(2)} 次/年` : `${v >= 0.01 ? (1 / v).toFixed(1) : Math.round(1 / v).toLocaleString('en-US')} 年一遇`);
+const perYear = (v: number) => (v === 0 ? '0 次/年' : v >= 0.1 ? `${v.toFixed(2)} 次/年` : `${v >= 0.01 ? (1 / v).toFixed(1) : Math.round(1 / v).toLocaleString('en-US')} 年一遇`);
 const pctOf = (v: number) => `${(v * 100).toFixed(v < 0.01 ? 2 : 1)}%`;
 /** 成功率接近 1 时多给两位，否则都显示成 100%。 */
 const okRate = (p: number) => (p > 0.99 && p < 1 ? `${(p * 100).toFixed(2)}%` : `${Math.round(p * 100)}%`);
@@ -30,6 +31,13 @@ export function trial(modeId: string, off: string[] = [], sec = 3600, fail: stri
 }
 
 /** 故障模式的出处角标：官方清单 / ReMAP / 本项目的因果模型。 */
+const rateCite = (m: FaultMode, repair = false) => {
+  const source = originOf(m.id);
+  if (source !== BUILTIN) return <Cite level="user" text={source.label + ' · ' + source.note} />;
+  if (!m.field || !FIELD[m.field]) return null;
+  const level = FIELD[m.field].level;
+  return repair ? <Cite level={level === 'original' || level === 'secondary' ? 'derived' : level} text={repairNoteOf(m.field)} /> : <FieldCite id={m.field} />;
+};
 const modeCite = (m: FaultMode) => (m.src?.startsWith('官方') ? <Cite level="official" text={`华为云文档的故障快恢清单：${m.src}`} /> : m.fit != null ? <Cite level="remap" text="对象、现象和每卡等效 FIT 取自 ReMAP 故障事件库" /> : <Cite level="assumed" text={m.src ?? MODEL_SRC} />);
 /** 机制耗时的出处：ReMAP 给的标 R，其余是本仿真的假设。 */
 const timeCite = (m: Mechanism) => (m.src.startsWith('ReMAP') ? <Cite level="remap" text={m.src} /> : <Cite level="assumed" text="动作时间是本仿真模型的假设；图纸和公开数据里都没有" />);
@@ -49,8 +57,8 @@ export function FaultMechTab({ layer, gen = 'gen1' }: { layer: Layer; gen?: GenI
       <div><h3>故障模式（{modes.length} 条）</h3>
         <table className="wb-t"><thead><tr><th>对象</th><th>故障</th><th>类型</th><th>现象</th><th>影响</th><th>多久一次</th><th>现场修复</th>{hasFit && <th>每卡等效 FIT</th>}<th /></tr></thead>
           <tbody>{modes.map((m) => <tr key={m.id} className={sel === m.id ? 'on' : ''}><td>{g1(m.obj)}</td><td>{g1(m.name)}{modeCite(m)}</td><td>{FTYPE[m.type]}</td><td className="rl-n">{g1(m.symptom)}</td><td className="rl-n">{g1(m.effect)}</td>
-            <td>{m.perYear != null ? <>每台 {perYear(m.perYear)}<FieldCite id={m.field!} /></> : m.onDemand != null ? <>每次动作 {pctOf(m.onDemand)}<FieldCite id={m.field!} /></> : '—'}</td>
-            <td>{m.repairHours != null ? <>{+m.repairHours.toFixed(1)} 小时<Cite level={FIELD[m.field!].level === 'original' || FIELD[m.field!].level === 'secondary' ? 'derived' : FIELD[m.field!].level} text={repairNoteOf(m.field!)} /></> : '—'}</td>
+            <td>{m.perYear != null ? <>每台 {perYear(m.perYear)}{rateCite(m)}</> : m.onDemand != null ? <>每次动作 {pctOf(m.onDemand)}{rateCite(m)}</> : '—'}</td>
+            <td>{m.repairHours != null ? <>{+m.repairHours.toFixed(1)} 小时{rateCite(m,true)}</> : '—'}</td>
             {hasFit && <td>{m.fit != null ? <>{m.fit}<Cite level="remap" text="ReMAP 故障事件库的每卡等效 FIT（每 10 亿卡小时几次）。和左边“多久一次”不是一个口径，不能直接比" /></> : '—'}</td>}
             <td><button className={sel === m.id ? 'on' : ''} onClick={() => setSel(m.id)}>注入看过程</button></td></tr>)}</tbody></table>
         <p className="wb-note">“多久一次”：写“每台”的是这种设备运行期的故障率；拒动、起动失败这类故障只在被用到的那一次才暴露，写的是“每次动作”失败的概率。“现场修复”= 公开数据的修理时间 + 到场和备件等待 {LOGISTICS_HOURS} 小时（假设），启用“现场维修更换”后仿真按它自动更换。“—”= 数据表里没有对应的数。</p></div>

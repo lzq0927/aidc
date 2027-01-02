@@ -11,7 +11,7 @@
 //   story  不属于任何机制的一步，值是标题；cls 指定它的分类
 //   title  覆盖机制短名的标题
 //   hide   不讲
-import { MECH, MODE, fmtReal, modeFor, mechFor } from '../data/library.ts';
+import { MECH, MODE, fmtReal, modeFor, mechFor } from '../data/catalog.ts';
 import { STEP_SEC } from './workload.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */

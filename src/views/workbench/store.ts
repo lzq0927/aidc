@@ -6,12 +6,12 @@ import { COMM_DEFAULTS, type CommParams } from '../../sim/flow/comm.ts';
 import type { FailedSet, SupernodeProfile } from '../../model/profile.ts';
 import { ATLAS950, variant } from '../../data/profiles.ts';
 import type { ImportReport } from '../../io/remap.ts';
-import { FAULT_MODES, MODE } from '../../data/library.ts';
+import { FAULT_MODES, MODE } from '../../data/catalog.ts';
 import { SPARE_DEFAULTS, type SpareUi } from '../../sim/flow/spare.ts';
 import { CAMPUS } from '../../model/campus.ts';
 
 /** 子页：编号、名称。编号沿用旧页签的，旧地址 #/workbench/<编号> 仍然能打开。 */
-export const TABS = [['arch', '总体架构'], ['sum', '整座可靠性结论'], ['weak', '薄弱点排序'], ['risk', 'top 风险与交接'], ['inbox', '收到的回馈'], ['spec', '规格与来源'], ['src', '来源清单'],
+export const TABS = [['arch', '总体架构'], ['sum', '整座可靠性结论'], ['weak', '薄弱点排序'], ['risk', '风险排行与交接'], ['inbox', '收到的回馈'], ['spec', '规格与来源'], ['src', '来源清单'],
   ['rela', '指标分解与分配'], ['fault', '故障域'], ['compare', '方案对比'],
   ['relc', '计算侧可靠性'], ['net', '组网详图'], ['cab', '计算柜内部'], ['path', '通信路径'], ['comm', '训练通信'], ['flow', '检查点流量'], ['train', '训练容错'], ['serve', '推理容错'], ['spare', '备份容量'],
   ['power', '供电单线图'], ['pfm', '供电故障与机制'], ['prel', '供电可靠性'],

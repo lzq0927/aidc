@@ -101,9 +101,12 @@ export class Twin {
     this.top = false;   // 俯视模式
 
     const r = (this.renderer = new THREE.WebGLRenderer({ antialias: true }));
-    r.setPixelRatio(Math.min(devicePixelRatio, 2));
+    const gl = r.getContext(), info = gl.getExtension('WEBGL_debug_renderer_info');
+    this.software = info && /swiftshader|llvmpipe|software/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL));
+    this.instant = this.software || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    r.setPixelRatio(this.software ? 0.8 : Math.min(devicePixelRatio, 2));
     r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
-    r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap; r.shadowMap.autoUpdate = false;
+    r.shadowMap.enabled = !this.software; r.shadowMap.type = THREE.PCFShadowMap; r.shadowMap.autoUpdate = false;
     container.appendChild(r.domElement);
     const lr = (this.labelRenderer = new CSS2DRenderer());
     lr.domElement.className = 'label-layer';
@@ -182,7 +185,7 @@ export class Twin {
     this.gtao.updateGtaoMaterial({ radius: 0.7, distanceExponent: 1.4, thickness: 1.2, scale: 1.15, samples: 12 });
     this.gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
     this.composer.addPass(this.gtao); this.composer.addPass(new OutputPass());
-    this.aoOn = true;
+    this.aoOn = !this.software;
     // 画质：auto = 帧时间持续偏长时自动关掉遮蔽并降低分辨率（集成显卡）；high = 一直开；std = 一直关
     this.quality = 'auto'; this.ftAvg = 16; this.ftSlow = 0; this.ftLast = performance.now();
     // 状态轮廓：异常的设备保持真实外观，只加一圈细框（琥珀 = 降级，红 = 故障，蓝 = 接管）
@@ -204,7 +207,7 @@ export class Twin {
     const glow = (color, k = 0.5) => ({ emissive: color, emissiveIntensity: k });
     this.m = {
       // 室外
-      ground: M(0xffffff, { roughness: 1, map: (() => { const t = terrainTexture(); t.repeat.set(1 / 1500, 1 / 1500); return t; })() }, true), field1: M(0xa8a47c, { roughness: 1 }, true), field2: M(0x86965f, { roughness: 1 }, true),
+      ground: M(0xffffff, { roughness: 1, map: (() => { const t = terrainTexture(); t.repeat.set(1 / 1500, 1 / 1500); return t; })() }, true), field1: M(0x789784, { roughness: 1 }, true), field2: M(0x608779, { roughness: 1 }, true),
       pad: M(0xffffff, { roughness: 0.95, map: (() => { const t = grainTexture(0xc3c6c8, 0.07, 1 / 24, 4); return t; })() }, true), asphalt: M(0x43474c, { roughness: 0.95 }, true), trench: M(0x5a5f65, { roughness: 0.9 }, true),
       curb: M(0xd0d2d3, {}, true), line: M(0xf3f0e4, {}, true), grass: M(0x5f8448, { roughness: 1 }, true), gravel: M(0xa59f94, { roughness: 1 }, true),
       concrete: M(0xb3b7ba, {}, true), shed: M(0xcfd3d6), shedRoof: M(0x8f979e, {}, true), fence: M(0x8b959f, { metalness: 0.5 }),
@@ -726,8 +729,9 @@ export class Twin {
   // 画质：auto / high / std。high 和 std 是固定档位；auto 先按 high 跑，帧时间持续超过 45 毫秒就先把分辨率倍率降到 1.25，还慢再关环境光遮蔽（等于 std）
   setQuality(q) {
     this.quality = q; this.ftSlow = 0;
-    this.aoOn = q !== 'std';
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, q === 'std' ? 1.25 : 2)); this.resize();
+    const lite = this.software && q !== 'high';
+    this.aoOn = q !== 'std' && !lite;
+    this.renderer.setPixelRatio(lite ? 0.8 : Math.min(devicePixelRatio, q === 'std' ? 1.25 : 2)); this.resize();
     if (this.onQuality) this.onQuality(q, this.aoOn);
   }
   setAO(on) { this.aoOn = !!on; }
@@ -952,7 +956,15 @@ export class Twin {
   // ---------- 每帧更新 ----------
   update(dt) {
     // 被实底的页面盖住时（asleep）整帧跳过：不更新、不渲染，回来时从原地接着走
-    if (this.asleep) { this.ftLast = performance.now(); return; }
+    if (this.asleep || document.hidden) { this.ftLast = performance.now(); return; }
+    // 软件渲染器可能需很多帧时间才能画完一帧。非阻塞地检查上一帧，
+    // 不让连续提交的绘制命令堵住 UI 线程。仿真时钟仍由工作区独立推进。
+    if (this.pendingFrame) {
+      const gl = this.renderer.getContext();
+      if (gl.clientWaitSync(this.pendingFrame, 0, 0) === gl.TIMEOUT_EXPIRED) return;
+      gl.deleteSync(this.pendingFrame);
+      this.pendingFrame = null;
+    }
     // 帧时间的滑动平均（页面在后台时不算）
     const nowMs = performance.now(), wall = nowMs - this.ftLast; this.ftLast = nowMs;
     if (!document.hidden && wall < 500) {
@@ -971,7 +983,7 @@ export class Twin {
       const R = this.roots[b.id];
       if (R.e !== R.eT || R.pl !== R.plT) {
         const to = (v, t, s) => (Math.abs(t - v) <= s ? t : v + Math.sign(t - v) * s);
-        this.applyExplode(R, to(R.e, R.eT, dt / 1.1), to(R.pl, R.plT, dt / 1.4));
+        this.applyExplode(R, this.instant ? R.eT : to(R.e, R.eT, dt / 1.1), this.instant ? R.plT : to(R.pl, R.plT, dt / 1.4));
       }
     }
     this.updateGauges(T);
@@ -1003,7 +1015,7 @@ export class Twin {
 
     // 镜头
     if (this.tween) {
-      const tw = this.tween; tw.k = Math.min(1, tw.k + dt / tw.dur);
+      const tw = this.tween; tw.k = this.instant ? 1 : Math.min(1, tw.k + dt / tw.dur);
       const k = smooth(tw.k);
       this.controls.target.lerpVectors(tw.t0, tw.t1, k);
       const sp = (this._sp ||= new THREE.Spherical());
@@ -1018,12 +1030,17 @@ export class Twin {
 
     if (!this.tween) this.trackView(dist);
     // 细小零件按镜头远近整批显隐（留一点回差，免得在临界距离上来回闪）
-    const far = this.fineFar ? dist > FINE_DIST * 0.92 : dist > FINE_DIST;
+    const far = (this.software && this.quality !== 'high') ||
+      (this.fineFar ? dist > FINE_DIST * 0.92 : dist > FINE_DIST);
     if (far !== this.fineFar) { this.fineFar = far; for (const o of this.fineObjs) if (!o.userData.off) o.visible = !far; }
 
     if (this.aoOn && this.composer) this.composer.render(); else this.renderer.render(this.scene, this.camera);
     // 粗线叠在最上面
     const ac = this.renderer.autoClear; this.renderer.autoClear = false; this.renderer.clearDepth(); this.renderer.render(this.overlay, this.camera); this.renderer.autoClear = ac;
+    if (this.software) {
+      const gl = this.renderer.getContext();
+      this.pendingFrame = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    }
     this.labelRenderer.render(this.scene, this.camera);
   }
 

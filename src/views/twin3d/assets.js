@@ -20,7 +20,7 @@ export function worldUV(geo) {
 }
 
 // 实拍贴图换上以后的底色校正（乘在贴图上）：草地提亮偏绿，沥青压暗
-const TINT = { ground: [0.86, 1.05, 0.74], grass: [0.72, 1.25, 0.6], asphalt: [0.5, 0.5, 0.52], pad: [1.25, 1.25, 1.25] };
+const TINT = { ground: [0.44, 0.88, 1.1], grass: [0.72, 1.25, 0.6], asphalt: [0.5, 0.5, 0.52], pad: [1.25, 1.25, 1.25] };
 const load = (loader, url) => new Promise((ok, bad) => loader.load(url, ok, undefined, () => bad(new Error('读不到 ' + url))));
 
 export async function loadAssets(twin, api = '/api/assets/manifest') {

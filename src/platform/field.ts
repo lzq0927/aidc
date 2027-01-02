@@ -1,6 +1,6 @@
 // 现网运行环的数据。外网这一版只有示例，真数据在内网（见 bridge.ts 的接入契约和 source.ts 的覆盖层）。
 // 示例是照着模型里真有的设施项和取值编的，为的是把闭环走通时看得明白；每一条都标着"示例"，不要当成现网数据。
-import type { GenId } from '../data/library.ts';
+import type { GenId } from '../data/catalog.ts';
 
 /** 现网报上来的一起故障。 */
 export interface Incident {

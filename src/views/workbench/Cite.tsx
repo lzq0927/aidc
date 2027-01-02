@@ -1,5 +1,6 @@
 // 出处标记：数值或说明旁边一个不显眼的小角标，悬停或点开能看到这条信息从哪来、核实到什么程度。
 // 另有“来源清单”页（整体 → 来源清单）把全部出处列在一起。
+import { sources } from '../../platform/source.ts';
 import { useState } from 'react';
 import { FIELD, FIELD_ROWS, INCIDENTS, LEVEL_NAME, LOGISTICS_HOURS, OUTAGE_STATS, OVERRIDE_PROBLEMS, SOURCE, SOURCES, TEST_INTERVAL_HOURS, citeOf, recoveryOf, repairHoursOf, type Level } from '../../data/field-data.ts';
 
@@ -26,7 +27,8 @@ export function SourcesTab() {
   const c = recoveryOf('cooling'), p = recoveryOf('power');
   const used = new Set(FIELD_ROWS.flatMap((r) => r.refs));
   return <div className="wb-page ar rl">
-    <h2>来源清单：每一类信息从哪来</h2>
+    <h2>数据来源</h2>
+    {sources().map(s=><p key={s.id} className="wb-note"><b>{s.label} {s.asOf}</b> · {s.note}</p>)}
     <p className="wb-note">页面上数值和说明旁边的小角标对应这里的分类：<Cite level="drawing" text="华为公开的《3D数据中心概要设计图库》" /> 华为公开图纸　<Cite level="official" text="华为云、华为官网公开的产品资料" /> 厂商官方资料　<Cite level="remap" text="lzq0927/remap 的故障事件库、措施库和默认参数" /> ReMAP　<Cite level="original" text="公开文献，原文里看到的数" /> 公开文献原文　<Cite level="secondary" text="公开文献，只看到转引" /> 转引　<Cite level="derived" text="由公开数据换算" /> 换算　<Cite level="assumed" text="没有查到公开数据，本项目的假设" /> 假设　<Cite level="user" text="用户提供的现网数据" /> 现网数据。没有一项是芜湖现场实测的；耗时和容量是仿真估算。</p>
     <h3>一、结构：楼、分区、设备数量</h3>
     <table className="wb-t"><thead><tr><th>信息</th><th>出处</th><th>核实程度</th></tr></thead><tbody>

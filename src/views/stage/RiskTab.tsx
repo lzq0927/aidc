@@ -1,69 +1,82 @@
-// 可靠性分析交给可靠性设计的那份清单：top 风险、各自有什么机制兜着、有哪些措施可选、评测跑不跑得了。
-// 这一页不产生新的数，只是把分析的结论按"下一环要用的样子"摆出来。
-import { useMemo, useState } from 'react';
-import { gaps, risks } from '../../platform/risks.ts';
+// 同一条设施风险贯穿分析、方案、评测。保留默认措施基线，敏感性试算只改局部输入。
+import { useEffect, useMemo, useState } from 'react';
+import { risks } from '../../platform/risks.ts';
 import { go } from '../../platform/route.ts';
-import { set as setDesign } from '../../platform/design.ts';
-import { facilityLoss } from '../../remap/aidc-scenario.ts';
-import { genNow } from '../shell/scene-switch.ts';
+import { set, useDesign } from '../../platform/design.ts';
+import { facilityLoss, facilityOf } from '../../remap/aidc-scenario.ts';
+import { catalogLabel } from '../../data/catalog.ts';
 
-const h3 = (v: number) => v.toFixed(3);
+const hours = (v: number) => v > 0 && v < .001 ? '<0.001' : v.toFixed(3);
 
 export function RiskTab() {
-  const gen = useMemo(genNow, []);
-  const [n, setN] = useState(12);
+  const { gen, risk, targetHours } = useDesign();
   const rs = useMemo(() => risks(gen), [gen]);
   const loss = useMemo(() => facilityLoss(gen), [gen]);
-  const gp = useMemo(() => gaps(gen), [gen]);
-  const shown = rs.slice(0, n);
-  const cum = shown.reduce((a, r) => a + r.share, 0);
-
-  return (
-    <div className="wb-page wide">
-      <p className="wb-note">
-        设施侧（供电和制冷）一年折合整个任务停 <b>{h3(loss.hoursPerYear)}</b> 小时，可用度 {(loss.availability * 100).toFixed(3)}%。
-        下面按年损失从大到小排，前 {n} 项占 {Math.round(cum * 100)}%。每一项后面跟着：出故障时靠什么兜、可用度模型里有哪些措施能削它、事件仿真里能不能注入验证。
-        计算侧的风险不在这张表里（那一层由 ReMAP 的组网模型算，看"计算侧可靠性"页）。
-      </p>
-
-      {gp.length > 0 && (
-        <p className="wb-note" style={{ background: 'rgba(217,134,19,0.1)', padding: '8px 12px', borderRadius: 8 }}>
-          <b>这张表自己暴露的缺口：</b>{gp.map((r) => `${r.name}（一年 ${h3(r.hours)} 小时）`).join('、')}在可用度模型里算了损失，
-          但故障模式库和事件仿真里没有对应的故障，注入不了，<b>可靠性评测也就验不了</b>。机制兜不兜得住，现在只有模型里的假设。
-        </p>
-      )}
-
-      <table className="wb-t">
-        <thead><tr>
-          <th>风险项</th><th>层</th><th>一年损失</th><th>占比</th><th>一年接不住</th><th>接不住时影响</th>
-          <th>兜它的机制</th><th>可选的措施</th><th>评测</th><th>取值</th><th />
-        </tr></thead>
-        <tbody>
-          {shown.map((r) => (
-            <tr key={r.id}>
-              <td><b>{r.name}</b></td>
-              <td>{r.groupName}</td>
-              <td className="rl-n">{h3(r.hours)} 小时</td>
-              <td className="rl-n">{(r.share * 100).toFixed(1)}%</td>
-              <td className="rl-n">{r.perYear.toFixed(2)} 次</td>
-              <td>{r.blast}</td>
-              <td>{r.mechs.length ? r.mechs.map((m) => m.id).join('、') : <span className="wb-note">没有</span>}</td>
-              <td>{r.measures.length ? r.measures.map((m) => `${m.name}（${m.enabled ? '默认算进去了' : '未启用'}）`).join('；') : <span className="wb-note">没有</span>}</td>
-              <td>
-                {r.modes.length ? `${r.modes.map((m) => m.id).join('、')}${r.presets.length ? ` + ${r.presets.length} 个组合场景` : ''}` : <span className="wb-note">跑不了</span>}
-                {r.driveNote && <span className="wb-note"><br />压机制用的是 {r.drive!.startsWith('preset:') ? `组合场景 ${r.drive!.slice(7)}` : r.drive}</span>}
-              </td>
-              <td>{r.basis === 'drawing' ? '台数按图纸' : '台数是假设'}{r.novel ? ' · 新形态' : ''}</td>
-              <td><button className="wb-go" onClick={() => { setDesign({ risk: r.id }); go({ view: 'stage', stage: 'design', rest: ['plan', r.id] }); }}>去设计</button></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {n < rs.length && <p><button onClick={() => setN(rs.length)}>把剩下的 {rs.length - n} 项也列出来</button></p>}
-      <p className="wb-note">
-        "去设计"会把这一条带到可靠性设计，在那里勾措施、实时看收益够不够目标。
-        这张表的数和"薄弱点排序"页同源，都是 facilityLoss 现算的；区别是那一页讲怎么拆出来的，这一页讲交给下一环要用的东西。
-      </p>
+  const [search, filter] = useState('');
+  const [gap, onlyGap] = useState(false);
+  const shown = rs.filter(r => (!gap || !r.drive) && [r.name, r.groupName, r.id, ...r.modes.map(m=>m.id), ...r.mechs.map(m=>m.id)]
+    .join(' ').toLowerCase().includes(search.trim().toLowerCase()));
+  const sel = shown.find(r => r.id === risk) ?? shown[0];
+  const [trial, change] = useState('');
+  useEffect(() => {
+    change('');
+    document.querySelector('.risk-list .on')?.scrollIntoView({ block:'nearest' });
+  }, [sel?.id]);
+  const spec = facilityOf(gen).find(f => f.id === sel?.id);
+  const years = Number(trial);
+  const estimate = spec && years >= 0.01 && years <= 1e6 ? facilityLoss(gen,{ mtbf: { id: spec.id, years } }) : null;
+  return <div className="wb-page risk-page">
+    <div className="st-page">
+      <div className="st-kpis">
+        <div className="st-kpi"><span>设施侧等效年损失</span><b>{hours(loss.hoursPerYear)}<small> 小时 / 年</small></b><em>{gen==='gen2'?'下一代':'当前一代'} · 默认措施</em></div>
+        <div className="st-kpi"><span>设施侧可用度</span><b>{(loss.availability*100).toFixed(3)}%</b><em>目标 {(100-targetHours/87.6).toFixed(3)}%</em></div>
+        <div className="st-kpi"><span>前三项损失占比</span><b>{(rs.slice(0,3).reduce((s,r)=>s+r.share,0)*100).toFixed(1)}%</b><em>按年损失降序排列</em></div>
+        <div className="st-kpi"><span>可仿真风险</span><b>{rs.filter(r=>r.drive).length}<small> / {rs.length} 项</small></b><em>供电与制冷 · 不含计算侧</em></div>
+      </div>
+      <div className="st-split">
+        <div className="st-panel risk-list">
+          <div className="risk-search">
+            <input type="search" placeholder="搜索风险、故障码或机制" aria-label="搜索风险" value={search} onChange={e=>filter(e.target.value)} />
+            <button className={gap?'on':''} aria-pressed={gap} onClick={()=>onlyGap(!gap)}>仅缺口</button>
+          </div>
+          {shown.map(r=><button key={r.id} className={'st-pick'+(r===sel?' on':'')} onClick={()=>set({risk:r.id})}>
+            <span className="r1"><b>{r.name}</b><span className="num">{hours(r.hours)} h</span></span>
+            <span className="r2">{r.groupName} · {(r.share*100).toFixed(1)}% {!r.drive && ' · 待建模'}</span>
+            <span className="bar"><i style={{width:100*r.hours/(rs[0].hours||1)+'%'}}/></span>
+          </button>)}
+          {!shown.length && <p className="st-empty">没有匹配的风险</p>}
+        </div>
+        {sel && spec && <section className="st-panel risk-detail">
+          <div className="st-head">
+            <div><h3>{sel.name}</h3><div className="sub">{sel.groupName} · 台数{sel.basis==='drawing'?'按公开图纸':'为假设'}{sel.novel?' · 新形态设备，缺少长期实测':''}</div></div>
+            <div className="acts">
+              {sel.modes.length>0 && <button onClick={()=>go({view:'twin',rest:['mode',sel.modes[0].id]})}>3D 定位</button>}
+              <button className="primary" onClick={()=>{ set({risk:sel.id}); go({view:'stage',stage:'design',rest:['plan',sel.id]}); }}>去设计 →</button>
+            </div>
+          </div>
+          <p>{spec.fault}。冗余失效预计每年 <b>{sel.perYear.toFixed(3)} 次</b>，每次影响{sel.blast}，折合任务损失 <b>{hours(sel.hours)} 小时 / 年</b>。</p>
+          <h4>保护机制</h4>
+          <div className="st-tags">{sel.mechs.map(m=><button className="go" key={m.id} onClick={()=>go({view:'stage',stage:'design',rest:['mech',m.id]})}>{m.name} · {m.id}</button>)}{!sel.mechs.length && '暂无对应机制'}</div>
+          <h4>设计措施 · 基线</h4>
+          {sel.measures.map(m=><p key={m.id}>{m.name} · {m.effect} <span className="st-tag">{m.enabled?'默认启用':'可增选'}</span></p>)}
+          {!sel.measures.length && '暂无对应措施，可在设计自检中反馈。'}
+          <h4>故障评测</h4>
+          <div className="st-tags">
+            {[...sel.modes,...sel.presets.map(p=>({id:'preset:'+p.id,name:p.title}))].map(m=>
+              <button key={m.id} className="go" title={m.id} onClick={()=>go({view:'stage',stage:'verify',rest:['cases',sel.id+'|'+m.id]})}>{m.name} ↗</button>)}
+          </div>
+          {!sel.drive && <div className="st-verdict wait">尚无对应的事件仿真模型。当前年损失来自可用度估算，需补充用例后验证。</div>}
+          <h4>现场数据试算</h4>
+          <div className="st-row"><label>单台平均故障间隔（年）
+            <input type="number" value={trial} placeholder={String(+spec.mtbfYears.toFixed(3))} min=".01" max="1000000" step="any" onChange={e=>change(e.target.value)}/>
+          </label><button onClick={()=>change('')}>还原</button></div>
+          <p className="st-hint">{spec.rateNote} · 仅试算，不写入基线。</p>
+          {trial && (estimate ? <div className={'st-verdict '+(estimate.hoursPerYear<=targetHours?'ok':'no')}>
+            本项 {hours(sel.hours)} → {hours(estimate.rows.find(r=>r.id===sel.id)!.hoursPerYear)} 小时 / 年，设施合计 {hours(estimate.hoursPerYear)} 小时 / 年，{estimate.hoursPerYear<=targetHours?'达标':'未达标'}。
+          </div> : <p role="alert">请输入 0.01 至 1,000,000 年。</p>)}
+          <button className="go" onClick={()=>go({view:'stage',stage:'analyze',rest:['all','src']})}>{catalogLabel || '数据来源与假设'} ↗</button>
+        </section>}
+      </div>
     </div>
-  );
+  </div>;
 }
