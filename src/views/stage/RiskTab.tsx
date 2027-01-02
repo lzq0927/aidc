@@ -4,6 +4,7 @@ import { risks } from '../../platform/risks.ts';
 import { go } from '../../platform/route.ts';
 import { set, useDesign } from '../../platform/design.ts';
 import { facilityLoss, facilityOf } from '../../remap/aidc-scenario.ts';
+import { ImpactBrief, ImpactStrip } from './ImpactTab.tsx';
 import { catalogLabel } from '../../data/catalog.ts';
 
 const hours = (v: number) => v > 0 && v < .001 ? '<0.001' : v.toFixed(3);
@@ -33,13 +34,14 @@ export function RiskTab() {
         <div className="st-kpi"><span>前三项损失占比</span><b>{(rs.slice(0,3).reduce((s,r)=>s+r.share,0)*100).toFixed(1)}%</b><em>按年损失降序排列</em></div>
         <div className="st-kpi"><span>可仿真风险</span><b>{rs.filter(r=>r.drive).length}<small> / {rs.length} 项</small></b><em>供电与制冷 · 不含计算侧</em></div>
       </div>
+      <ImpactStrip/>
       <div className="st-split">
         <div className="st-panel risk-list">
           <div className="risk-search">
             <input type="search" placeholder="搜索风险、故障码或机制" aria-label="搜索风险" value={search} onChange={e=>filter(e.target.value)} />
             <button className={gap?'on':''} aria-pressed={gap} onClick={()=>onlyGap(!gap)}>仅缺口</button>
           </div>
-          {shown.map(r=><button key={r.id} className={'st-pick'+(r===sel?' on':'')} onClick={()=>set({risk:r.id})}>
+          {shown.map(r=><button key={r.id} data-risk={r.id} className={'st-pick'+(r===sel?' on':'')} onClick={()=>set({risk:r.id})}>
             <span className="r1"><b>{r.name}</b><span className="num">{hours(r.hours)} h</span></span>
             <span className="r2">{r.groupName} · {(r.share*100).toFixed(1)}% {!r.drive && ' · 待建模'}</span>
             <span className="bar"><i style={{width:100*r.hours/(rs[0].hours||1)+'%'}}/></span>
@@ -55,6 +57,7 @@ export function RiskTab() {
             </div>
           </div>
           <p>{spec.fault}。冗余失效预计每年 <b>{sel.perYear.toFixed(3)} 次</b>，每次影响{sel.blast}，折合任务损失 <b>{hours(sel.hours)} 小时 / 年</b>。</p>
+          <ImpactBrief id={sel.id} gen={gen} stage="analyze"/>
           <h4>保护机制</h4>
           <div className="st-tags">{sel.mechs.map(m=><button className="go" key={m.id} onClick={()=>go({view:'stage',stage:'design',rest:['mech',m.id]})}>{m.name} · {m.id}</button>)}{!sel.mechs.length && '暂无对应机制'}</div>
           <h4>设计措施 · 基线</h4>

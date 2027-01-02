@@ -62,6 +62,7 @@ function renderCrumbs() {
   if (v.zone !== 'park') items.push(['1 号组团', () => twin.overview()]);
   if (idx >= 1) items.push([WINGS.find((b) => b.id === v.bld).name, () => twin.building(v.bld)]);
   if (idx >= 2) items.push([zoneName(v.pod), () => twin.focusPod(v.pod)]);
+  if (v.floor != null) items.push([floorNames[v.floor], () => twin.focusFloor(v.pod,v.floor)]);
   if (idx >= 3 && v.sn) items.push([`超节点 ${v.sn}`, () => twin.focusSn(v.sn)]);
   if (idx >= 4) items.push([sim.comps[v.rack].short, () => twin.enter(v.rack)]);
   if (idx >= 4 && v.node != null) items.push([`节点 ${v.node + 1}`, () => twin.openNpu(null)]);
@@ -81,7 +82,7 @@ function renderCrumbs() {
     ['1 号楼', 'building', '1'], [zoneName(firstPod), 'pod', firstPod],
     ['超节点 ' + v.pod + '-1', 'sn', v.pod + '-1'],
   ][idx];
-  if (next) {
+  if (next && (v.floor == null || v.floor === 1)) {
     const b = el('button', 'drill', '进入' + next[0] + ' ↘');
     b.onclick = () => locateTwin(next.slice(1));
     box.appendChild(b);
@@ -207,11 +208,40 @@ addEventListener('pointerdown', (e) => { if (!e.target.closest('.pop') && !e.tar
 const onView = (v) => {
   view = { ...v };
   if (v.pod) setPod(v.pod);
+  syncFloors();
   renderCrumbs(); updateScale(); if (libTab === 'fault') renderCtx();
 };
 // 用户自己动了镜头：不再自动跟随
 const userMoved = () => { follow = false; };
 
+const floorNames = ['1F · 制冷', '2F · 算力', '3F · 供电', '屋面 · 散热与储能'];
+const floorNav = $('#floor-nav'), podPick = $('#floor-pod'), snPick = $('#floor-sn');
+for (const p of PODS) podPick.add(new Option(zoneName(p),p));
+function syncFloors() {
+  const p = view.pod ?? curPod;
+  podPick.value = p;
+  snPick.replaceChildren(new Option('直达机柜区…',''));
+  for (const sn of sim.pods[p].sns) snPick.add(new Option(sn.id,sn.id));
+  snPick.value = view.sn ?? '';
+  for (const b of $('#floor-list').children) b.setAttribute('aria-pressed', String(+b.dataset.f === (view.floor ?? -1)));
+  floorNav.querySelector('summary').textContent = view.floor == null ? '楼层' : floorNames[view.floor].split(' · ')[0];
+}
+function jumpFloor(f) {
+  userMoved(); twin.select(null);
+  if (f < 0) twin.focusPod(podPick.value); else twin.focusFloor(podPick.value,f);
+}
+for (const f of [3,2,1,0,-1]) {
+  const b = el('button','',floorNames[f] ?? '全部楼层');
+  b.dataset.f = f;
+  b.onclick = () => {jumpFloor(f);floorNav.open = false;};
+  $('#floor-list').append(b);
+}
+podPick.onchange = () => jumpFloor(view.floor ?? -1);
+snPick.onchange = () => {
+  if (!snPick.value) return;
+  userMoved(); twin.select(null); twin.focusSn(snPick.value); floorNav.open=false;
+};
+addEventListener('pointerdown',e=>{if (!floorNav.contains(e.target)) floorNav.open=false;});
 $('#btn-top').onclick = () => { userMoved(); twin.setTop(!twin.top); };
 const onTop = (on) => $('#btn-top').classList.toggle('on', on);
 // Atlas 950 超节点详图
@@ -245,7 +275,10 @@ sn950.plant = {
   locate: (comp, pod, sys) => { if (!ensureTwin()) return;
     sn950.close(); userMoved();
     const chip = [...$('#layers').children].find((b) => b.textContent === (sys === 'power' ? '供电' : '冷却')); if (chip && !chip.classList.contains('on')) chip.click();
-    if (comp && twin.vis[comp]) { twin.select(comp); twin.focus(comp, true); } else { twin.select(null); twin.focusPod(pod); }
+    if (comp && twin.vis[comp]) { twin.select(comp); twin.focus(comp, true); } else if (comp && sim.comps[comp]) {
+      twin.select(comp); twin.focus(comp,true);
+      toast('此设备没有独立外形，已打开设备详情并定位至所属区域。');
+    } else { twin.select(null); twin.focusPod(pod); }
   },
 };
 sn950.arch = (lv) => { if (!ensureTwin()) return; sn950.close(); userMoved(); ({ park: () => twin.park(), group: () => twin.overview(), building: () => twin.building('1'), pod: () => twin.focusPod('1'), sn: () => twin.focusSn('1-1') })[lv](); };
@@ -303,6 +336,7 @@ addEventListener('keydown', (e) => {
 
   if (curView !== 'twin') return;                                                 // 快捷键只在 3D 里生效
   const typing = e.target.closest?.('input, select, textarea');
+  if (e.key === 'Escape' && floorNav.open) {floorNav.open=false;return;}
   if (e.key === 'Escape') { userMoved(); closePop(); twin.up(); }
   else if ((e.key === 't' || e.key === 'T') && !e.ctrlKey && !e.metaKey && !typing) { userMoved(); twin.setTop(!twin.top); }
   else if ((e.key === 'l' || e.key === 'L') && !e.ctrlKey && !e.metaKey && !typing) { labels.on = !labels.on; applyLabels(); }
@@ -730,6 +764,7 @@ function updateStory() {
 // ---------- 选中对象（设备 / 机柜内单元 / 业务）----------
 const onSelect = (id) => {
   selected = id;
+  $('#twin-ui').dataset.selected = id || '';
   const p = id && sim.podOf(id);
   if (p) setPod(p);
   renderInspector(true);
@@ -808,7 +843,7 @@ function renderInspector(rebuild) {
     btn('定位', '', () => { userMoved(); twin.focus(selected, true); });
     // 设施设备和机柜：跳到 2D 系统图上的同一台设备，看它的上下游
     if (d.layer === 'cooling' || isRack || d.type === 'ic') btn('冷却系统图', '', () => openPlant('cooling', selected));
-    if (d.layer === 'power' || isRack || d.type === 'ic') btn('供电单线图', '', () => openPlant('power', selected));
+    if (d.layer === 'power' || isRack || d.type === 'ic') btn(GEN==='gen2'?'供电依赖图':'供电单线图', '', () => openPlant('power', selected));
   }
 }
 

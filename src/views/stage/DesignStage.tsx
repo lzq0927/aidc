@@ -1,6 +1,9 @@
 // 02 可靠性设计：针对分析排出来的 top 风险选措施和机制，实时算收益，自检有没有问题。
 import { useEffect, useMemo } from 'react';
 import { facilityMeasures, type GenId } from '../../remap/aidc-scenario.ts';
+import { ImpactBrief } from './ImpactTab.tsx';
+import { useRecovery } from './recovery.ts';
+import { impacts } from '../../platform/impact.ts';
 import { risks, type Risk } from '../../platform/risks.ts';
 import { DEFAULT_TARGET_AVAIL, benefit, hoursOfAvail, resetMeasures, set, toggleMechanism, toggleMeasure, useDesign } from '../../platform/design.ts';
 import { add } from '../../platform/feedback.ts';
@@ -92,7 +95,7 @@ function Plan({ gen, param }: { gen: GenId; param?: string }) {
         <div className="st-panel">
           <div className="st-list-h">分析交来的 TOP 风险<span>按现在的方案 · 小时 / 年</span></div>
           {top.map((r) => (
-            <button key={r.id} className={'st-pick' + (sel?.id === r.id ? ' on' : '')} onClick={() => setSub('plan', r.id)}>
+            <button key={r.id} data-risk={r.id} className={'st-pick' + (sel?.id === r.id ? ' on' : '')} onClick={() => setSub('plan', r.id)}>
               <span className="r1"><b>{r.name}</b><span className="num">{h3(nowOf(r))}</span></span>
               <span className="r2">{r.groupName} · 措施 {r.measures.filter((m) => d.measures.includes(m.id)).length}/{r.measures.length} · 机制 {r.mechs.length}{r.modes.length === 0 ? ' · 仿真里没有这条故障' : ''}</span>
               <span className="bar"><i style={{ width: `${(nowOf(r) / maxH) * 100}%` }} /></span>
@@ -113,6 +116,7 @@ function Plan({ gen, param }: { gen: GenId; param?: string }) {
               </div>
             </div>
 
+            <ImpactBrief id={sel.id} gen={gen} stage="design"/>
             <h4>可选的措施</h4>
             {sel.measures.length === 0 ? <p className="st-hint">措施库里没有针对这一项的条目，它现在只靠本来的冗余接住。自检页会把这一点列出来。</p>
               : sel.measures.map((m) => {
@@ -169,7 +173,7 @@ function Mechs({ gen, param }: { gen: GenId; param?: string }) {
                       <td><b>{m.name}</b><div className="st-hint" style={{ margin: '2px 0 0' }}>{m.id} · {m.toggle ? '可开关' : '固有'}</div></td>
                       <td style={{ color: 'var(--ink-2)' }}>{m.desc.length > 96 ? <span title={m.desc}>{m.desc.slice(0, 96)}…</span> : m.desc}</td>
                       <td className="num">{m.p != null ? `${m.cls === 'detect' ? '检出' : '成功'} ${(m.p * 100).toFixed(m.p > 0.995 ? 2 : 0)}%` : '—'}{m.real != null && <div className="st-hint" style={{ margin: 0 }}>{fmtReal(m.real)}</div>}{m.src && <div className="st-hint st-src" title={m.src}>出处 ⓘ</div>}</td>
-                      <td>{cv.length ? <div className="st-tags">{cv.map((r) => <button key={r.id} className="st-tag" onClick={() => setSub('plan', r.id)} title="在方案页里看这条风险">{r.name}</button>)}</div> : <span className="st-hint">不在 top 风险的对应表里</span>}</td>
+                      <td>{cv.length ? <div className="st-tags">{cv.map((r) => <button key={r.id} data-risk={r.id} className="st-tag" onClick={() => setSub('plan', r.id)} title="在方案页里看这条风险">{r.name}</button>)}</div> : <span className="st-hint">不在 top 风险的对应表里</span>}</td>
                       <td>{first && m.toggle && <button className="go" title="到可靠性评测：开着跑一遍、关掉跑一遍" onClick={() => go({ view: 'stage', stage: 'verify', rest: ['cases', m.id] })}>评测</button>}</td>
                     </tr>
                   );
@@ -192,6 +196,15 @@ function Checks({ gen }: { gen: GenId }) {
   if (d.mechOff.length) {
     const detail = '方案已关闭 ' + d.mechOff.join('、') + '，请核对设施模型中的冗余假设，并对关联故障重新评测。';
     cs.push({ id: 'disabled', text: detail, bad: true, fb: { kind: 'defect', to: 'analyze', title: '保护机制关闭，需复核冗余假设', detail } });
+  }
+  const items = impacts(gen,useRecovery(gen),d.measures);
+  for (const [key, problems] of [
+    ['单次恢复超出目标',items.filter(x=>x.late>0)],
+    ['缺少 Safety 复核依据',items.filter(x=>!x.input.evidence)],
+  ] as const) {
+    if (!problems.length) continue;
+    const text = key+' · '+problems.length+' 项。按损失卡时排序，优先核查 '+problems.slice(0,3).map(x=>x.spec.name).join('、')+'。单次目标含示例值，需现场确认。';
+    cs.push({ id:key, bad:true, text, fb:{kind:'defect',to:'analyze',title:key,detail:text+' 涉及 '+problems.map(x=>x.spec.id).join('、')} });
   }
   const bad = cs.filter((c) => c.bad).length;
   return (

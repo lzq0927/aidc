@@ -3,9 +3,11 @@
 // 图上的设备就是 3D 里的那一批，状态直接读正在运行的仿真：3D 里注入的故障这里立刻看得到，这里注入的 3D 里也一样。
 // 点任意设备：高亮它的水 / 电从哪里来、供给谁、回水走哪条路；"在 3D 里看"跳回 3D 定位到同一台设备。
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect, useMemo, useReducer, useRef } from 'react';
+import { Diagram } from './Diagram.tsx';
+import { NextPlant } from './NextPlant.tsx';
+import { useEffect, useState, useMemo, useReducer, useRef } from 'react';
 import { CAMPUS } from '../../model/campus.ts';
-import { FAN_WALLS, HM_SETS, TMU_PER_SN, coolingDiagram, genOf, mvGroupsOf, plantReadings, plantState, powerDiagram, trace, type Diagram, type Medium, type PEdge, type PNode, type SegState, type Sym } from '../../model/plant.ts';
+import { FAN_WALLS, HM_SETS, TMU_PER_SN, coolingDiagram, genOf, mvGroupsOf, plantReadings, plantState, powerDiagram, trace, type Diagram as PlantDiagram, type Medium, type PEdge, type PNode, type SegState, type Sym } from '../../model/plant.ts';
 import { exportSvg } from './TopologyTab.tsx';
 import { Cite } from './Cite.tsx';
 import { hooks, setState, useStore } from './store.ts';
@@ -85,7 +87,7 @@ function Node({ n, st, seg, sub, sel, dim, fill, split, onPick }: { n: PNode; st
     }
   })();
   const bare = ['header', 'bus', 'main', 'tie', 'cab', 'load', 'inst', 'tmu', 'ctl', 'cups', 'water', 'fw', 'box', 'fdr', 'snb'].includes(n.sym);
-  return <g className="pl-n" opacity={dim ? 0.22 : 1} onClick={(e) => { e.stopPropagation(); onPick(); }}>
+  return <g className="pl-n" role="button" tabIndex={0} aria-label={n.name} data-device={n.comp||n.id} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onPick();}}} opacity={dim ? 0.22 : 1} onClick={(e) => { e.stopPropagation(); onPick(); }}>
     <title>{`${n.tag ? `${n.tag} · ` : ''}${n.name}${n.comp ? `\n${ST_TEXT[st] ?? st}` : ''}${n.desc ? `\n${n.desc}` : ''}`}</title>
     {sel && <rect x={x - 5} y={y - 5} width={w + 10} height={h + 10} rx={6} fill="rgba(43,127,217,0.10)" stroke="#2b7fd9" strokeWidth={1.6} strokeDasharray="5 3" />}
     {(n.sym === 'header' || n.sym === 'bus' || n.sym === 'main' || n.sym === 'tie') && <rect x={x - 3} y={y - 5} width={w + 6} height={h + 10} fill="transparent" />}
@@ -143,7 +145,12 @@ const RANK = ['ok', 'standby', 'active', 'warn', 'off', 'fault'];
 /** 一组部件里最差的状态。“备用”不算异常（母联平时就是分开的）。 */
 const worst = (list: (string | undefined)[]) => list.reduce<string>((a, b) => (b && b !== 'standby' && RANK.indexOf(b) > RANK.indexOf(a) ? b : a), 'ok');
 
-export function PlantTab({ sys }: { sys: 'cooling' | 'power' }) {
+export function PlantTab({sys}:{sys:'cooling'|'power'}) {
+  return hooks.plant?.sim.gen==='gen2'? <NextPlant sys={sys}/> : <CurrentPlant sys={sys}/>;
+}
+
+function CurrentPlant({ sys }: { sys: 'cooling' | 'power' }) {
+  const [query,search]=useState('');
   const plant = useStore((s) => s.plant), H = hooks.plant, sim = H?.sim;
   const [, force] = useReducer((x: number) => x + 1, 0), svgRef = useRef<SVGSVGElement>(null);
   useEffect(() => { const t = setInterval(force, 300); return () => clearInterval(t); }, []);
@@ -151,7 +158,7 @@ export function PlantTab({ sys }: { sys: 'cooling' | 'power' }) {
   // 放大哪个超节点：选中的是某个超节点里的设备（例如从 3D 跳过来）就跟着它，否则用上次点的方块
   const selSn = plant.sel && sim?.comps[plant.sel]?.pod === pod ? String(sim.comps[plant.sel].sn ?? '').split('-')[1] : undefined;
   const focus = Math.min(Math.max(1, +(selSn ?? plant.focus ?? 1) || 1), CAMPUS.snPerPod);
-  const d: Diagram = useMemo(() => (sys === 'cooling' ? coolingDiagram(pod, focus) : powerDiagram(pod, focus)), [sys, pod, focus]);
+  const d: PlantDiagram = useMemo(() => (sys === 'cooling' ? coolingDiagram(pod, focus) : powerDiagram(pod, focus)), [sys, pod, focus]);
   const selNode = plant.sel ? d.byId[plant.sel] ?? d.nodes.find((n) => n.comp === plant.sel) ?? null : null;
   const tr = useMemo(() => (selNode ? trace(d, selNode.id) : null), [d, selNode?.id]);
   if (!H) return <div className="wb-page"><p className="hint">这一页要读正在运行的仿真，请从主界面打开工作台。</p></div>;
@@ -192,8 +199,8 @@ export function PlantTab({ sys }: { sys: 'cooling' | 'power' }) {
   };
   const selComp = selNode && comp(selNode), desc = selComp ? H.describe(selNode!.comp!) : null, faulty = !!selComp && H.hasFault(selNode!.comp!);
   const selRack = selComp?.type === 'rack' ? selComp : null;
-  const g2 = sim.gen === 'gen2', mvLive = !!(P.mvLive ?? C.mv.live), mvSrc = P.mvSrc ?? C.mv.source, cups = C[`cups_${pod}`], coolSoc = typeof cups?.soc === 'number' ? cups.soc : typeof sim.coolSoc === 'number' ? sim.coolSoc : 1;
-  const coolUps = g2 ? '下一代没有' : cups?.fault ? '故障' : mvLive ? '市电 / 柴发供电' : coolSoc > 0 ? `电池放电 ${pct(coolSoc)}` : '电池放空';
+  const mvLive = !!(P.mvLive ?? C.mv.live), mvSrc = P.mvSrc ?? C.mv.source, cups = C[`cups_${pod}`], coolSoc = typeof cups?.soc === 'number' ? cups.soc : typeof sim.coolSoc === 'number' ? sim.coolSoc : 1;
+  const coolUps = cups?.fault ? '故障' : mvLive ? '市电 / 柴发供电' : coolSoc > 0 ? `电池放电 ${pct(coolSoc)}` : '电池放空';
   const hm = P.chillers.slice(0, HM_SETS), nCT = P.towers.length, nSN = P.sns.length;
   const cnt = (list: any[], m: string) => list.filter((x) => x.mode === m).length;
   const srcs = tr?.sources.map((id) => d.byId[id].tag || d.byId[id].name) ?? [], loads = tr?.loads ?? [];
@@ -230,6 +237,10 @@ export function PlantTab({ sys }: { sys: 'cooling' | 'power' }) {
       <div className="tr-btns"><button onClick={() => H.locate(null, pod, sys)}>在 3D 里看这个{ZL}</button></div>
       <p className="hint">图分两级：上面是这个{ZP}的总图，从源头画到每个超节点的一个方块（{nSN} 个）；下面是选中超节点的放大图，画到 20 台机柜。点方块换放大的超节点。</p>
 
+      <h4>查找与定位</h4>
+      <input className="pl-search" type="search" placeholder="设备名、图号或组件 ID" aria-label="查找设备" value={query} onChange={e=>search(e.target.value)}/>
+      {query.trim() && <div className="pl-match">{d.nodes.filter(n=>[n.name,n.tag,n.comp,n.id].join(' ').toLowerCase().includes(query.trim().toLowerCase())).map(n=>
+        <button key={n.id} onClick={()=>{pick(n.id);search('');svgRef.current?.querySelector('[data-device="'+CSS.escape(n.comp||n.id)+'"]')?.scrollIntoView({block:'center',inline:'center'})}}>{n.tag||n.comp||n.id} · {n.name}</button>)}</div>}
       <h4>选中的设备</h4>
       {selNode ? <>
         <p className="pl-sel"><b>{selNode.tag ? `${selNode.tag} · ` : ''}{selNode.name}</b>{(selNode.comp || selNode.sym === 'snb') && <i className="pill" data-st={status(selNode)}>{pending(selNode) ? '仿真里还没有' : ST_TEXT[status(selNode)] ?? status(selNode)}</i>}</p>
@@ -296,13 +307,14 @@ export function PlantTab({ sys }: { sys: 'cooling' | 'power' }) {
           <div><b>中压电源</b><em style={{ color: mvLive ? undefined : '#c0392b' }}>{({ utility: '市电', gen: '柴发', bess: '园区储能', none: '无' } as any)[mvSrc] ?? mvSrc}</em><span>{mvLive ? '母线带电' : '母线失电'} · 带这个{ZP}的柴发 G{gi}：{gen ? MODE[gen.mode] ?? gen.mode : '—'}</span></div>
           <div><b>{ZR}功率</b><em>{mw(P.power)}</em><span>{nSN} 个超节点：双路 {feedsCount[0]} · 单路 {feedsCount[1]} · 失电 {feedsCount[2]}{P.capFreq < 0.999 ? ` · 功率封顶 ${pct(P.capFreq)}` : ''}</span></div>
           <div><b>单侧 UPS 容量<Cite level="drawing" text="华为公开图纸（强电册）：每个供电单元 A、B 两侧各 5 台 600kVA UPS 并联、2 台 3150kVA 变压器。kVA 按 kW 算、5 台全用是假设。" /></b><em>{mw(UPS_KW)}</em><span>{CAMPUS.pod.upsPerSide} × 600kVA（kVA 按 kW 算，假设）· 超节点峰值约 {mw((CAMPUS.cabsPerSn * CAMPUS.cabPeakKw + CAMPUS.icabsPerSn * CAMPUS.icabKw))}，单侧带得动</span></div>
-          <div><b>冷源 UPS<Cite level="assumed" text="图纸上冷却塔、水泵、TMU 接在 UPS 输出上；冷源 UPS 的容量、位置和电池时间（10 分钟）图纸上没有，是假设，和事件仿真一致。" /></b><em style={{ color: g2 || (mvLive && !cups?.fault) ? undefined : coolSoc > 0 && !cups?.fault ? '#d98613' : '#c0392b' }}>{coolUps}</em><span>冷却塔、水泵、TMU 由它供电；电池约 10 分钟（假设）</span></div>
+          <div><b>冷源 UPS<Cite level="assumed" text="图纸上冷却塔、水泵、TMU 接在 UPS 输出上；冷源 UPS 的容量、位置和电池时间（10 分钟）图纸上没有，是假设，和事件仿真一致。" /></b><em style={{ color: (mvLive && !cups?.fault) ? undefined : coolSoc > 0 && !cups?.fault ? '#d98613' : '#c0392b' }}>{coolUps}</em><span>冷却塔、水泵、TMU 由它供电；电池约 10 分钟（假设）</span></div>
           {(() => { const up: any[] = fsn.upss ?? []; return <div><b>超节点 {fid} 供电单元（放大的这个）</b>
             <em className="sm" style={{ color: up.every((u) => u.mode === 'online') ? undefined : up.some((u) => u.feedOK) ? '#d98613' : '#c0392b' }}>{up.map((u) => `${u.side} ${MODE[u.mode] ?? u.mode}`).join(' · ')}</em>
             <span>{up.map((u) => `${u.side} ${mw(u.load)}（${pct(u.load / UPS_KW)}）· 电池 ${pct(u.soc)}`).join('；')}</span></div>; })()}
         </>}
       </div>
-      <div className="pl-bar"><span className="hint">{g2 ? '仿真现在跑的是下一代设施；这张图只画了当前一代的结构，状态仅供参考。' : cool ? `上半张：屋面冷却塔 → 1F 水力模块（冷却泵、板换、冷冻泵）→ 分 / 集水器 → 每个超节点的 TMU 组（方块）。下半张：选中超节点的 4 台 TMU → 2F 两排机柜。没有冷机和蓄冷罐。` : `上半张：市电和柴发 → 这个${ZP}的中压组 → 每个超节点的供电单元（方块）。下半张：选中超节点的变压器、UPS、电池柜、母线槽 → 两排机柜。`}</span><span className="grow" /><button onClick={() => svgRef.current && exportSvg(svgRef.current, `aidc-${cool ? 'cooling-pid' : 'power-sld'}-${CAMPUS.layout}-${pod}-${focus}.svg`)}>导出 SVG</button></div>
+      <div className="pl-bar"><span className="hint">{cool ? `上半张：屋面冷却塔 → 1F 水力模块（冷却泵、板换、冷冻泵）→ 分 / 集水器 → 每个超节点的 TMU 组（方块）。下半张：选中超节点的 4 台 TMU → 2F 两排机柜。没有冷机和蓄冷罐。` : `上半张：市电和柴发 → 这个${ZP}的中压组 → 每个超节点的供电单元（方块）。下半张：选中超节点的变压器、UPS、电池柜、母线槽 → 两排机柜。`}</span><span className="grow" /><button onClick={() => svgRef.current && exportSvg(svgRef.current, `aidc-${cool ? 'cooling-pid' : 'power-sld'}-${CAMPUS.layout}-${pod}-${focus}.svg`)}>导出 SVG</button></div>
+      <Diagram title={(cool?'制冷系统':'供电单线')+' · 超节点 '+fid}>
       <svg ref={svgRef} viewBox={`0 0 ${d.W} ${d.H}`} className="wb-chart pl-svg" role="img" aria-label={cool ? '冷却系统流程图' : '供电单线图'} onClick={() => pick(null)}>
         {/* 放大图的外框，和它对着总图里哪个方块 */}
         <path d={`M${fb.x} ${fb.y + fb.h}L${zm.x} ${zm.y}L${zm.x + zm.w} ${zm.y}L${fb.x + fb.w} ${fb.y + fb.h}Z`} fill="#eef4fb" />
@@ -339,7 +351,7 @@ export function PlantTab({ sys }: { sys: 'cooling' | 'power' }) {
           <text x={12} y={18} className="pl-t">这一刻的状态</text>
           {insetLines.map((t, i) => <text key={i} x={12} y={36 + i * 15} className="pl-s" style={{ whiteSpace: 'pre' }}>{t}</text>)}
         </g>
-      </svg>
+      </svg></Diagram>
     </main>
   </div>;
 }

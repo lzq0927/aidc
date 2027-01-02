@@ -20,7 +20,7 @@ function Portal({ onTwin, onStage }: { onTwin: () => void; onStage: (s: StageId,
   const feedback = useFeedback();
   const [links, showLinks] = useState(false);
   const next = genNow()==='gen2';
-  const pages = next ? ['g2cfm','net','g2pfm','g2arch'] : ['cool','net','power','arch'];
+  const pages = ['cool','net','power',next?'g2arch':'arch'];
   return <main className="pt">
     <section className="pt-main">
       <div className="pt-hero">

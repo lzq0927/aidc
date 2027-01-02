@@ -7,6 +7,8 @@ import * as R from '../../remap/index';
 import { CAMPUS } from '../../model/campus.ts';
 import { aidcScenario, facilityOf, facilityGroupsOf, facilityLoss, facilityMeasures, provenanceOf, GEN2_RISKS, LOGISTICS_HOURS, presetOf, eqHours, layerOfGroup, type GenId, type FacilitySpec } from '../../remap/aidc-scenario';
 import { citeOf, recoveryOf } from '../../data/field-data.ts';
+import { genNow } from '../shell/scene-switch.ts';
+import { ImpactStrip } from '../stage/ImpactTab.tsx';
 import { Cite } from './Cite.tsx';
 
 type Scope = 'compute' | 'aidc';
@@ -119,6 +121,7 @@ export function RelTab({ scope, view = 'steps', gen: fixedGen = 'gen1', groups }
 
   return <div className="wb-page ar rl">
     <h2>{view === 'facility' ? (groups!.includes('fac-cooling') ? '制冷的可靠性' : '供电的可靠性（外电、后备电源、供电单元）') : view === 'gens' ? '两代对比与下一代风险' : scope === 'aidc' ? `整座 AIDC 的可靠性${gen === 'gen2' ? '（下一代）' : ''}：从园区往里一层层拆` : '计算侧可靠性（ReMAP 组网口径）'}</h2>
+    {scope==='aidc' && gen===genNow() && view!=='gens' && <ImpactStrip groups={groups}/>}
     <p className="wb-note">{scope === 'aidc'
       ? '计算侧用 ReMAP 的组网口径；设施侧按本项目的园区模型分四层补上。设施侧的故障率、修复时间、按需动作的失败概率取设施可靠性数据表：一部分有公开出处（美军 PREP 数据库、美国核电站的统计），一部分由公开数据换算，查不到的是假设，每个数旁边的角标写了来历。公开数据不是数据中心专有的，也不是芜湖现场的数，没有现场实测。'
       : '计算核心、故障库、措施库从 ReMAP（lzq0927/remap，main 分支）原样迁入，这里换成本项目的呈现方式。业界组网只换结构，故障率用同一套，不是各家实测值；标了“反推”“假设”的输入见每项的说明。'}</p>

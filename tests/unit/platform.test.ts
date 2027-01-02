@@ -147,7 +147,7 @@ describe('设计环的收益计算', () => {
 });
 
 describe('评测的严重度比较', () => {
-  const R = (o: Partial<Run>): Run => ({ state: 'contained', steps: [], start: 0, target: '', sns: 0, minSla: 1, lost: 0, degr: 0, protectAt: null, impacted: false, settleSec: 10, mech: {}, ...o });
+  const R = (o: Partial<Run>): Run => ({ exposure:{peakC:null,maxUnpowered:0,maxThermalOff:0,hotSeconds:0,unpoweredSeconds:0,firstTrip:null}, state: 'contained', steps: [], start: 0, target: '', sns: 0, minSla: 1, lost: 0, degr: 0, protectAt: null, impacted: false, settleSec: 10, mech: {}, ...o });
   it('没走出来的比走出来的严重', () => {
     expect(worse(R({ state: 'ongoing' }), R({ state: 'contained' }))).toBe(true);
     expect(worse(R({ state: 'contained' }), R({ state: 'recovered' }))).toBe(true);

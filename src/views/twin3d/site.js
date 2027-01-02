@@ -182,7 +182,7 @@ export const siteMethods = {
     this.buildPark(S);
   },
 
-  // ---------- GW 级园区：1 号组团之外的 7 个组团和三座 220kV 变电站 ----------
+  // ---------- GW 级园区：1 号组团之外的组团和三座 220kV 变电站 ----------
   // 这些组团和 1 号组团同构，只画外观（楼体、屋面设备、能源中轴），不逐柜建模，也不参与事件仿真；规模和位置取自 model/campus.ts
   buildPark(S) {
     const m = this.m, sm = (this.farShell = this.shellMats());
@@ -260,6 +260,36 @@ export const siteMethods = {
       this.groupTags.push(this.tag(this.croot.g, 'bld-tag grp-tag', `<b>2 号楼</b><span>${num(L.building.cards)} 卡 · 只画外观</span>`, DC_X[1], 44, 0));
     }
     const south = (g) => g < CAMPUS.cols, north = (g) => g >= CAMPUS.groups - CAMPUS.cols;
+    // 场坪与道路按组团的实际中心布置，近、远景共享同一组几何和材质。
+    // 机房楼周围的检修带、车行标识、绿化仅是外观示意。
+    for (let g = 0; g < CAMPUS.groups; g++) {
+      const { x, z } = groupOrigin(g);
+      for (const dx of CAMPUS.dcX) {
+        const bx = x + dx, depth = WUHU ? 136 : 139;
+        box(m.concrete, 140, 0.085, depth, bx, 0, z);
+        box(m.slabEdge, 136, 0.11, depth - 2, bx, 0, z);
+        for (const side of [-1, 1]) {
+          box(m.line, 136, 0.018, 0.18, bx, 0.085, z + side * (depth / 2 - 0.38));
+          for (const d of [-61, -32, 0, 32, 61]) {
+            box(m.trench, 0.35, 0.04, 3.8, bx + side * 68.8, 0.085, z + d);
+          }
+        }
+      }
+      // 在两楼之间留出贯通的车道，交叉口设停让线。
+      box(m.asphalt, 9, 0.07, 168, x + 80, 0, z);
+      for (let d = -72; d <= 72; d += 9) box(m.line, 0.19, 0.02, 3, x + 80, 0.07, z + d);
+      for (const side of [-1, 1]) {
+        box(m.line, 0.14, 0.02, 159, x + 80 + side * 4, 0.07, z);
+        box(m.line, 3.5, 0.02, 0.36, x + 80 + side * 2, 0.07, z + side * 78);
+        if (!g) continue;
+        for (let d = -138, n=0; d <= 225; d += 14, n++) {
+          if (Math.abs(d - 80) < 8) continue;
+          const h = 3.2 + ((g * 11 + n * 3) % 7) / 5;
+          cyl(m.trunk, 0.2, 1.6, x + d, 0, z + side * 73.5, { seg: 6 });
+          cyl(n%3 ? m.tree : m.tree2, 1.75, h, x + d, 1.35, z + side * 73.5, { seg: 7, rt: 0.52 });
+        }
+      }
+    }
     for (let g = 1; g < CAMPUS.groups; g++) {
       const { x: gx, z: gz } = groupOrigin(g), cx = gx + CAMPUS.padCx;
       // 场坪：最南、最北一排多出一条放柴发楼
@@ -472,9 +502,45 @@ export const siteMethods = {
     this.flow(R, 'power', [[xb, 2.5, cz - 1.38, 2], [xb, 2.5, cz + 1.38, 2]], { color: C_FEED_B, spacing: 0.5, state: tie(tB, tA) });
   },
 
+  // 在机柜列头地面印出真实的仿真对象编号。两种布局共享一张图集，每层只增加一批。
+  aisleMark(parent, sn, x, z) {
+    if (!this.aisles) {
+      const ids = Object.keys(this.sim.sns), cols = 4, rows = Math.ceil(ids.length / cols);
+      const canvas = document.createElement('canvas');
+      canvas.width = cols * 256; canvas.height = rows * 64;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#2c465c'; ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.font = '600 37px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ids.forEach((id,i)=>{
+        const left = (i % cols) * 256, top = Math.floor(i / cols) * 64;
+        ctx.fillStyle = '#72cbee'; ctx.fillRect(left + 6,top + 6,8,52);
+        ctx.fillStyle = '#f2f9ff'; ctx.fillText('SN ' + id,left + 132,top + 33);
+      });
+      const map = new THREE.CanvasTexture(canvas);
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+      const mat = new THREE.MeshBasicMaterial({map, toneMapped:false});
+      mat.userData.noCast = true;
+      this.aisles = {ids, cols, rows, mat};
+    }
+    const {ids,cols,rows,mat} = this.aisles, k = ids.indexOf(sn.id);
+    const plane = new THREE.PlaneGeometry(1.72,0.43), uv = plane.getAttribute('uv');
+    for (let i=0; i<uv.count; i++) {
+      uv.setXY(i, (k%cols + 0.01 + uv.getX(i)*0.98)/cols,
+        1-(Math.floor(k/cols)+0.02+(1-uv.getY(i))*0.96)/rows);
+    }
+    _m.makeRotationX(-Math.PI/2).setPosition(x,0.035,z+2.83);
+    this.add(parent, mat, plane);
+    for (const side of [-1,1]) {
+      this.box(parent,this.m.slabEdge,2.44,0.018,0.055,x+side*2.22,0.008,z+2.83);
+      this.box(parent,this.m.slabEdge,0.055,0.018,0.30,x+side*3.41,0.008,z+2.7);
+    }
+  },
+
   // 2F 一个超节点 = 16 计算柜 + 4 互联柜（4:1），两排面对面，互联柜居中。X, cz = 超节点中心
   snRacks(R, p, sn, X, cz) {
     const m = this.m, nk = this.node(R, 1, 'compute'), nb = this.node(R, 1, 'business');
+    this.aisleMark(nk, sn, X, cz);
     this.box(nk, m.plinth, 6.9, 0.07, 4.4, X, 0, cz);
     for (const dz of [-2.6, 0, 2.6]) this.box(nk, m.lamp, 6.4, 0.03, 0.1, X, 4.9, cz + dz);   // 通道和两侧上方的灯带
     let ri = 0, ii = 0;
@@ -528,6 +594,7 @@ export const siteMethods = {
   buildPod(p, R) {
     const sim = this.sim, c = sim.comps, m = this.m, pod = sim.pods[p], px = podLX(p), g2 = sim.gen === 'gen2';
     const st = (f) => this.node(R, f, 'struct');
+    const frame = (f) => this.frame(R, f);
     const L = (pts) => pts.map(([x, y, z, f]) => [x + px, y, z, f]);
     const W = PITCH - 0.6, D = HALF_D * 2;
 
@@ -537,10 +604,10 @@ export const siteMethods = {
       else this.box(st(f), f === 3 ? m.roof : f === 1 ? m.itFloor : m.slab, W, 0.4, D, px, -0.4, 0);
       this.box(st(f), m.slabEdge, W, f ? 0.4 : 0.08, 0.1, px, f ? -0.4 : 0, HALF_D - 0.04);
       if (f < 3) {
-        for (const sx of [-1, 1]) for (const z of [-11.5, 0, 11.5]) { this.box(st(f), m.steel, 0.45, 6.6, 0.45, px + sx * 14.3, 0, z); this.box(st(f), m.dark, 0.7, 0.04, 0.7, px + sx * 14.3, 0, z); }
+        for (const sx of [-1, 1]) for (const z of [-11.5, 0, 11.5]) { this.box(frame(f), m.steel, 0.45, 6.6, 0.45, px + sx * 14.3, 0, z); this.box(frame(f), m.dark, 0.7, 0.04, 0.7, px + sx * 14.3, 0, z); }
         // 楼板下的钢梁：主梁沿进深，次梁沿开间
-        for (const sx of [-1, 1]) this.box(st(f), m.steel, 0.3, 0.5, D - 0.4, px + sx * 14.3, 6.1, 0);
-        for (const z of [-11.5, -5.75, 0, 5.75, 11.5]) this.box(st(f), m.steel, W - 0.6, 0.36, 0.22, px, 6.24, z);
+        for (const sx of [-1, 1]) this.box(frame(f), m.steel, 0.3, 0.5, D - 0.4, px + sx * 14.3, 6.1, 0);
+        for (const z of [-11.5, -5.75, 0, 5.75, 11.5]) this.box(frame(f), m.steel, W - 0.6, 0.36, 0.22, px, 6.24, z);
         // 1F、3F 的吊装条形灯（2F 的灯带跟着机柜排布，在下面）
         if (f !== 1) for (const z of [-8.6, -2.9, 2.9, 8.6]) for (const x of [-9, -3, 3, 9]) { this.box(st(f), m.dark, 2.5, 0.06, 0.16, px + x, 5.78, z); this.box(st(f), m.lamp, 2.4, 0.025, 0.11, px + x, 5.755, z); }
       } else {
@@ -701,6 +768,7 @@ export const siteMethods = {
   buildQuad(p, R) {
     const sim = this.sim, c = sim.comps, m = this.m, pod = sim.pods[p], g2 = sim.gen === 'gen2', mx = R.mx, side = -mx, Z = zoneName(p);
     const st = (f) => this.node(R, f, 'struct');
+    const frame = (f) => this.frame(R, f);
     const L = (pts) => pts.map(([x, y, z, f]) => [mx * x, y, z, f]);   // 按未镜像的坐标写，这里统一镜像
     const W = PITCH - 0.6, D = HALF_D * 2, XO = -27.5;                   // XO：外侧那一条的中线
     const colX = [-31.7, -23, -12.2, -1.4, 9.4, 20.2, 31.4], colZ = [-13.5, -4.3, 4.3, 13.5];
@@ -711,9 +779,9 @@ export const siteMethods = {
       else this.box(st(f), f === 3 ? m.roof : f === 1 ? m.itFloor : m.slab, W, 0.4, D, 0, -0.4, 0);
       this.box(st(f), m.slabEdge, W, f ? 0.4 : 0.08, 0.1, 0, f ? -0.4 : 0, HALF_D - 0.04);
       if (f < 3) {
-        for (const x of colX) for (const z of colZ) this.box(st(f), m.steel, 0.4, 6.6, 0.4, mx * x, 0, z);
-        for (const x of colX) this.box(st(f), m.steel, 0.28, 0.45, D - 0.4, mx * x, 6.15, 0);
-        for (const z of colZ) this.box(st(f), m.steel, W - 0.6, 0.34, 0.22, 0, 6.26, z);
+        for (const x of colX) for (const z of colZ) this.box(frame(f), m.steel, 0.4, 6.6, 0.4, mx * x, 0, z);
+        for (const x of colX) this.box(frame(f), m.steel, 0.28, 0.45, D - 0.4, mx * x, 6.15, 0);
+        for (const z of colZ) this.box(frame(f), m.steel, W - 0.6, 0.34, 0.22, 0, 6.26, z);
         if (f !== 1) for (const z of Q.ROW_Z) for (let k = 0; k < 6; k++) { const x = mx * (-27.5 + k * 10.8 + (k ? -0.9 : 0)); this.box(st(f), m.dark, 2.5, 0.06, 0.16, x, 5.78, z + 4.0); this.box(st(f), m.lamp, 2.4, 0.025, 0.11, x, 5.755, z + 4.0); }
         // 外侧那一条和主区之间的隔墙线（地面标线，不砌墙，免得挡视线）
         this.box(st(f), m.line, 0.12, 0.02, D - 1, mx * -23, 0.06, 0);

@@ -3,6 +3,7 @@
 // 园区有两种布局（src/sim/layout.js）：wuhu = 华为公开图纸的象限，pod = 本项目原来的 POD。③ 楼、④ 分区剖面和容量表按布局画；页面上可以切换（切换要重新加载）。
 import { switchScene } from '../shell/scene-switch.ts';
 import { CAMPUS, LAYOUTS, campusOf, type Layout, HV_SITES, capacity, groupOrigin, levels, DC_SITES, GEN_SITES } from '../../model/campus.ts';
+import { Diagram } from './Diagram.tsx';
 import { exportSvg } from './TopologyTab.tsx';
 import { Cite } from './Cite.tsx';
 import { hooks, setState } from './store.ts';
@@ -108,7 +109,7 @@ export function ArchTab({ gen: fixed }: { gen?: 'gen1' | 'gen2' } = {}) {
     </aside>
     <main className="wb-main">
       <div className="pl-bar"><span className="hint">每一层左边的按钮跳到 3D 里对应的位置；{ZR}那一层可以跳到冷却系统图和供电单线图看每一根管线。</span><span className="grow" /><span className="hint">布局</span><span className="seg" title="芜湖图纸 = 华为公开图纸的分区（象限）；POD = 本项目原来的划分。切换后页面重新加载">{LAYOUTS.map((v) => <button key={v} className={c.layout === v ? 'on' : ''} onClick={() => v !== c.layout && switchLayout(v)}>{campusOf(v).layoutName}</button>)}</span><span className="seg" hidden={!!fixed}>{(['gen1', 'gen2'] as const).map((g) => <button key={g} className={gen === g ? 'on' : ''} onClick={() => setGen(g)}>{g === 'gen1' ? '当前一代' : '下一代'}</button>)}</span><button onClick={() => ref.current && exportSvg(ref.current, `aidc-architecture-${gen}.svg`)}>导出 SVG</button></div>
-      <svg ref={ref} viewBox={`0 0 ${W} 1800`} className="wb-chart ar-svg" role="img" aria-label="总体分层架构">
+      <Diagram title="分层架构 · 园区到算力卡"><svg ref={ref} viewBox={`0 0 ${W} 1800`} className="wb-chart ar-svg" role="img" aria-label="总体分层架构">
         {[390, 780, 1050, 1570].map((y) => <path key={y} d={`M12 ${y}L${W - 12} ${y}`} stroke="#d5dae0" strokeDasharray="2 5" />)}
 
         {/* ① 园区 */}
@@ -306,7 +307,7 @@ export function ArchTab({ gen: fixed }: { gen?: 'gen1' | 'gen2' } = {}) {
             <text x={x0 + 680} y={y0 + 96} className="ar-p">从一张卡往外数：卡 → 节点（8 卡）→ 计算柜（64 卡）→ 超节点（1,024 卡）</text>
             <text x={x0 + 680} y={y0 + 116} className="ar-p">→ {Z}（{num(L.pod.cards)} 卡）→ 机房楼（{num(L.building.cards)} 卡）→ 组团（{num(L.group.cards)} 卡）→ 园区（{num(L.campus.cards)} 卡）</text>
           </g>; })()}
-      </svg>
+      </svg></Diagram>
     </main>
   </div>;
 }

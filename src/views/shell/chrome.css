@@ -232,3 +232,20 @@ body[data-view="portal"] #ab-nav button { font-size:15px; }
   position:fixed; top:calc(var(--bar-h) + 15px); left:50%; transform:translateX(-50%); z-index:65;
   background:#163763; color:white; padding:10px 20px; border-radius:10px; box-shadow:var(--shadow);
 }
+#appbar #ab-origin {display:flex;align-items:center;gap:5px;border-radius:8px;padding:7px;color:#53667e;background:transparent;font-size:12px}
+#appbar #ab-origin:hover,#appbar #ab-origin:focus-visible{background:#dce8f6;color:#164eab}
+@media(max-width:1210px){#ab-origin span{display:none}}
+#floor-nav{position:relative}
+#floor-nav summary{display:flex;align-items:center;cursor:pointer;list-style:none}
+#floor-nav summary::-webkit-details-marker{display:none}
+#floor-nav summary::after{content:"";width:5px;height:5px;border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(45deg);margin:-4px 0 0 7px}
+#floor-nav[open] summary{color:#1554bb;background:#eaf2ff;border-radius:7px}
+.floor-options{position:absolute;right:-92px;top:40px;width:246px;background:#fbfdfffa;box-shadow:0 12px 42px #17304c29;border:1px solid #e0e8f1;border-radius:14px;padding:14px;color:#445871;font-size:12px}
+.floor-options label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.floor-options select{height:31px;border:1px solid #d9e1eb;border-radius:7px;background:#fff;width:145px;color:#213b5c}
+.floor-options small{display:block;margin-top:11px;white-space:normal;font-size:11px;line-height:1.6;color:#61728a}
+#floor-list{display:grid;gap:3px;margin:10px 0}
+#floor-list button{background:#f1f5fa;border:0;border-radius:6px;padding:8px 12px;font-size:13px;text-align:left}
+#floor-list button[aria-pressed=true],#floor-list button:hover{background:#1d57bc;color:#fff}
+@media(max-width:900px){#twinbar{flex-wrap:wrap}#tools{max-width:100%;gap:0}#tools .tb{font-size:11px;padding:5px}#crumbs{max-width:100%;overflow:auto}body[data-view=twin] #scale{top:calc(var(--bar-h) + 104px)}}
+@media(max-width:550px){#tools .sep{display:none}#tools .tb{padding:4px 3px}#floor-nav summary::after{display:none}#tools{padding:0 3px}}

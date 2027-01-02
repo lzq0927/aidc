@@ -1,9 +1,11 @@
 // 薄弱点排序：把“整座可靠性结论”里的损失拆到模块，从大到小排出来，回答“先改哪里”。
 // 三张表：① 整座（计算 + 设施）按损失排；② 只看设施侧（假设计算侧不出故障）；③ 平均损失不大、但一次就吃掉大半窗口预算的少见事件。
-// 数全部来自 src/remap：analyze(aidcScenario('gen1')) 和 facilityLoss('gen1')，这里只排序和排版，不另算数。
+// 数全部来自 src/remap：analyze(aidcScenario(gen)) 和 facilityLoss(gen)，这里只排序和排版，不另算数。
 import { useMemo, useState } from 'react';
 import { analyze } from '../../remap/index.ts';
-import { FACILITY, FACILITY_GROUPS, aidcScenario, facilityLoss, layerOfGroup } from '../../remap/aidc-scenario.ts';
+import { genNow } from '../shell/scene-switch.ts';
+import { ImpactStrip } from '../stage/ImpactTab.tsx';
+import { facilityOf, facilityGroupsOf, aidcScenario, facilityLoss, layerOfGroup } from '../../remap/aidc-scenario.ts';
 import { Cite } from './Cite.tsx';
 import { setState, type Tab } from './store.ts';
 
@@ -22,8 +24,9 @@ const LAYER_COLOR = ['', '#5b6570', '#8a6d1d', '#d99a00', '#1490d6', '#2b7fd9'];
 const Bar = ({ v, max, color }: { v: number; max: number; color: string }) => <i className="wb-bar" style={{ width: `${Math.max(0.5, (v / max) * 100)}%`, background: color }} />;
 
 export function WeakTab() {
+  const gen=genNow(), FACILITY=facilityOf(gen), FACILITY_GROUPS=facilityGroupsOf(gen);
   const [phase, setPhase] = useState<'baseline' | 'design'>('baseline'), [all, setAll] = useState(false), [facSort, setFacSort] = useState<'loss' | 'blast'>('loss');
-  const model = useMemo(() => aidcScenario('gen1'), []), a = useMemo(() => analyze(model), [model]), fac = useMemo(() => facilityLoss('gen1'), []);
+  const model = useMemo(() => aidcScenario(gen), [gen]), a = useMemo(() => analyze(model), [model]), fac = useMemo(() => facilityLoss(gen), [gen]);
   const groupName = (id: string) => model.groups.find((g) => g.id === id)?.name ?? id;
   const base = new Map(a.baseline.modules.map((m) => [m.id, m])), des = new Map(a.design.modules.map((m) => [m.id, m]));
   const ranked = [...a[phase].modules].sort((x, y) => y.lossHoursPerWeek - x.lossHoursPerWeek), shown = all ? ranked : ranked.slice(0, 12), rest = ranked.slice(shown.length);
@@ -36,9 +39,10 @@ export function WeakTab() {
   const go = (t: Tab) => setState({ tab: t });
 
   return <div className="wb-page rl wk">
-    <h3 style={{ marginTop: 0 }}>薄弱点排序<Cite level="remap" text="整座口径：ReMAP 的解析模型（src/remap 的 analyze）算当前一代整座 AIDC。计算侧的失效率来自 ReMAP 组网口径；设施侧（供电、制冷）的台数按华为公开图纸，失效率、冗余接住的比例、修复时间是本项目的假设。没有现场实测。" /></h3>
+    <h3 style={{ marginTop: 0 }}>薄弱点排序<Cite level="remap" text="整座口径：ReMAP 的解析模型（src/remap 的 analyze）算当前所选代际整座 AIDC。计算侧的失效率来自 ReMAP 组网口径；设施侧（供电、制冷）的台数按华为公开图纸，失效率、冗余接住的比例、修复时间是本项目的假设。没有现场实测。" /></h3>
     <p className="wb-note">{model.name}。“整座可靠性结论”给的是总数，这一页把损失拆到模块、从大到小排，回答“先改哪里”。排在前面不等于设备差，也可能只是数量多；每一行都可以点进对应的可靠性页看故障模式和措施。</p>
 
+    <ImpactStrip/>
     <div className="wb-cards">
       <div><b>损失最大的模块（{phase === 'baseline' ? '不上措施' : '上措施后'}）</b><em className="sm">{top.name}</em><span>占故障损失的 {share(top.share)}，{perWeek(top.ratePerWeek)}，每次折合停 {dur(top.mttrHours)}</span></div>
       <div><b>计算侧和设施侧各占多少</b><em className="sm">计算侧 {share(1 - facShare(phase))} · 设施侧 {share(facShare(phase))}</em><span>设施侧 = 外电与中压、后备电源、供电单元、冷却四层；占比小是因为冗余接住了绝大部分故障</span></div>
@@ -65,7 +69,7 @@ export function WeakTab() {
     </table></div>
     <p className="wb-note"><button className="link" onClick={() => setAll(!all)}>{all ? '只看前 12 个' : `展开全部 ${ranked.length} 个模块`}</button>　圆点颜色是所在的层：灰 / 棕 / 黄 = 外电与中压 / 后备电源 / 供电单元，蓝 = 冷却，深蓝 = 计算侧（计算、网络、存储、管理面、软件）。“每次折合停”是一次故障摊到整个任务上的等效停机时间，不是那台设备的修复时间。</p>
 
-    <h3>二、只看设施侧：哪一级冗余最容易接不住<Cite level="assumed" text="设施侧单独算（假设计算侧不出故障）：src/remap 的 facilityLoss('gen1')。台数和分区标“图纸”的是从华为公开图纸上读或数出来的；多少年一遇、冗余接住的比例、修复时间全部是本项目的假设，没有实测或厂商数据。" /></h3>
+    <h3>二、只看设施侧：哪一级冗余最容易接不住<Cite level="assumed" text="设施侧单独算（假设计算侧不出故障）：src/remap 的 facilityLoss(gen)。台数和分区标“图纸”的是从华为公开图纸上读或数出来的；多少年一遇、冗余接住的比例、修复时间全部是本项目的假设，没有实测或厂商数据。" /></h3>
     <p className="wb-note">设施侧合计：一年折合整个任务停 {dur(fac.hoursPerYear)}，可用度 {pct(fac.availability, 3)}。这里只数“冗余接不住”的那部分；接住的故障不打断任务，不计损失。</p>
     <div className="wb-acts rl-pick">
       <button className={facSort === 'loss' ? 'on' : ''} onClick={() => setFacSort('loss')}>按一年的损失排</button>

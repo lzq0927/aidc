@@ -1,0 +1,13 @@
+#origin{margin:auto 18px auto auto;width:min(480px,92vw);height:min(830px,92dvh);border:1px solid #dbe3eb;background:#fcfdff;color:#1a3047;border-radius:18px;padding:22px;box-shadow:0 24px 84px #112f5429}
+#origin[open]{display:flex;flex-direction:column;gap:11px}
+#origin::backdrop{background:#132a462e}
+#origin header,#origin footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#origin strong{font-size:19px}
+#origin button{background:#edf2f8;color:#3f5571;border:0;border-radius:9px;width:32px;height:32px;font-size:21px}
+#origin input {background:white;border:1px solid #cbd9e6;border-radius:9px;padding:11px 12px;font:inherit;color:inherit;font-size:14px}
+#origin .origin-list{flex:1;overflow:auto;overscroll-behavior:contain}
+#origin article{padding:13px 4px;border-bottom:1px solid #e5eaf0;font-size:13px;line-height:1.75;overflow-wrap:anywhere}
+#origin article p{color:#4f647b;margin:5px 0}
+#origin small{color:#61738b;font-size:12px}
+#origin a{color:#1258b8;font-size:13px;text-decoration:none}
+#origin a:hover{text-decoration:underline}

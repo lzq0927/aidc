@@ -74,6 +74,7 @@
     </nav>
     <span class="grow"></span>
     <button id="status" title="打开 / 收起运行指标"><i></i><span></span></button>
+    <button id="ab-origin" title="信息来源与计算口径" aria-label="信息来源" aria-haspopup="dialog"><svg viewBox="0 0 20 20" width="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 5Q6 2 2 4v12q4-2 8 1 4-3 8-1V4q-4-2-8 1v12"/></svg><span>来源</span></button>
     <button id="ab-scene" title="园区布局和设施架构：全站共用，换了以后所有页面的数一起换"><span></span><svg viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
   </header>
 
@@ -98,6 +99,15 @@
         <button id="btn-job" class="tb">业务</button>
         <button id="btn-metrics" class="tb">指标</button>
         <i class="sep"></i>
+        <details id="floor-nav">
+          <summary class="tb">楼层</summary>
+          <div class="floor-options">
+            <label>当前分区<select id="floor-pod" aria-label="分区"></select></label>
+            <div id="floor-list"></div>
+            <label>超节点<select id="floor-sn" aria-label="直达超节点"></select></label>
+            <small>单层查看时隐藏梁柱和跨层管线。Esc 返回分区。</small>
+          </div>
+        </details>
         <button id="btn-top" class="tb" title="俯视 / 透视切换（T）：俯视时各楼层平铺展开，看整体布局">俯视</button>
         <button id="btn-labels" class="tb" title="显示 / 隐藏场景里的文字标注（L）。故障始终会标出来">标注</button>
         <button id="btn-disp" class="tb">显示</button>

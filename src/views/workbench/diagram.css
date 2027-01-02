@@ -1,0 +1,33 @@
+.diagram { min-width:0;margin:12px 0;background:white;border:1px solid #dce4ed;box-shadow:0 2px 8px #19396605;border-radius:13px;overflow:hidden }
+.diagram-tools { display:flex;align-items:center;gap:6px;padding:8px 12px;border-bottom:1px solid #e3eaf2;background:#fafcff }
+.diagram-tools b {margin-right:auto;font-size:13px;color:#324a67}
+.diagram-tools button {min-width:30px;min-height:28px;padding:3px 9px;font-size:12px}
+.diagram-view {overflow:auto;max-height:75vh;overscroll-behavior:contain}
+#sn950 .diagram .diagram-view svg.wb-chart {display:block;width:100%;height:auto;min-width:0;max-width:none;margin:0;border:0;padding:0;border-radius:0}
+.diagram.diagram-large {position:fixed;z-index:100;inset:calc(var(--bar-h) + 8px) 14px 14px;box-shadow:0 0 0 100vmax #162d4855;display:flex;flex-direction:column}
+.diagram-large .diagram-view {flex:1;max-height:none}
+.pl-n[role=button],.ng-item {cursor:pointer;outline-offset:3px}
+.pl-n[role=button]:focus-visible,.ng-item:focus-visible { outline:2px solid #165ad2 }
+#sn950 .pl .wb-cards {grid-template-columns:repeat(auto-fit,minmax(min(172px,100%),1fr));gap:9px}
+#sn950 .pl .wb-cards>div {min-width:0;padding:12px}
+#sn950 .pl .wb-cards em {font-size:18px;font-weight:600}
+#sn950 .pl .wb-cards em.sm {font-size:14px}
+#sn950 .pl .ck-par {padding:16px 18px 30px;flex-basis:282px}
+#sn950 .pl .ck-par h4 {font-size:14px;letter-spacing:.01em}
+#sn950 .pl .ck-par h4:first-child {margin-top:0}
+.pl-search {width:100%;box-sizing:border-box;border-radius:7px;border:1px solid #d2dbe6;padding:7px 9px;color:#132949;font:inherit}
+.pl-match {max-height:144px;overflow:auto;margin-top:4px}
+.pl-match button {display:block;width:100%;text-align:left;border:0;white-space:normal;font-size:12px}
+.ng-label {font:600 14px system-ui,sans-serif;fill:#142e4b}
+.ng-code {font:11px ui-monospace,monospace;fill:#56708e}
+.ng-state {font:500 12px system-ui,sans-serif}
+.ng-route {stroke-dasharray:5 6;animation:ng-trace 1.4s linear infinite}
+@keyframes ng-trace { to {stroke-dashoffset:-22} }
+@media(prefers-reduced-motion:reduce){.ng-route,.pl-flow{animation:none!important}}
+@media(max-width:820px){#sn950 .pl.wb-two{flex-direction:column;overflow:auto}#sn950 .pl .ck-par{flex:0 0 auto;width:auto;max-height:35vh}#sn950 .pl .wb-main{flex:none;overflow:visible;padding:12px}}
+#sn950 .pl-svg .ng-item text{fill:white;font:600 12px system-ui,sans-serif}
+#sn950 .stage>.diagram{flex:1;display:flex;flex-direction:column;margin:0}
+#sn950 .stage>.diagram .diagram-view{max-height:none;flex:1}
+#sn950 .stage>.diagram .draw{height:auto;display:block}
+#sn950 .fd-entry{cursor:pointer}
+#sn950 .fd-entry:is(:hover,:focus-visible) text{fill:#084ec7}

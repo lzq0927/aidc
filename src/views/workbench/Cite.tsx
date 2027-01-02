@@ -10,8 +10,10 @@ const TITLE: Record<string, string> = { ...LEVEL_NAME, remap: 'ReMAP 故障与�
 
 /** 出处角标。level 决定角标上的字；text 是悬停和点开时显示的完整出处。 */
 export function Cite({ level, text }: { level: Level | 'remap' | 'official'; text: string }) {
-  const [open, setOpen] = useState(false);
-  return <span className={`cite cite-${level}`} title={`${TITLE[level]}：${text}`} onClick={(e) => { e.stopPropagation(); setOpen(!open); }}>{MARK[level]}{open && <span className="cite-pop"><b>{TITLE[level]}</b>{text}</span>}</span>;
+  const open = () => import('../shared/Provenance.tsx').then(m=>m.showSources({label:TITLE[level],text}));
+  return <span className={`cite cite-${level}`} tabIndex={0} role="button" aria-label={'查看来源 · '+TITLE[level]} aria-haspopup="dialog"
+    title={TITLE[level]+' · '+text} onClick={e=>{e.stopPropagation();open();}}
+    onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.stopPropagation();e.preventDefault();open();}}}>{MARK[level]}</span>;
 }
 /** 数据表里某种设备取值的出处角标。 */
 export const FieldCite = ({ id }: { id: string }) => (FIELD[id] ? <Cite level={FIELD[id].level} text={citeOf(id).replace(/^[^：。]+[：。]?/, '') || FIELD[id].note} /> : null);

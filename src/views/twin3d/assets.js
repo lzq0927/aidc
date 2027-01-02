@@ -40,7 +40,9 @@ export async function loadAssets(twin, api = '/api/assets/manifest') {
     hdr.mapping = THREE.EquirectangularReflectionMapping;
     const pm = new THREE.PMREMGenerator(twin.renderer), old = twin.scene.environment;
     twin.scene.environment = pm.fromEquirectangular(hdr).texture; twin.scene.environmentIntensity = 0.55; pm.dispose(); hdr.dispose(); if (old) old.dispose();
-    bg.mapping = THREE.EquirectangularReflectionMapping; bg.colorSpace = THREE.SRGBColorSpace; twin.scene.background = bg; twin.scene.backgroundIntensity = 0.9;
+    bg.mapping = THREE.EquirectangularReflectionMapping; bg.colorSpace = THREE.SRGBColorSpace; twin.exteriorSky = bg;
+    if (twin.scene.background !== twin.sectionBackground) twin.scene.background = bg;
+    twin.scene.backgroundIntensity = 0.9;
     const az = (sc.sky.sunAzimuthDeg * Math.PI) / 180, el = (sc.sky.sunElevationDeg * Math.PI) / 180;
     twin.sunDir.set(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)); twin.sunDirty = true; twin.sunZone = null;
     for (const l of twin.scene.children) if (l.isHemisphereLight) l.intensity = 0.55; else if (l.isAmbientLight) l.intensity = 0.12;   // 环境光改由天空图提供，原来补的两盏灯调低

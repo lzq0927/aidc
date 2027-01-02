@@ -30,5 +30,5 @@ describe('供电、制冷的故障都能注入并走出过程（两代各跑自�
     const r = trial(id, [], 900, [], g);
     expect(r.steps.length).toBeGreaterThan(0); expect(r.steps[0].cls).toBe('fault'); expect(r.target).toBeTruthy();
   });
-  it('下一代的两个故障与机制子页在“下一代”主页签里', () => { expect(groupOf('g2pfm')[0]).toBe('next'); expect(groupOf('g2cfm')[0]).toBe('next'); expect(TABS).toHaveLength(31); });
+  it('下一代的两个故障与机制子页在“下一代”主页签里', () => { expect(groupOf('g2pfm')[0]).toBe('next'); expect(groupOf('g2cfm')[0]).toBe('next'); expect(groupOf('impact')[0]).toBe('all'); expect(TABS).toHaveLength(32); });
 });

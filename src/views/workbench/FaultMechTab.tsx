@@ -1,12 +1,14 @@
 // 供电 / 制冷的“故障与机制”：这一层有哪些故障模式、哪些保护机制，各自的取值和出处；
 // 每条故障可以在一份独立的仿真里注入一次，把过程一步步列出来（不影响 3D 里正在跑的那份）。
 // 过程和耗时都是仿真估算，没有真机实测。设施的故障率、按需失败概率、修复时间取设施可靠性数据表（src/data/field-data.ts），每个数旁边挂出处角标。
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FAULT_MODES, MECHANISMS, MCLASS, FTYPE, fmtReal, forGen, modeFor, mechFor, type FaultMode, type GenId, type Layer, type Mechanism } from '../../data/catalog.ts';
 import { originOf, BUILTIN } from '../../platform/source.ts';
 import { FIELD, LOGISTICS_HOURS, repairNoteOf } from '../../data/field-data.ts';
-import { Sim } from '../../sim/sim.js';
-import { buildSteps, CLS_NAME, type Step } from '../../sim/story.ts';
+import { CAMPUS } from '../../model/campus.ts';
+import { runCase, safetyNote, STATE_NAME, type Run } from '../../platform/verify.ts';
+import type { TrialRequest, TrialResponse } from '../../platform/trial.worker.ts';
+import { CLS_NAME } from '../../sim/story.ts';
 import { Cite, FieldCite } from './Cite.tsx';
 
 const LNAME: Record<string, string> = { power: '供电', cooling: '制冷' };
@@ -20,14 +22,8 @@ const g1raw = (t?: string) => (t ?? '').replace(/（下一代[^（）]*）/g, ''
 const MODEL_SRC = '本项目的因果模型：现象和影响是按设施结构推出来的，过程由仿真算';
 
 /** 在一份新的仿真里注入一条故障（可以先关掉若干机制、指定某些按需动作这一次失败），跑 sec 秒，返回步骤。 */
-export function trial(modeId: string, off: string[] = [], sec = 3600, fail: string[] = [], gen: GenId = 'gen1'): { steps: Step[]; start: number; target: string; state: string } {
-  const sim: any = new (Sim as any)(42, { gen });
-  for (const id of off) sim.mech[id] = false;
-  for (const id of fail) sim.forceFail(id, 1);
-  sim.advance(60);
-  const target = sim.pickTarget(modeId, { pod: '1' });
-  sim.inject(target, modeId); sim.advance(sec);
-  return { steps: buildSteps(sim), start: sim.ep.start, target: sim.comps[String(target).split('/')[0]]?.name ?? String(target), state: sim.ep.state };
+export function trial(modeId: string, off: string[] = [], sec = 3600, fail: string[] = [], gen: GenId = 'gen1'): Run {
+  return runCase(modeId,{off,fail,sec,gen});
 }
 
 /** 故障模式的出处角标：官方清单 / ReMAP / 本项目的因果模型。 */
@@ -45,9 +41,28 @@ const timeCite = (m: Mechanism) => (m.src.startsWith('ReMAP') ? <Cite level="rem
 export function FaultMechTab({ layer, gen = 'gen1' }: { layer: Layer; gen?: GenId }) {
   const G2 = gen === 'gen2', g1 = (t?: string) => (G2 ? t ?? '' : g1raw(t));
   const modes = forGen(FAULT_MODES, gen).filter((m) => m.layer === layer).map((m) => modeFor(m, gen)), mechs = forGen(MECHANISMS, gen).filter((m) => m.layer === layer).map((m) => mechFor(m, gen));
-  const [sel, setSel] = useState<string>(modes[0]?.id ?? ''), [off, setOff] = useState<Record<string, boolean>>({}), [fail, setFail] = useState<Record<string, boolean>>({});
+  const [sel, setSel] = useState(''), [off, setOff] = useState<Record<string, boolean>>({}), [fail, setFail] = useState<Record<string, boolean>>({});
   const offIds = Object.keys(off).filter((k) => off[k]), failIds = Object.keys(fail).filter((k) => fail[k]);
-  const run = useMemo(() => (sel ? trial(sel, offIds, 3600, failIds, gen) : null), [sel, offIds.join(','), failIds.join(','), gen]);
+  const [sec,windowSec]=useState(300);
+  const [run,result]=useState<Run|null>(null), [error,report]=useState('');
+  const [pending,busy]=useState(false), [attempt,retry]=useState(0);
+  useEffect(()=>{
+    result(null);report('');busy(false);
+    if(!sel)return;
+    let worker:Worker|undefined;
+    try{
+      worker=new Worker(new URL('../../platform/trial.worker.ts',import.meta.url),{type:'module'});
+      busy(true);
+      worker.onmessage=({data}:MessageEvent<TrialResponse>)=>{
+        busy(false);worker?.terminate();
+        if('error' in data)report(data.error);else result(data.result);
+      };
+      worker.onerror=()=>{busy(false);worker?.terminate();report('独立仿真进程无法运行，请检查浏览器 Worker 支持后重试。');};
+      const request:TrialRequest={mode:sel,layout:CAMPUS.layout,off:offIds,fail:failIds,sec,gen};
+      worker.postMessage(request);
+    }catch(e){busy(false);report(String(e));}
+    return ()=>worker?.terminate();
+  },[sel,off,fail,sec,gen,attempt]);
   const hasFit = modes.some((m) => m.fit != null), nField = modes.filter((m) => m.field).length;
   return <div className="wb-page ar rl">
     <h2>{G2 ? '下一代' : ''}{LNAME[layer]}：故障模式和保护机制</h2>
@@ -60,9 +75,16 @@ export function FaultMechTab({ layer, gen = 'gen1' }: { layer: Layer; gen?: GenI
             <td>{m.perYear != null ? <>每台 {perYear(m.perYear)}{rateCite(m)}</> : m.onDemand != null ? <>每次动作 {pctOf(m.onDemand)}{rateCite(m)}</> : '—'}</td>
             <td>{m.repairHours != null ? <>{+m.repairHours.toFixed(1)} 小时{rateCite(m,true)}</> : '—'}</td>
             {hasFit && <td>{m.fit != null ? <>{m.fit}<Cite level="remap" text="ReMAP 故障事件库的每卡等效 FIT（每 10 亿卡小时几次）。和左边“多久一次”不是一个口径，不能直接比" /></> : '—'}</td>}
-            <td><button className={sel === m.id ? 'on' : ''} onClick={() => setSel(m.id)}>注入看过程</button></td></tr>)}</tbody></table>
+            <td><button className={sel === m.id ? 'on' : ''} onClick={() => {setSel(m.id);retry(n=>n+1)}}>注入看过程</button></td></tr>)}</tbody></table>
         <p className="wb-note">“多久一次”：写“每台”的是这种设备运行期的故障率；拒动、起动失败这类故障只在被用到的那一次才暴露，写的是“每次动作”失败的概率。“现场修复”= 公开数据的修理时间 + 到场和备件等待 {LOGISTICS_HOURS} 小时（假设），启用“现场维修更换”后仿真按它自动更换。“—”= 数据表里没有对应的数。</p></div>
       <div><h3>过程{run ? `：注入到 ${run.target}` : ''}</h3>
+        <div className="wb-acts"><label>观察窗口 <select value={sec} onChange={e=>windowSec(Number(e.target.value))}>
+          <option value={60}>1 分钟</option><option value={300}>5 分钟</option><option value={3600}>1 小时</option></select></label>
+          {pending&&<button onClick={()=>setSel('')}>取消仿真</button>}</div>
+        {!sel&&<p className="wb-note">选择故障后在独立仿真中观察动作链。长窗口用于跟踪慢恢复过程，改变机制或时间会重新计算。</p>}
+        {pending&&<p role="status">正在仿真 · {sel} · {clock(sec)}…</p>}
+        {error&&<p role="alert">{error}</p>}
+        {run&&<p className="wb-note">{STATE_NAME[run.state]} · {safetyNote(run.exposure)}</p>}
         {run && <table className="wb-t"><thead><tr><th>时刻</th><th>阶段</th><th>发生了什么</th><th>结果</th></tr></thead>
           <tbody>{run.steps.map((s) => <tr key={s.id}><td>{clock(Math.max(0, s.t - run.start))}</td><td>{CLS_NAME[s.cls]}</td><td><b>{s.title}</b><div className="rl-n">{s.desc}</div></td><td className="rl-n">{s.res}</td></tr>)}</tbody></table>}
         {run && !run.steps.length && <p className="wb-note">这条故障在仿真里没有产生可见的过程。</p>}

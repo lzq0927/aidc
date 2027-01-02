@@ -294,6 +294,7 @@ export class Sim {
   reset() {
     this.t = 0;
     this.t0 = 0;
+    this.joinEpisodes = false;
     this.silent = true;
     this.events = [];
     this.sched = makeScheduler();   // 定时事件：到点执行，按时间先后
@@ -447,7 +448,9 @@ export class Sim {
   }
 
   newEpisode() {
-    return { state: 'none', start: 0, pod: null, layer: null, faults: [], sns: new Set(), jobs: new Set(), pods: new Set(), minSla: 1, degr: 0, lost: 0, hit: false, svcRec: null, redRec: null };
+    return { state: 'none', start: 0, pod: null, layer: null, faults: [], sns: new Set(), jobs: new Set(), pods: new Set(), minSla: 1,
+      exposure: { peakC:null, maxUnpowered:0, maxThermalOff:0, unpoweredSeconds:0, hotSeconds:0, firstTrip:null },
+      degr: 0, lost: 0, hit: false, svcRec: null, redRec: null };
   }
 
   get clock() { return this.t - this.t0; }
@@ -507,7 +510,17 @@ export class Sim {
   }
 
   beginEpisode(name, pod, layer = 'compute') {
-    if (this.ep.state !== 'ongoing') { this.ep = this.newEpisode(); this.ep.state = 'ongoing'; this.ep.start = this.t; for (const j of this.jobs || []) j.ideal = j.hw = j.step; }
+    if (this.ep.state !== 'ongoing') {
+      if (this.joinEpisodes && this.ep.state !== 'none') {
+        // 组合评测可能在首次处置完成后继续注入。保留首次起点、累计损失与暴露峰值，
+        // 重新判断最后一次处置，不能拿第一次切换成功当整个场景的恢复时间。
+        Object.assign(this.ep, { calm:0, conRec:null, redRec:null, svcRec:null });
+      } else {
+        this.ep = this.newEpisode(); this.ep.start = this.t;
+        for (const j of this.jobs || []) j.ideal = j.hw = j.step;
+      }
+      this.ep.state = 'ongoing';
+    }
     this.ep.faults.push(name);
     if (pod) { this.ep.pods.add(pod); this.ep.pod ||= pod; }
     this.ep.layer ||= layer;
@@ -734,12 +747,18 @@ export class Sim {
 
   // 往前走 span 秒（真实时间），内部按变步长分成若干步：离散事件刚发生时步长小，之后逐步放大，不越过定时事件。
   // stopOnEvent 时一出现新事件就停下。返回实际走了多久。
-  advance(span, stopOnEvent = false) {
+  advance(span, stopOnEvent = false, progress = null) {
+    let reported = -1;
     const t0 = this.t, n0 = this.events.length, end = t0 + span;
     while (this.t < end - 1e-9) {
       // 这一步不越过：本次推进的终点、下一个定时事件、业务侧已知的时刻（下一次检查点、落盘完成、各级恢复动作结束、检出和更换）
       const due = this.sched.next() - this.t, h = Math.min(end - this.t, due > 0 ? due : Infinity, this.horizon());
       this.step(Math.max(1e-3, nextStep(this.t - this.lastEvt, Math.max(1e-3, h), STEP_POLICY)));
+      // 只采样原有步进，不为更新进度切分时间步，以免改变故障事件的顺序。
+      if (progress) {
+        const percent = Math.min(100,Math.floor((this.t - t0) * 100 / span));
+        if (percent > reported) { reported = percent; progress(percent); }
+      }
       if (stopOnEvent && this.events.length > n0) break;
     }
     return this.t - t0;
@@ -1463,6 +1482,7 @@ export class Sim {
   stepRacks(dt) {
     let itPower = 0;
     const thermOn = this.on('I-THERM');
+    let unpowered = 0, thermalOff = 0, peakC = -Infinity;
     for (const p of PODS) {
       const pod = this.pods[p];
       let podPower = 0;
@@ -1484,6 +1504,9 @@ export class Sim {
           r.temp += (target - r.temp) * Math.min(1, dt / 30);
           if (!r.off && r.temp >= T_SHUTDOWN) r.off = true;
           if (r.off && r.temp < 55 && cdu.flow > 0.8) r.off = false;
+          if (!r.powered) unpowered++;
+          if (r.off) thermalOff++;
+          if (r.temp > peakC) peakC = r.temp;
           podPower += r.power;
           // 柜内单元故障：中断类或已检出的才显示（没检出的静默 / 亚健康从外面看不出来）
           const seen = r.uf.some((x) => !x.cleared && (x.mode.type === 'hard' || x.detected));
@@ -1537,6 +1560,16 @@ export class Sim {
       for (const x of pod.sns) { x.load = x.racks.reduce((a, r) => a + r.power, 0); for (const u of x.upss) u.load = u.feedOK ? x.load / x.feeds : 0; }
     }
     this.itPower = itPower;
+    // 独立于业务恢复判据，记录故障期间计算柜的实际模拟暴露。
+    if (this.ep.state === 'ongoing' || this.ep.state === 'contained') {
+      const e = this.ep.exposure;
+      e.peakC = Math.max(e.peakC ?? -Infinity, peakC);
+      e.maxUnpowered = Math.max(e.maxUnpowered, unpowered);
+      e.maxThermalOff = Math.max(e.maxThermalOff, thermalOff);
+      if (unpowered) e.unpoweredSeconds += dt;
+      if (peakC > T_THROTTLE) e.hotSeconds += dt;
+      if (thermalOff && e.firstTrip == null) e.firstTrip = this.t - this.ep.start;
+    }
   }
 
   // ---------------- 存储与管理面 ----------------
@@ -1637,7 +1670,7 @@ export class Sim {
         if (impacted.length) { ep.degr += dt; ep.hit = true; ep.svcRec = null; }
         else if (ep.hit && ep.svcRec == null) ep.svcRec = this.t - ep.start;
         const anyFault = Object.values(c).some((x) => x.fault || partsOut(x) > 0 || (x.devs && x.devs.some(Boolean))) || this.unitFaults.some((x) => !x.cleared) || this.jobs.some((j) => j.inc || j.dirty);
-        // 处置完成（contained）：业务都正常、各项冗余动作都已到位并稳定 3 秒。故障件此时只是被隔离，系统在降级冗余下运行，等待更换
+        // 处置完成（contained）：业务都正常、各项冗余动作都已到位并稳定 10 秒。故障件此时只是被隔离，系统在降级冗余下运行，等待更换
         const settled = !impacted.length && c.mv.live && !(this.gen === 'gen2' && PODS.some((p) => this.pods[p].tesOut > 0 || this.pods[p].sns.some((x) => x.sec.fault && x.sec.level < 1))) && !this.upss.some((u) => u.mode === 'unstable' || u.mode === 'battery') && !this.gens.some((g) => g.mode === 'starting')
           && !PODS.some((p) => { const pod = this.pods[p]; return pod.tfws > 26.5 || pod.tair > T_AIR_WARN || pod.ctl === 'switch' || pod.mvGroups.some((g) => g.tie.armed) || pod.sns.some((x) => x.ovl > 0 || (x.feeds > 0 && x.capT > 0)); });
         ep.calm = settled ? (ep.calm || 0) + dt : 0;

@@ -5,6 +5,7 @@
 // 外观模式看到真实楼体；进入某栋楼后外墙隐去、楼层竖向拉开；逐级点击下钻，镜头慢速环绕推进到机柜内部。
 // 同类设备用 InstancedMesh 实例化渲染（1280 个机柜只占几个 draw call），状态用逐实例颜色表达。
 import * as THREE from 'three';
+const _floorDir = new THREE.Vector3(0.22, 1.2, 1).normalize();
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { Line2 } from 'three/addons/lines/Line2.js';
@@ -115,7 +116,8 @@ export class Twin {
 
     // 白天的露天园区：天空渐变 + 远处薄雾 + 太阳光
     this.scene = new THREE.Scene();
-    this.scene.background = skyTexture();
+    this.scene.background = this.exteriorSky = skyTexture();
+    this.sectionBackground = new THREE.Color(0xe1e9f1);
     this.scene.fog = new THREE.FogExp2(0xdfe7ee, 0.00016);   // 空气透视：越远越淡、越偏蓝灰
     this.camera = new THREE.PerspectiveCamera(38, 1, 1, 14000);
     this.controls = new OrbitControls(this.camera, r.domElement);
@@ -329,6 +331,13 @@ export class Twin {
     const key = f + sys;
     if (!root.nodes[key]) { const n = (root.nodes[key] = new THREE.Group()); this.floor(root, f).add(n); this.sys[sys].push(n); }
     return root.nodes[key];
+  }
+
+  // 梁柱单独合批，观察机柜或剖切楼层时可以隐藏，不影响设备和楼板。
+  frame(root, f) {
+    root.frame ??= {};
+    if (!root.frame[f]) this.node(root, f, 'struct').add(root.frame[f] = new THREE.Group());
+    return root.frame[f];
   }
 
   dynNode(root, sys) {
@@ -562,9 +571,9 @@ export class Twin {
     const fy = (f) => { const y = FLOOR_Y[f] + e * GAP * f; return y + (PLAN_Y - y) * pl; };
     for (const f in root.floors) {
       const g = root.floors[f]; g.position.y = fy(+f); g.position.z = pl * root.ps * PLAN_Z[f];
-      if (root.bld && f < 3) g.visible = inside;
+      if (root.bld) g.visible = root.cut == null ? (+f === 3 || inside) : +f === root.cut;
     }
-    if (root.bld) root.dynWrap.visible = inside;
+    if (root.bld) root.dynWrap.visible = inside && root.cut == null;
     for (const g of root.risers) {
       g.list.forEach(({ a, b, r }, i) => {
         _a.set(a[0], fy(a[3]) + a[1], a[2] + pl * root.ps * PLAN_Z[a[3]]); _b.set(b[0], fy(b[3]) + b[1], b[2] + pl * root.ps * PLAN_Z[b[3]]);
@@ -584,7 +593,7 @@ export class Twin {
       for (const tg of root.floorTags) { tg.o.position.set(-B_HALF - 9, fy(tg.f) + 2.4 * (1 - pl), HALF_D * (1 - pl) + pl * root.ps * PLAN_Z[tg.f]); tg.show = e > 0.6; if (!tg.show) tg.o.visible = false; }
       if (!WUHU) this.bldTags[root.id].o.position.y = FLOOR_Y[3] + e * GAP * 3 + 14;
       const bh = FLOOR_Y[3] + e * GAP * 3 + 7;
-      root.back.visible = e > 0.05 && pl < 0.98 && root.backOn; root.back.scale.y = bh; root.back.position.y = bh / 2; root.back.material.opacity = Math.min(0.97, e * 1.4) * (1 - pl);
+      root.back.visible = root.cut == null && e > 0.05 && pl < 0.98 && root.backOn; root.back.scale.y = bh; root.back.position.y = bh / 2; root.back.material.opacity = Math.min(0.97, e * 1.4) * (1 - pl);
       root.planBack.visible = pl > 0.01; root.planBack.material.opacity = Math.min(1, pl * 1.2);
     }
     this.renderer.shadowMap.needsUpdate = true;
@@ -761,7 +770,21 @@ export class Twin {
   }
 
   setView(v) {
-    Object.assign(this.view, v);
+    Object.assign(this.view, { floor: null }, v);
+    const { level, pod, floor } = this.view;
+    // 独立楼层和机柜特写只渲染本站位，避免场地、相邻楼和楼外线路穿过剖面。
+    const isolate = !!pod && (floor != null || level === 'sn' || level === 'rack');
+    this.croot.g.visible = !isolate;
+    this.scene.background = isolate ? this.sectionBackground : this.exteriorSky;
+    for (const R of Object.values(this.roots)) {
+      const here = pod && this.rootOf(pod) === R;
+      R.g.visible = isolate ? !!here : R.inRegion !== false;
+      const cut = here ? (level === 'sn' ? 1 : level === 'rack' ? this.vis[this.view.rack]?.f : floor) : null;
+      if (R.cut === cut) continue;
+      R.cut = cut;
+      for (const frame of Object.values(R.frame ?? {})) frame.visible = cut == null;
+      this.applyExplode(R, R.e);
+    }
     if (this.view.level !== 'rack') { this.view.node = null; this.view.npu = null; }
     if (this.view.level !== 'campus' || !v.zone) this.view.zone = 'g1';   // 园区全景以外，看的都是逐柜仿真的 1 号组团
     this.labelAcc = 1; this.labelRenderer.domElement.dataset.lv = this.view.level; this.setHover(null); this.onView(this.view);
@@ -778,9 +801,9 @@ export class Twin {
     for (const B of BUILDINGS) {
       const R = this.roots[B.id], on = ids.includes(B.id);
       R.eT = on ? 1 : 0; R.plT = this.top && on ? 1 : 0;
-      R.g.visible = on || !(B.hideFor || []).some((x) => ids.includes(x));
+      R.g.visible = R.inRegion = on || !(B.hideFor || []).some((x) => ids.includes(x));
       R.backOn = !(ids.length > 1 && B.front);
-      R.back.visible = R.e > 0.05 && R.pl < 0.98 && R.backOn;
+      R.back.visible = R.cut == null && R.e > 0.05 && R.pl < 0.98 && R.backOn;
     }
   }
 
@@ -792,7 +815,7 @@ export class Twin {
     if (this.top === on) return;
     this.top = on; this.onTop(on);
     const { level, bld, pod, sn } = this.view;
-    if (level === 'campus') { if (this.view.zone === 'park') this.park(); else this.overview(); } else if (level === 'building') this.building(bld); else if (level === 'pod') this.focusPod(pod);
+    if (level === 'campus') { if (this.view.zone === 'park') this.park(); else this.overview(); } else if (level === 'building') this.building(bld); else if (level === 'pod') this.view.floor == null ? this.focusPod(pod) : this.focusFloor(pod, this.view.floor);
     else if (sn) this.focusSn(sn); else this.focusPod(pod);
   }
 
@@ -827,6 +850,14 @@ export class Twin {
   }
 
   // 进入某个 POD；shift=true 时视野向楼中部偏半个开间，便于同时看到相邻 POD 的热备超节点
+  focusFloor(p, floor) {
+    const R = this.rootOf(p);
+    this.closeCabinet(); this.setActive(R.id);
+    const dir = this.top ? DIR_TOP : _floorDir;
+    this.go(this.wT(R, podLX(p), 1.8, 0, floor), this.fit(PITCH + 7, (2 * HALF_D + 5) * (this.top ? 1 : 0.79)), this.dirOf(R, dir));
+    this.setView({ level:'pod', bld:bldOf(p), pod:p, sn:null, rack:null, floor });
+  }
+
   focusPod(p, shift = false) {
     const b = bldOf(p), R = this.rootOf(p), px = podLX(p);
     this.closeCabinet(); this.setActive(R.id);
@@ -869,7 +900,7 @@ export class Twin {
   up() {
     const { level, bld, pod, sn } = this.view;
     if (level === 'rack') { if (this.npuOpen != null) this.openNpu(null); else if (this.nodeOut != null) this.pullNode(null); else if (sn) this.focusSn(sn); else this.focusPod(pod); }
-    else if (level === 'sn') this.focusPod(pod); else if (level === 'pod') this.building(bld); else if (level === 'building') this.overview(); else if (this.view.zone !== 'park') this.park();
+    else if (level === 'sn') this.focusPod(pod); else if (level === 'pod') this.view.floor == null ? this.building(bld) : this.focusPod(pod); else if (level === 'building') this.overview(); else if (this.view.zone !== 'park') this.park();
   }
 
   // 把几个超节点一起放进画面（业务倒换时：源和目标）；已经都在画面里就不动。俯视模式下不自动移动镜头
@@ -1070,7 +1101,7 @@ export class Twin {
       const lx = (t.x - R.x) * R.cos - (t.z - R.z) * R.sin;
       if (Math.abs(lx - podLX(vw.pod)) > PITCH * 0.75) {
         const i = Math.max(0, Math.min(NPB - 1, Math.round(lx / PITCH + (NPB - 1) / 2)));
-        if (R.bld.pods[i] !== vw.pod) this.setView({ pod: R.bld.pods[i] });
+        if (R.bld.pods[i] !== vw.pod) this.setView({ pod: R.bld.pods[i], floor: vw.floor });
       }
     }
   }
@@ -1491,7 +1522,7 @@ export class Twin {
           const inStory = this.story && this.story.job && (this.story.from === sn.id || this.story.to === sn.id);   // 这两个超节点由故障过程的大标牌来标
           const on = mine && open && lv !== 'rack' && lv !== 'campus' && !(this.top && lv === 'building') && ((lv === 'pod' && p === vw.pod) || (lv === 'sn' && sn.id === vw.sn) || abn) && !(tk && tk.card.visible) && !inStory
             && !(this.story && this.story.job && !info.text);   // 讲倒换时，其余超节点不再标编号，画面只留源和目标
-          s.o.visible = on;
+          s.o.visible = on && (vw.floor == null || vw.floor === 1);
           if (on) { s.el.firstChild.textContent = sn.id; s.el.lastChild.textContent = info.text; s.el.dataset.st = info.st; s.el.classList.toggle('sel', lv === 'sn' && sn.id === vw.sn); }
         }
       }
@@ -1503,7 +1534,7 @@ export class Twin {
     // 楼层标注：整栋楼视图（wuhu）只在西边两个象限旁边标一次
     for (const B of BUILDINGS) {
       const R = this.roots[B.id], on = R.eT === 1 && (lv === 'pod' || (lv === 'building' && (!WUHU || !!B.west)));
-      for (const ft of R.floorTags) ft.o.visible = !!ft.show && on;
+      for (const ft of R.floorTags) ft.o.visible = !!ft.show && on && (R.cut == null || R.cut === ft.f);
     }
 
     for (const j of sim.jobs) {

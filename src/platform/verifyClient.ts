@@ -1,33 +1,39 @@
-// 主线程这边调 worker 跑评测用例。worker 起不来（例如在没有 worker 的环境里）就退回到同步跑。
-import { verifyCase, type CaseVerdict } from './verify.ts';
+// 每次交互式评测使用独立进程，取消单个长窗口时不会清掉其他运行的结果。
+import { verifyCase, type CaseVerdict, type VerifyProgress } from './verify.ts';
 import type { Req, Res } from './verify.worker.ts';
 import type { GenId } from '../data/catalog.ts';
+import { CAMPUS } from '../model/campus.ts';
 
-let worker: Worker | null = null;
-let seq = 0;
-const waiting = new Map<number, { ok: (v: CaseVerdict) => void; no: (e: Error) => void }>();
-
-function ensure(): Worker | null {
-  if (worker) return worker;
-  try {
-    worker = new Worker(new URL('./verify.worker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = (e: MessageEvent<Res>) => {
-      const w = waiting.get(e.data.id); if (!w) return;
-      waiting.delete(e.data.id);
-      if (e.data.ok) w.ok(e.data.v); else w.no(new Error(e.data.error));
-    };
-    worker.onerror = () => { for (const w of waiting.values()) w.no(new Error('评测进程起不来')); waiting.clear(); worker = null; };
-  } catch { worker = null; }
-  return worker;
+interface Options {
+  signal?: AbortSignal;
+  progress?: (p:VerifyProgress)=>void;
 }
 
-const layoutOf = () => { try { return localStorage.getItem('aidc.layout') === 'pod' ? 'pod' : 'wuhu'; } catch { return 'wuhu'; } };
-
-/** 跑一条用例。modeId 以 preset: 开头的是组合场景。 */
-export async function run(modeId: string, mechIds: string[], gen: GenId, sec?: number, disabled: string[] = []): Promise<CaseVerdict> {
-  const w = ensure();
-  if (!w) return verifyCase(modeId, mechIds, gen, sec, disabled);
-  const id = ++seq;
-  const req: Req = { id, modeId, mechIds, gen, sec, disabled, layout: layoutOf() };
-  return new Promise<CaseVerdict>((ok, no) => { waiting.set(id, { ok, no }); w.postMessage(req); });
+export async function run(modeId:string, mechIds:string[], gen:GenId, sec?:number, disabled:string[]=[], options:Options={}):Promise<CaseVerdict> {
+  const {signal,progress}=options;
+  signal?.throwIfAborted();
+  if(typeof Worker==='undefined'){
+    if(typeof document!=='undefined')throw new Error('浏览器不支持后台评测，请启用 Web Worker。');
+    return verifyCase(modeId,mechIds,gen,sec,disabled,progress);
+  }
+  const worker=new Worker(new URL('./verify.worker.ts',import.meta.url),{type:'module'});
+  const request:Req={modeId,mechIds,gen,sec,disabled,layout:CAMPUS.layout};
+  let abort:()=>void;
+  try{
+    return await new Promise<CaseVerdict>((resolve,reject)=>{
+      abort=()=>reject(signal?.reason??new DOMException('取消评测','AbortError'));
+      signal?.addEventListener('abort',abort,{once:true});
+      worker.onmessage=({data}:MessageEvent<Res>)=>{
+        if('progress' in data)progress?.(data.progress);
+        else if(data.ok)resolve(data.v);
+        else reject(new Error(data.error));
+      };
+      worker.onerror=()=>reject(new Error('评测进程运行失败'));
+      worker.onmessageerror=()=>reject(new Error('无法读取评测结果'));
+      worker.postMessage(request);
+    });
+  }finally{
+    signal?.removeEventListener('abort',abort!);
+    worker.terminate();
+  }
 }

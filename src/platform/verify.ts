@@ -5,7 +5,16 @@ import { buildSteps, type Step } from '../sim/story.ts';
 import { MECH, MODE, type GenId } from '../data/catalog.ts';
 
 /** 一次注入跑完以后的结果。 */
+export interface Exposure {
+  peakC: number|null;
+  maxUnpowered:number;
+  maxThermalOff:number;
+  unpoweredSeconds:number;
+  hotSeconds:number;
+  firstTrip:number|null;
+}
 export interface Run {
+  exposure: Exposure;
   /** 仿真给这次事件的结论：recovered 完全恢复 / contained 已处置（不再扩大）/ ongoing 还在发展。 */
   state: string;
   steps: Step[];
@@ -35,12 +44,14 @@ interface Preset { id: string; title: string; gen?: string; pod: string | null; 
 export const presetsOf = (gen: GenId): Preset[] => (gen === 'gen2' ? (PRESETS_GEN2 as Preset[]) : (PRESETS as Preset[]));
 export const presetById = (id: string, gen: GenId) => presetsOf(gen).find((p) => p.id === id);
 
+export interface VerifyProgress { phase:'on'|'off'; percent:number }
 interface SimLike {
+  joinEpisodes: boolean;
   mech: Record<string, boolean>;
-  ep: { state: string; start: number; sns: Set<string>; minSla: number; lost: number; degr: number; conRec: number | null; redRec: number | null };
+  ep: { exposure:Exposure; state: string; start: number; sns: Set<string>; minSla: number; lost: number; degr: number; conRec: number | null; redRec: number | null };
   comps: Record<string, { name?: string }>;
   mstat: Record<string, { n: number; ok: number } | undefined>;
-  advance(sec: number): void;
+  advance(sec: number, stop?:boolean, progress?:(percent:number)=>void): void;
   inject(target: string, mode: string): unknown;
   pickTarget(mode: string, o: { pod: string }): string;
   forceFail(id: string, n: number): void;
@@ -51,7 +62,7 @@ interface SimLike {
  * 跑一条用例。modeId 以 `preset:<id>` 开头时跑的是组合场景，否则是单条故障注入。
  * off = 关掉哪些机制，fail = 指定哪些按需动作这一次失败。
  */
-export function runCase(modeId: string, o: { off?: string[]; fail?: string[]; sec?: number; gen?: GenId; watch?: string[] } = {}): Run {
+export function runCase(modeId: string, o: { off?: string[]; fail?: string[]; sec?: number; gen?: GenId; watch?: string[]; progress?:(percent:number)=>void } = {}): Run {
   const { off = [], fail = [], sec = 7200, gen = 'gen1', watch = [] } = o;
   const sim = new (Sim as unknown as new (seed: number, opt: { gen: GenId }) => SimLike)(42, { gen });
   for (const id of off) sim.mech[id] = false;
@@ -61,24 +72,25 @@ export function runCase(modeId: string, o: { off?: string[]; fail?: string[]; se
     const p = presetById(modeId.slice(7), gen);
     if (!p) throw new Error(`评测：没有这个组合场景 ${modeId}`);
     sim.runPreset(p);
+    sim.joinEpisodes = true;
     target = p.title;
-    sim.advance(sec + SC_START);
+    sim.advance(sec + SC_START,false,o.progress);
   } else {
     sim.advance(60);
     if (!Object.hasOwn(MODE, modeId) || (MODE[modeId].gen && MODE[modeId].gen !== gen)) throw new Error('此代设施没有该故障模式');
     target = sim.pickTarget(modeId, { pod: '1' });
     if (!target || !sim.inject(target, modeId)) throw new Error('当前布局无法注入该故障');
-    sim.advance(sec);
+    sim.advance(sec,false,o.progress);
   }
   const steps = buildSteps(sim as never);
   const protect = steps.find((s) => s.cls === 'protect');
   return {
-    state: sim.ep.state, steps, start: sim.ep.start,
+    exposure: {...sim.ep.exposure}, state: sim.ep.state, steps, start: sim.ep.start,
     target: modeId.startsWith('preset:') ? target : sim.comps[String(target).split('/')[0]]?.name ?? String(target),
     sns: sim.ep.sns.size, minSla: sim.ep.minSla, lost: sim.ep.lost, degr: sim.ep.degr,
     protectAt: protect ? +(protect.t - sim.ep.start).toFixed(1) : null,
     impacted: steps.some((s) => s.cls === 'impact'),
-    settleSec: sim.ep.redRec ?? sim.ep.conRec ?? null,
+    settleSec: sim.ep.state === 'ongoing' ? null : sim.ep.conRec ?? sim.ep.redRec ?? null,
     mech: Object.fromEntries(watch.map((id) => [id, sim.mstat[id] ?? { n: 0, ok: 0 }])),
   };
 }
@@ -115,6 +127,14 @@ export function diffText(off: Run, on: Run): string {
   return '过程的步骤不同，但影响范围一样';
 }
 
+export function safetyNote(e: Exposure) {
+  if (e.peakC == null) return '缺少有效观测，需复核';
+  const out = [];
+  if (e.maxUnpowered) out.push('最多 '+e.maxUnpowered+' 个计算柜同时失电');
+  if (e.maxThermalOff) out.push('最多 '+e.maxThermalOff+' 个计算柜同时过温下电');
+  if (e.hotSeconds>0) out.push('结温超过模型降频线');
+  return out.length ? '需复核 · '+out.join('、') : '未观测到计算柜失电或温度越限，仍需现场审核';
+}
 export const STATE_NAME: Record<string, string> = { recovered: '完全恢复', contained: '已处置', ongoing: '还在过程中', none: '没有形成事件' };
 
 export interface CaseVerdict {
@@ -135,12 +155,17 @@ export interface CaseVerdict {
 export const HEAT_SLA = 0.95;
 
 /** 一条风险的用例：注入一遍，再把指定的机制关掉跑第二遍，比较两次。 */
-export function verifyCase(modeId: string, candidates: string[], gen: GenId, sec = 7200, disabled: string[] = []): CaseVerdict {
+export function verifyCase(modeId: string, candidates: string[], gen: GenId, sec = 7200, disabled: string[] = [], notify?:(p:VerifyProgress)=>void): CaseVerdict {
   const enabled = (id: string) => MECH[id]?.toggle && MECH[id].on && (!MECH[id].gen || MECH[id].gen === gen);
   const baseline = disabled.filter(enabled);
   const mechIds = candidates.filter(id => enabled(id) && !baseline.includes(id));
-  const on = runCase(modeId, { gen, sec, off: baseline, watch: mechIds });
-  const off = mechIds.length ? runCase(modeId, { off: [...baseline, ...mechIds], gen, sec, watch: mechIds }) : null;
+  function report(phase:VerifyProgress['phase']) {
+    if(!notify)return;
+    notify({phase,percent:0});
+    return (percent:number)=>notify({phase,percent});
+  }
+  const on = runCase(modeId, { gen, sec, off: baseline, watch: mechIds, progress:report('on') });
+  const off = mechIds.length ? runCase(modeId, { off: [...baseline, ...mechIds], gen, sec, watch: mechIds, progress:report('off') }) : null;
   // 高温类场景：气温不落，事件就一直算在过程中，拿"有没有走到已处置"判它没有意义，看的是降载幅度
   const heat = modeId.startsWith('preset:') && presetById(modeId.slice(7), gen)?.ambient != null;
   const pass = heat ? on.minSla >= HEAT_SLA : on.state === 'recovered' || on.state === 'contained';

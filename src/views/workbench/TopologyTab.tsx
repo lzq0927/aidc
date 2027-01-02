@@ -2,6 +2,8 @@
 // "外部网"展开后在计算柜下面画参数面（IO 转换刀片上的 UB 网卡出柜）和业务面 / 存储面；点 IO 转换刀片也可以标失效。
 // 悬停高亮相关连线；点互联柜、互联设备、互联刀片把它标成失效，图上立即显示每个柜剩余的出柜带宽。失效集合会带到"检查点流量"和"训练通信"两页。
 import { useMemo, useRef, useState } from 'react';
+import { Diagram } from './Diagram.tsx';
+import { sceneLabel } from '../shell/scene-switch.ts';
 import { derive, topology } from '../../model/profile.ts';
 import { commStep } from '../../sim/flow/comm.ts';
 import { failedCount, hooks, profileOf, setState, toggleFailed, useStore } from './store.ts';
@@ -17,8 +19,12 @@ export function exportSvg(svg: SVGSVGElement, name: string) {
   const HTML_PROPS = ['color', 'font-size', 'font-family', 'font-weight', 'line-height', 'text-align', 'padding', 'margin', 'display', 'align-items', 'height', 'box-sizing'];
   src.forEach((el, i) => { const cs = getComputedStyle(el), t = dst[i] as SVGElement; for (const k of el instanceof HTMLElement ? HTML_PROPS : PROPS) t.style.setProperty(k, cs.getPropertyValue(k)); t.removeAttribute('class'); t.style.removeProperty('cursor'); });
   const [, , w, h] = (svg.getAttribute('viewBox') ?? '0 0 1200 640').split(' ').map(Number);
+  clone.removeAttribute('style');
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); clone.setAttribute('width', String(w)); clone.setAttribute('height', String(h)); clone.removeAttribute('class');
   const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); bg.setAttribute('width', String(w)); bg.setAttribute('height', String(h)); bg.setAttribute('fill', '#ffffff'); clone.insertBefore(bg, clone.firstChild);
+  const desc = document.createElementNS('http://www.w3.org/2000/svg', 'desc');
+  desc.textContent = ['ReMAP-AIDC',sceneLabel(),name,new Date().toISOString(),'当前视图的模型快照，含假设。详见平台信息来源与 docs/design/14、15、18。'].join(' · ');
+  clone.prepend(desc);
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone)], { type: 'image/svg+xml' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
@@ -61,7 +67,7 @@ export function TopologyTab() {
     return null;
   })();
 
-  return <div className="body"><div className="stage"><svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="draw" onMouseLeave={() => setHover(null)}>
+  return <div className="body"><div className="stage"><Diagram title="超节点互联拓扑"><svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="draw" onMouseLeave={() => setHover(null)}>
     {d.links ? <text x={W / 2} y={22} textAnchor="middle" className="note">L1 → L2：每个计算柜每个平面 {u.picsPerPlane * u.portsPerPic} 条 {u.portGbps}G 光链路，分到这个平面的 {u.l2PerPlane} 台互联设备；全机 {d.links} 条</text>
       : <text x={W / 2} y={200} textAnchor="middle" className="note">单柜 64 卡：柜内全电互连，不需要互联柜，也没有出柜光链路</text>}
     <g>{links}</g>
@@ -94,7 +100,7 @@ export function TopologyTab() {
       <g onMouseEnter={() => setHover('sv')}><rect x={cx0 - 14} y={svY} width={W - 2 * (cx0 - 14)} height={30} rx={3} className="box" stroke={hover === 'sv' ? '#171b20' : undefined} />
         <text x={W / 2} y={svY + 19} textAnchor="middle" className="cap">业务面 / 存储面：每节点 {p.service.portsPerNode} 个 {p.service.portGbps}G 以太口，接业务网和远端存储</text></g>
     </g>}
-  </svg></div>
+  </svg></Diagram></div>
   <aside className="info">
     {info ? <><b className="t">{info.title}</b><span className="s">{info.sub}</span><table><tbody>{info.rows.map(([k, v]) => <tr key={k}><td>{k}</td><td>{v}</td></tr>)}</tbody></table></>
       : <><b className="t">{p.name}</b><span className="s">悬停看连线；点互联柜、互联设备、互联刀片、IO 转换刀片可以标成失效</span>

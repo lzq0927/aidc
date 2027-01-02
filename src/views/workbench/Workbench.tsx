@@ -2,7 +2,7 @@
 //   一行页内导航——左边六个分组，中间是这一组的子页，右边是"超节点方案"（规模、互联柜口径、保存、导入导出）；
 //   一行说明——这一页回答什么问题，以及分析这一环把什么交给下一环。
 // 地址是 #/analyze/<分组>/<子页>，可以直接打开和收藏；旧地址 #/workbench/… 仍然能打开。
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { derive } from '../../model/profile.ts';
 import { FAULT_MODES } from '../../data/catalog.ts';
@@ -26,6 +26,8 @@ import { StageFlow } from '../stage/StageFlow.tsx';
 import { toast } from '../shared/toast.ts';
 import { Inbox } from '../stage/Inbox.tsx';
 import { useFeedback } from '../../platform/feedback.ts';
+import { ImpactTab } from '../stage/ImpactTab.tsx';
+import { genNow } from '../shell/scene-switch.ts';
 import { RiskTab } from '../stage/RiskTab.tsx';
 import { GROUPS, TABS, groupOf, failedCount, getState, hooks, profileOf, saveScheme, setState, useStore, type PlantHooks, type Tab } from './store.ts';
 
@@ -35,11 +37,12 @@ const download = (name: string, text: string) => { const a = document.createElem
 /** 每个子页一句话：这一页回答什么问题。放在子页签下面，所有页面同一个位置、同一种写法。 */
 const Z = CAMPUS.zoneWord;
 const LEAD: Record<Tab, string> = {
-  arch: `从园区到一张卡，分五张图画出当前一代的整体结构：每层有什么、各几个、谁给谁供电供冷。`,
+  arch: `从园区到一张卡，分五张图画出所选代际的整体结构：每层有什么、各几个、谁给谁供电供冷。`,
   sum: '把计算、供电、制冷放在一起算：一个训练任务在整座 AIDC 上的可用度是多少，达不达标。',
   weak: '把整座的故障损失拆到模块，从大到小排出来，回答“先改哪里”。',
   risk: '按预期年损失识别设施风险，选择保护措施和评测场景。',
-  inbox: '设计、评测、现网运行送回来的条目：要改什么、改成多少，由这一环决定采纳还是退回。',
+  impact: '评估供电与制冷自动恢复失效时的影响范围、恢复目标及安全依据。',
+  inbox: '设计、评测、现网反馈送回来的条目：要改什么、改成多少，由这一环决定采纳还是退回。',
   spec: 'Atlas 950 超节点的官方规格，以及每个数出自哪份公开资料、哪些是推算。',
   src: '页面上每个数的出处：华为公开图纸、官方资料、ReMAP、二手报道、推算还是假设。',
   rela: '把整座的可用度目标分四步（现状、分配、设计、验证）落到每一层、每个模块。',
@@ -130,19 +133,21 @@ function SchemeMenu() {
 }
 
 function Workbench() {
+  const gen = genNow();
   const tab = useStore((s) => s.tab), group = groupOf(tab), failed = useStore((s) => s.failed);
   const openFb = useFeedback().filter((f) => f.to === 'analyze' && f.status === 'open').length;
   const tabs = useRef<HTMLDivElement>(null);
   // 当前子页签滚进可见范围（窄屏上"计算"一组有 9 个子页）
   useEffect(() => { tabs.current?.querySelector('button.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [tab]);
-  const name = TABS.find((t) => t[0] === tab)![1];
+  const tabName = (id:string) => gen==='gen2' && id==='power' ? '供电依赖图' : gen==='gen2' && id==='cool' ? '制冷依赖图' : TABS.find((t) => t[0] === id)![1];
+  const name = tabName(tab);
   return <>
     <nav className="pg-nav">
       <div className="pg-seg">{GROUPS.map(([id, n, subs]) => <button key={id} className={group[0] === id ? 'on' : ''} onClick={() => setState({ tab: subs[0] })}>{n}</button>)}</div>
       <div className="pg-tabs" ref={tabs}>
         {group[2].map((id) => (
           <button key={id} className={tab === id ? 'on' : ''} onClick={() => setState({ tab: id })}>
-            {shortName(id, TABS.find((t) => t[0] === id)![1], group[0] === 'next')}{id === 'inbox' && openFb > 0 && <i>{openFb}</i>}
+            {shortName(id, tabName(id), group[0] === 'next')}{id === 'inbox' && openFb > 0 && <i>{openFb}</i>}
           </button>
         ))}
       </div>
@@ -152,15 +157,15 @@ function Workbench() {
         <SchemeMenu />
       </div>
     </nav>
-    <p className="pg-lead" data-tab={tab}><b>{name}</b><span title={LEAD[tab]}>{LEAD[tab]}</span><StageFlow stage="analyze" /></p>
+    <p className="pg-lead" data-tab={tab}><b>{name}</b><span title={LEAD[tab]}>{gen==='gen2' && tab==='power' ? '追踪构网储能、双路固态变压器、800 V 直流母线与侧柜保护。' : gen==='gen2' && tab==='cool' ? '查看空冷岛、补冷、蓄冷与二次侧环路的运行状态。' : LEAD[tab]}</span><StageFlow stage="analyze" /></p>
     <div className="wb-body" data-tab={tab}>
-      {tab === 'arch' ? <ArchTab gen="gen1" key="a1" /> : tab === 'g2arch' ? <ArchTab gen="gen2" key="a2" /> : tab === 'gen' ? <GenTab />
-        : tab === 'sum' ? <RelTab scope="aidc" view="summary" key="s" /> : tab === 'rela' ? <RelTab scope="aidc" view="steps" key="a" /> : tab === 'relc' ? <RelTab scope="compute" key="c" />
-        : tab === 'prel' ? <RelTab scope="aidc" view="facility" groups={['fac-grid', 'fac-backup', 'fac-power']} key="p" /> : tab === 'crel' ? <RelTab scope="aidc" view="facility" groups={['fac-cooling']} key="cr" />
+      {tab === 'arch' ? <ArchTab gen={gen} key="a1" /> : tab === 'g2arch' ? <ArchTab gen="gen2" key="a2" /> : tab === 'gen' ? <GenTab />
+        : tab === 'sum' ? <RelTab scope="aidc" gen={gen} view="summary" key="s" /> : tab === 'rela' ? <RelTab scope="aidc" gen={gen} view="steps" key="a" /> : tab === 'relc' ? <RelTab scope="compute" key="c" />
+        : tab === 'prel' ? <RelTab scope="aidc" gen={gen} view="facility" groups={['fac-grid', 'fac-backup', 'fac-power']} key="p" /> : tab === 'crel' ? <RelTab scope="aidc" gen={gen} view="facility" groups={['fac-cooling']} key="cr" />
         : tab === 'g2risk' ? <RelTab scope="aidc" view="gens" gen="gen2" key="gr" /> : tab === 'g2rel' ? <RelTab scope="aidc" view="steps" gen="gen2" key="g2" />
-        : tab === 'risk' ? <RiskTab /> : tab === 'inbox' ? <div className="wb-page"><Inbox stage="analyze" /></div>
+        : tab === 'impact' ? <ImpactTab /> : tab === 'risk' ? <RiskTab /> : tab === 'inbox' ? <div className="wb-page"><Inbox stage="analyze" /></div>
         : tab === 'src' ? <SourcesTab /> : tab === 'weak' ? <WeakTab /> : tab === 'fault' ? <FaultDomainTab />
-        : tab === 'pfm' ? <FaultMechTab layer="power" key="pf" /> : tab === 'cfm' ? <FaultMechTab layer="cooling" key="cf" /> : tab === 'g2pfm' ? <FaultMechTab layer="power" gen="gen2" key="gpf" /> : tab === 'g2cfm' ? <FaultMechTab layer="cooling" gen="gen2" key="gcf" /> : tab === 'net' ? <TopologyTab /> : tab === 'flow' ? <FlowTab /> : tab === 'comm' ? <CommTab /> : tab === 'spare' ? <SpareTab /> : tab === 'serve' ? <ServeTab /> : tab === 'train' ? <TrainTab /> : tab === 'cool' ? <PlantTab sys="cooling" /> : tab === 'power' ? <PlantTab sys="power" /> : tab === 'compare' ? <CompareTab /> : <LegacyTab tab={tab} />}
+        : tab === 'pfm' ? <FaultMechTab gen={gen} layer="power" key="pf" /> : tab === 'cfm' ? <FaultMechTab gen={gen} layer="cooling" key="cf" /> : tab === 'g2pfm' ? <FaultMechTab layer="power" gen="gen2" key="gpf" /> : tab === 'g2cfm' ? <FaultMechTab layer="cooling" gen="gen2" key="gcf" /> : tab === 'net' ? <TopologyTab /> : tab === 'flow' ? <FlowTab /> : tab === 'comm' ? <CommTab /> : tab === 'spare' ? <SpareTab /> : tab === 'serve' ? <ServeTab /> : tab === 'train' ? <TrainTab /> : tab === 'cool' ? <PlantTab sys="cooling" /> : tab === 'power' ? <PlantTab sys="power" /> : tab === 'compare' ? <CompareTab /> : <LegacyTab tab={tab} />}
     </div>
   </>;
 }
@@ -201,6 +206,10 @@ export function mountWorkbench(host: HTMLElement) {
 // 页签变化时把地址栏跟上（不往历史里压：页签之间来回切不该把"后退"塞满）
 function Sync() {
   const tab = useStore((s) => s.tab);
-  useEffect(() => { if (location.hash !== pathOf(tab)) history.replaceState(null, '', pathOf(tab)); }, [tab]);
+  useLayoutEffect(() => {
+    // 刷新后首次渲染的副作用不能把已经切往设计、评测或孪生的地址写回分析页。
+    if (!/^#\/(?:analyze|workbench)(?:\/|$)/.test(location.hash) || getState().tab !== tab) return;
+    if (location.hash !== pathOf(tab)) history.replaceState(null, '', pathOf(tab));
+  }, [tab]);
   return <Workbench />;
 }

@@ -16,6 +16,7 @@ const GEN = genNow(), ZONE_WORD = CAMPUS.zoneWord;
 // ---------- 全站路由和常驻导航栏 ----------
 // 地址：#/ 总览（3D 在后面当背景）· #/twin 3D 孪生 · #/analyze/… 可靠性分析 · #/design、#/verify、#/field 另外三环。
 // 导航栏（index.html 的 #appbar）始终在同一个位置，换页只换它下面的内容；body[data-view] 决定哪一层可见。
+$('#ab-origin').onclick = () => import('../shared/Provenance.tsx').then(m => m.showSources());
 initDesign(GEN); initEmbeds();
 const stages = mountStages($('#stages'), GEN);
 const portal = mountPortal($('#portal'), {
