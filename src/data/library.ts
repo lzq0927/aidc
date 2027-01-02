@@ -218,7 +218,7 @@ export const MECHANISMS: Mechanism[] = [
   R('R-PROCESS', 'recover', 'compute', '进程重调度', '重新拉起进程并重新加载，成功后不回滚；现状成功率 30%，耗时 240 秒。硬件已坏时在原处重试必然失败', { toggle: true, p: 0.3, real: 240, src: 'ReMAP R-PROCESS' }),
   R('D-CLASSIFY', 'recover', 'compute', '故障分类与恢复动作匹配', '先判断故障是瞬态还是持续：硬件已坏时跳过重执行和进程重调度，直接隔离，不白费时间', { toggle: true, on: false, src: 'ReMAP D-RECOVERY-CLASSIFY' }),
   R('R-ELASTIC', 'recover', 'compute', '弹性恢复', '隔离故障资源所在的节点，重建通信域，任务在剩余节点上继续；成功率 99%，耗时 60 秒，之后回滚到检查点', { toggle: true, p: 0.99, real: 60, src: 'ReMAP R-ELASTIC' }),
-  R('R-MIGRATE', 'recover', 'compute', '任务倒换到热备超节点', '判定集群劣化、超节点失电或故障无法就地隔离时，把整个任务倒换到热备超节点，在那里从最近一次检查点恢复（CKPT 回滚）', { toggle: true, real: 240 }),
+  R('R-MIGRATE', 'recover', 'compute', '任务倒换到热备超节点', '判定集群劣化、超节点失电或故障无法就地隔离时，把整个任务倒换到热备超节点，训练从最近一次检查点恢复，推理先建后切。按模型假设，供水超过 25.8°C、送风超过 35°C、末端流量低于 90% 或结温达到 85°C 的节点不接新负载', { toggle: true, real: 240, src: '仿真假设 · sim.js / coolingReady、canTakeLoad' }),
   R('R-SDC', 'recover', 'compute', '静默故障干净 step 恢复', '已检出的静默故障从内存里的上一个干净 step 恢复，只重算被污染的几步，不回滚到检查点', { toggle: true, on: false, p: 0.9, real: 2, src: 'ReMAP R-SDC' }),
   R('R-CKPT', 'recover', 'compute', 'CKPT 回滚', '回到最近一次检查点：加载检查点 5 分钟，再重算检查点之后的进度；成功率 99%。保存间隔 10 分钟，故障落在周期里的位置是随机的，平均回到 5 分钟前，所以一次回滚平均影响 5 + 5 = 10 分钟', { p: 0.99, real: 300, src: 'ReMAP R-CKPT' }),
   R('R-MANUAL', 'recover', 'compute', '人工恢复', '自动恢复全部失败后人工诊断处理，4 小时', { real: 14400, src: 'ReMAP R-MANUAL' }),

@@ -109,6 +109,7 @@ const CH_START = 300;        // s，冷机启动时间（假设；只有下一�
 const HM_CAP = 5000 * SN_PER_POD / 4;         // kW，水力模块一组泵 + 板换能带的热量（假设：2 组带得动一个 POD）
 const HM_START = 30;         // s，备用泵组启动时间（假设）
 const CT_START = 30;         // s，冷却塔风机启动时间（假设）
+const T_FWS_WARN = 25.8;     // °C，模型一次侧供水高温告警线
 const T_FWS_SET = 25;        // °C，一次侧供水温度设定
 const LOOP_C1 = 90000 * SN_PER_POD / 4;       // kJ/K，一次侧管路里的水的热容：冷源全停时满载约 3 分钟升 20°C（假设）。当前一代图纸上没有蓄冷罐；下一代的蓄冷罐单独算（pod.tes）
 const COOL_UPS = 600;        // s，当前一代冷源 UPS 的电池能撑多久（图纸：冷却塔、水泵、TMU 接在冷源 UPS 输出上；时间是假设）
@@ -1331,7 +1332,7 @@ export class Sim {
       pod.heat = heat; pod.nCH = nCH; pod.nCT = nCT;
       if (pod.capacity >= heat) pod.tfws += (T_FWS_SET - pod.tfws) * Math.min(1, dt / 60);
       else pod.tfws = Math.min(60, pod.tfws + ((heat - pod.capacity) / LOOP_C1) * dt);
-      const hot = pod.tfws > 25.8;
+      const hot = pod.tfws > T_FWS_WARN;
       if (hot && pod.coolBulk) anyHot = true;
       this.edge(`tfws_${p}`, hot,
         () => !pod.coolBulk && this.log('impact', pod.chillers[0].id, `${zoneName(p)} 制冷量不足，一次侧供水温度开始上升`),
@@ -1615,6 +1616,17 @@ export class Sim {
     }
   }
 
+  // 空闲柜自身尚凉时，所在冷源可能已失效。不能把这样的柜当作可用热备。
+  coolingReady(sn) {
+    const pod = this.pods[sn.pod];
+    return pod.tfws <= T_FWS_WARN && pod.tair <= T_AIR_WARN && sn.cdu.flow >= 0.9 && sn.temp < T_THROTTLE;
+  }
+
+  canTakeLoad(sn) {
+    return this.coolingReady(sn) && sn.feeds > 0 && sn.icUp > 0 && sn.healthy === RACKS_PER_SN
+      && this.pods[sn.pod].ctl !== 'down' && !sn.racks.some(r => r.uf.some(x => !x.cleared));
+  }
+
   // ---------------- 指标 ----------------
   stepKpi(dt) {
     const c = this.comps, k = this.kpi;
@@ -1641,7 +1653,7 @@ export class Sim {
       if (pod.capFreq < 0.98) capped++;
       hotSn += pod.sns.filter((s) => s.temp > T_THROTTLE).length;
       if (pod.tair > T_AIR_WARN) hotAir++;
-      if (pod.feeds < 2 || pod.coolRed !== 'N+1' || pod.tfws > 25.8 || pod.facil.some(degraded) || pod.tair > T_AIR_WARN || pod.upss.some((u) => u.mode !== 'online') || pod.stoState !== 'ok' || pod.mgmts.some((m) => m.fault) || pod.sns.some((s) => s.iso.size > 0)) redundant = false;
+      if (pod.feeds < 2 || pod.coolRed !== 'N+1' || pod.tfws > T_FWS_WARN || pod.facil.some(degraded) || pod.tair > T_AIR_WARN || pod.upss.some((u) => u.mode !== 'online') || pod.stoState !== 'ok' || pod.mgmts.some((m) => m.fault) || pod.sns.some((s) => s.iso.size > 0)) redundant = false;
     }
     k.pue = (this.itPower * 1.035 + coolP) / Math.max(1, this.itPower);
     k.sla = this.jobs.reduce((s, j) => s + Math.min(1, j.thr), 0) / this.jobs.length;
@@ -1650,7 +1662,7 @@ export class Sim {
     k.coolRed = ['不足', 'N', 'N+1'][worstCool] + (worstCool < 2 ? ` ×${nCool}` : '');
     k.coolSt = ['fault', 'warn', 'ok'][worstCool];
     k.podOk = podOk;
-    k.spare = this.on('R-SPARE') ? this.snList.filter((s) => !s.job && s.healthy === RACKS_PER_SN && s.icUp > 0 && s.temp < T_THROTTLE && s.feeds > 0).length : 0;
+    k.spare = this.on('R-SPARE') ? this.snList.filter((s) => !s.job && !this.busy.has(s.id) && this.canTakeLoad(s)).length : 0;
     k.spareAll = this.snList.length - this.jobs.length;
     k.alarms = Object.values(c).filter((x) => x.status === 'fault').length + this.unitFaults.filter((x) => !x.cleared && x.kind !== 'rack' && (x.mode.type === 'hard' || x.detected)).length
       + this.jobs.filter((j) => j.status === 'warn' || j.status === 'fault').length + capped + hotSn + hotAir;

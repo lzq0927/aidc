@@ -369,9 +369,8 @@ export const workloadMethods = {
     const pods = this.podIds, cur = this.sns[j.sn], ci = pods.indexOf(cur.pod), bld = (p) => (+p <= pods.length / 2 ? 1 : 2);
     let best = null, bs = -Infinity;
     for (const s of this.snList) {
-      if (this.busy.has(s.id) || s.id === j.sn || this.pods[s.pod].ctl === 'down') continue;
+      if (this.busy.has(s.id) || s.id === j.sn || !this.canTakeLoad(s)) continue;
       if (!this.on('R-SPARE') && this.standby.has(s.id)) continue;   // 热备超节点关掉：预留的那几个不能用，只剩别的任务腾出来的
-      if (s.racks.some((r) => r.uf.length)) continue;
       const cc = this.snCap(s, j.kind);
       if (cc <= cap + 0.1) continue;
       const dist = Math.abs(pods.indexOf(s.pod) - ci) + (bld(s.pod) === bld(cur.pod) ? 0 : 8);
@@ -487,7 +486,12 @@ export const workloadMethods = {
       else if (j.inc.timer <= 0) this.advanceIncident(j);
     } else if (j.state === 'scaling') {
       j.timer -= dt;
-      if (j.timer <= 0) {
+      if (!this.canTakeLoad(this.sns[j.target])) {
+        // 先建后切期间，目标的供电或冷却条件也可能恶化。原副本仍在服务。
+        this.log('impact', j.id, `取消切流：热备超节点 ${j.target} 已不具备接管条件，${j.name} 保留原副本并重新选址`, { mech: 'R-MIGRATE', ok: false });
+        this.busy.delete(j.target);
+        j.state = 'running'; j.target = null; j.timer = 0;
+      } else if (j.timer <= 0) {
         this.moveJob(j, j.target); j.state = 'running'; this.hit('R-MIGRATE', true);
         this.log('recover', j.id, `倒换完成：${j.name} 的流量切到超节点 ${j.sn}（先建后切，业务无中断），超节点 ${j.from} 退出业务`, { mech: 'R-MIGRATE', flow: 'done', from: j.from, to: j.sn });
       }
@@ -529,7 +533,7 @@ export const workloadMethods = {
           ? `任务倒换：${this.sns[j.from].feeds === 0 ? `超节点 ${j.from} 已经掉电，停掉上面中断的 ${j.name}（P${j.prio}）` : `超节点 ${j.from} 不可用，停掉上面中断的 ${j.name}（P${j.prio}）`}，在 ${zoneName(this.sns[tgt].pod)} 的热备超节点 ${tgt} 重新拉起${this.sns[j.from].feeds === 0 ? `。超节点 ${tgt} 有自己的变压器和 UPS，${feedWords(this.sns[tgt])}` : ''}`
           : `任务倒换：超节点 ${j.from} 不可用，${j.name}（P${j.prio}）在热备超节点 ${tgt} 重建副本并切换流量`, { mech: 'R-MIGRATE', flow: train ? 'done' : 'run', ...link });
         if (train) this.log('action', j.id, `CKPT 回滚：在超节点 ${tgt} 回到最近一次检查点。${ckptWords(ck, rb)}`, { mech: 'R-CKPT', flow: 'run', ...link });
-      } else if (cap > 0.3) {
+      } else if (cap > 0.3 && this.coolingReady(cur)) {
         j.from = j.sn; j.state = 'migrating'; j.timer = j.total = train ? ck.restore : 60; this.edges[`queue_${j.id}`] = false; this.edges[`nospare_${j.id}`] = false;
         const rb = train ? this.ckptRollback(j, ck) : null;
         this.log('action', j.id, train ? `CKPT 回滚：超节点 ${j.sn} 恢复可用，${j.name} 原地回到最近一次检查点。${ckptWords(ck, rb)}` : `调度器：超节点 ${j.sn} 恢复可用，${j.name} 原地重启`, train ? { mech: 'R-CKPT', flow: 'run' } : null);

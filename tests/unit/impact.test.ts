@@ -90,3 +90,39 @@ describe('事件级暴露观测',()=>{
     expect(sim.ep.exposure.peakC).toBeNull();
   },300000);
 });
+
+describe('冷源故障时的热备准入',()=>{
+  for(const gen of ['gen1','gen2'] as const){
+    it(gen+' 空闲柜不能掩盖同分区失冷，先建后切须再次核对目标',()=>{
+      const sim=new Sim(7,{gen}) as any;
+      const j=sim.jobs.find((job:any)=>job.kind!=='train');
+      const source=j.sn;
+      const spare=sim.snList.find((sn:any)=>!sim.busy.has(sn.id) && sim.canTakeLoad(sn));
+      const pod=sim.pods[spare.pod];
+      expect(spare.temp).toBeLessThan(85);
+      const baseline=sim.kpi.spare;
+      pod.tfws=40;
+      sim.stepKpi(0);
+      expect(sim.kpi.spare).toBeLessThan(baseline);
+      expect(sim.canTakeLoad(spare)).toBe(false);
+      const target=sim.findTarget(j,0);
+      expect(sim.sns[target].pod).not.toBe(spare.pod);
+      sim.busy.delete(target);
+      pod.tfws=25;
+      expect(sim.canTakeLoad(spare)).toBe(true);
+      spare.cdu.flow=0.89;
+      expect(sim.canTakeLoad(spare)).toBe(false);
+      spare.cdu.flow=1;
+      pod.tair=36;
+      expect(sim.canTakeLoad(spare)).toBe(false);
+      pod.tair=25;
+      Object.assign(j,{state:'scaling',target:spare.id,timer:1});
+      sim.busy.add(spare.id);
+      pod.tfws=26;
+      sim.stepJob(j,1,new Set());
+      expect(j).toMatchObject({sn:source,state:'running',target:null});
+      expect(sim.busy.has(spare.id)).toBe(false);
+      expect(sim.events.some((e:any)=>e.msg.includes('取消切流'))).toBe(true);
+    },300000);
+  }
+});
