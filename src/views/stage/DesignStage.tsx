@@ -1,14 +1,17 @@
 // 02 可靠性设计：针对分析排出来的 top 风险选措施和机制，实时算收益，自检有没有问题。
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { facilityMeasures, type GenId } from '../../remap/aidc-scenario.ts';
 import { risks, type Risk } from '../../platform/risks.ts';
 import { DEFAULT_TARGET_AVAIL, benefit, hoursOfAvail, resetMeasures, set, toggleMeasure, useDesign } from '../../platform/design.ts';
 import { add } from '../../platform/feedback.ts';
-import { Inbox } from './Inbox.tsx';
-import { EmbedSlot } from './Embed.tsx';
+import { go } from '../../platform/route.ts';
+import { MCLASS, MECHANISMS, fmtReal, forGen, mechFor } from '../../data/library.ts';
+import { toast } from '../shared/toast.ts';
+import { setSub } from './Stage.tsx';
 
 const h2 = (v: number) => v.toFixed(2);
 const h3 = (v: number) => v.toFixed(3);
+const toAnalyzeInbox = { label: '去看', run: () => go({ view: 'stage', stage: 'analyze', rest: ['all', 'inbox'] }) };
 
 /** 自检：按现在选的措施，设计本身有没有说不通的地方。每条都能回馈出去。 */
 function checks(gen: GenId, rs: Risk[], b: ReturnType<typeof benefit>, target: number) {
@@ -44,66 +47,73 @@ function checks(gen: GenId, rs: Risk[], b: ReturnType<typeof benefit>, target: n
   return out;
 }
 
-export function DesignStage({ gen }: { gen: GenId }) {
+/** 一条横轴：0 在左（最好），越往右一年停得越久。目标是一道竖线，线左边算达标。 */
+function Gauge({ base, now, all, target, meets }: { base: number; now: number; all: number; target: number; meets: boolean }) {
+  const max = Math.max(base, target) * 1.08, x = (v: number) => `${Math.min(100, (v / max) * 100).toFixed(2)}%`;
+  return (
+    <div className="st-gauge" aria-hidden="true">
+      <div className="track" /><div className="ok" style={{ width: x(target) }} />
+      <span className="gp" style={{ left: x(all) }} title={`措施全上的极限 ${h2(all)} 小时`} /><span className="lb" style={{ left: x(all) }}>全上 {h2(all)}</span>
+      <span className="gp" style={{ left: x(base) }} title={`一条措施都不上 ${h2(base)} 小时`} /><span className="lb" style={{ left: x(base) }}>不上 {h2(base)}</span>
+      <span className="tg" style={{ left: x(target) }} /><span className="lb t" style={{ left: x(target) }}>目标 {h2(target)}</span>
+      <span className={'gp now ' + (meets ? 'good' : 'bad')} style={{ left: x(now) }} title={`现在的方案 ${h2(now)} 小时`} />
+    </div>
+  );
+}
+
+function Plan({ gen, param }: { gen: GenId; param?: string }) {
   const d = useDesign();
   const rs = useMemo(() => risks(gen), [gen]);
   const b = useMemo(() => benefit(d), [d]);
   const ms = useMemo(() => facilityMeasures(gen), [gen]);
+  useEffect(() => { if (param && rs.some((r) => r.id === param)) set({ risk: param }); }, [param, rs]);
   const sel = rs.find((r) => r.id === d.risk) ?? rs[0];
   const rowOf = (id: string) => b.rows.find((r) => r.id === id);
-  const cs = checks(gen, rs, b, d.targetHours);
+  const top = rs.slice(0, 12), maxH = Math.max(...top.map((r) => r.hours), 1e-9);
+  const nowOf = (r: Risk) => rowOf(r.id)?.hoursPerYear ?? r.hours;
 
   return (
-    <div className="page">
-      <p className="lead">
-        分析把 top 风险和目标交过来，这一环回答"上哪些措施、够不够"。左边点一条风险，右边勾措施，上面的数实时重算。
-        措施的效果（能把故障率降多少、冗余能接住多少）都是本项目按公开资料估的假设，不是厂商承诺，<b>勾选只改算出来的数，不改现场任何东西</b>。
-      </p>
-
-      <div className="st-cards">
-        <div className="st-card"><b>{h2(b.baseHours)}<small> 小时 / 年</small></b><span>一条措施都不上</span></div>
-        <div className={'st-card ' + (b.meets ? 'good' : 'bad')}><b>{h2(b.hours)}<small> 小时 / 年</small></b><span>现在选的 {d.measures.length} 条措施（可用度 {(b.availability * 100).toFixed(3)}%）</span></div>
-        <div className="st-card"><b>{h2(b.allHours)}<small> 小时 / 年</small></b><span>措施库全上的极限</span></div>
-        <div className="st-card"><b>{h2(d.targetHours)}<small> 小时 / 年</small></b><span>目标（设施侧可用度 {((1 - d.targetHours / 8760) * 100).toFixed(3)}%，本项目定的）</span></div>
+    <div className="st-page">
+      <div className="st-kpis">
+        <div className={'st-kpi ' + (b.meets ? 'good' : 'bad')}><span>现在的方案</span><b>{h2(b.hours)}<small>小时 / 年</small></b><em>设施侧可用度 {(b.availability * 100).toFixed(3)}% · {d.measures.length} 条措施</em></div>
+        <div className="st-kpi"><span>目标</span><b>{h2(d.targetHours)}<small>小时 / 年</small></b>
+          <select value={d.targetHours.toFixed(3)} onChange={(e) => set({ targetHours: +e.target.value })} title="设施侧可用度目标。公开资料里没有给，是本项目定的标准，可以改">
+            {[0.9990, 0.9995, DEFAULT_TARGET_AVAIL, 0.9998, 0.9999].map((a) => <option key={a} value={hoursOfAvail(a).toFixed(3)}>可用度 {(a * 100).toFixed(2)}%</option>)}
+          </select></div>
+        <div className={'st-kpi ' + (b.meets ? 'good' : 'bad')}><span>离目标</span><b>{b.meets ? '达标' : `+${h2(b.hours - d.targetHours)}`}{!b.meets && <small>小时</small>}</b><em>{b.meets ? `余量 ${h3(d.targetHours - b.hours)} 小时` : b.allHours > d.targetHours ? '措施全上也不够，要从结构上改' : '再加措施可以达标'}</em></div>
+        <div className="st-kpi"><span>措施的收益</span><b>−{h2(b.cut)}<small>小时 / 年</small></b><em>一条不上 {h2(b.baseHours)} · 全上 {h2(b.allHours)}</em></div>
       </div>
-
-      <div className={'st-verdict ' + (b.meets ? 'ok' : 'no')}>
-        <b>{b.meets ? '达标' : '不达标'}</b>
-        {b.meets ? `比目标好 ${h3(d.targetHours - b.hours)} 小时。` : `比目标差 ${h3(b.hours - d.targetHours)} 小时。`}
-        <span className="grow" style={{ flex: 1 }} />
-        <label>目标可用度
-          <select value={d.targetHours.toFixed(3)} onChange={(e) => set({ targetHours: +e.target.value })} style={{ marginLeft: 6, font: 'inherit' }}>
-            {[0.9990, 0.9995, DEFAULT_TARGET_AVAIL, 0.9998, 0.9999].map((a) => <option key={a} value={hoursOfAvail(a).toFixed(3)}>{(a * 100).toFixed(2)}% · {hoursOfAvail(a).toFixed(2)} 小时/年</option>)}
-          </select>
-        </label>
-        <button onClick={resetMeasures} title="回到可用度模型里默认启用的那几条">恢复默认措施</button>
+      <div className="st-panel" style={{ marginTop: 14, paddingBottom: 12 }}>
+        <Gauge base={b.baseHours} now={b.hours} all={b.allHours} target={d.targetHours} meets={b.meets} />
       </div>
 
       <div className="st-split">
-        <div className="st-pane">
-          <h4>分析交过来的 top 风险</h4>
-          <p className="hint">按现在选的措施算出来的年损失排序。括号里是原始值（一条措施都不上）。</p>
-          {rs.slice(0, 10).map((r) => {
-            const now = rowOf(r.id);
-            return (
-              <button key={r.id} className={'st-pick' + (sel?.id === r.id ? ' on' : '')} onClick={() => set({ risk: r.id })}>
-                <span className="r1"><b>{r.name}</b><span className="num">{h3(now?.hoursPerYear ?? r.hours)} h{now && Math.abs(now.hoursPerYear - r.hours) > 1e-6 ? ` （${h3(r.hours)}）` : ''}</span></span>
-                <span className="r2">{r.groupName} · 接不住时影响{r.blast} · 措施 {r.measures.length} 条 · 机制 {r.mechs.length} 条{r.modes.length === 0 ? ' · 仿真里没有这条故障' : ''}{r.novel ? ' · 新形态设备' : ''}</span>
-              </button>
-            );
-          })}
+        <div className="st-panel">
+          <div className="st-list-h">分析交来的 TOP 风险<span>按现在的方案 · 小时 / 年</span></div>
+          {top.map((r) => (
+            <button key={r.id} className={'st-pick' + (sel?.id === r.id ? ' on' : '')} onClick={() => set({ risk: r.id })}>
+              <span className="r1"><b>{r.name}</b><span className="num">{h3(nowOf(r))}</span></span>
+              <span className="r2">{r.groupName} · 措施 {r.measures.filter((m) => d.measures.includes(m.id)).length}/{r.measures.length} · 机制 {r.mechs.length}{r.modes.length === 0 ? ' · 仿真里没有这条故障' : ''}</span>
+              <span className="bar"><i style={{ width: `${(nowOf(r) / maxH) * 100}%` }} /></span>
+            </button>
+          ))}
         </div>
 
-        <div className="st-pane">
-          {!sel ? <p className="hint">左边选一条风险。</p> : <>
-            <h4>{sel.name}</h4>
-            <p className="hint">
-              {sel.groupName} · 一年接不住 {(rowOf(sel.id)?.perYear ?? sel.perYear).toFixed(2)} 次 · 每次影响{sel.blast} ·
-              台数{sel.basis === 'drawing' ? '按公开图纸' : '是假设'}{sel.novel ? ' · 新形态设备，取值更不可靠' : ''}
-            </p>
+        {sel && (
+          <div className="st-panel">
+            <div className="st-head">
+              <div>
+                <h3>{sel.name}</h3>
+                <div className="sub">{sel.groupName} · 一年接不住 {(rowOf(sel.id)?.perYear ?? sel.perYear).toFixed(2)} 次 · 每次影响{sel.blast} · 台数{sel.basis === 'drawing' ? '按公开图纸' : '是假设'}{sel.novel ? ' · 新形态设备，取值更不可靠' : ''}</div>
+              </div>
+              <div className="acts">
+                <button onClick={resetMeasures} title="回到可用度模型里默认启用的那几条">恢复默认措施</button>
+                <button className="primary" disabled={!sel.drive} title={sel.drive ? '到可靠性评测，把这条风险对应的故障跑一遍' : '事件仿真里没有这条故障，评测跑不了'} onClick={() => go({ view: 'stage', stage: 'verify', rest: ['cases', sel.id] })}>去评测验证</button>
+              </div>
+            </div>
 
             <h4>可选的措施</h4>
-            {sel.measures.length === 0 ? <p className="hint">措施库里没有针对这一项的条目。它现在只靠本来的冗余接住。</p>
+            {sel.measures.length === 0 ? <p className="st-hint">措施库里没有针对这一项的条目，它现在只靠本来的冗余接住。自检页会把这一点列出来。</p>
               : sel.measures.map((m) => {
                 const full = ms.find((x) => x.id === m.id)!;
                 return (
@@ -115,36 +125,85 @@ export function DesignStage({ gen }: { gen: GenId }) {
               })}
 
             <h4>兜这条风险的机制</h4>
-            {sel.mechs.length === 0 ? <p className="hint">事件仿真里没有对应的机制条目。</p>
-              : sel.mechs.map((m) => (
-                <div key={m.id} className="st-opt">
-                  <span><b>{m.id}</b> {m.name}<span className="d">{m.toggle ? '可以在评测里关掉做对比，看它到底兜住了什么。' : '不可开关：它是这套结构本来就有的，关掉没有对应的现实情形。'}</span></span>
-                </div>
-              ))}
+            {sel.mechs.length === 0 ? <p className="st-hint">事件仿真里没有对应的机制条目。</p>
+              : <div className="st-tags">{sel.mechs.map((m) => <button key={m.id} className="st-tag" title={`${m.id} · ${m.toggle ? '评测里可以关掉做对比' : '结构本来就有，不可开关'}。点击看这条机制`} onClick={() => setSub('mech', m.id)}>{m.name}</button>)}</div>}
 
-            <h4>评测能不能跑</h4>
-            <p className="hint">
-              {sel.modes.length ? <>能。事件仿真里对应 {sel.modes.map((m) => m.id).join('、')}，到评测环可以注入走一遍。</>
-                : <>不能。可用度模型里算了这一项，但故障模式库和事件仿真里没有这条故障。机制兜不兜得住，现在只有模型里的假设。</>}
+            <h4>评测</h4>
+            <p className="st-hint" style={{ margin: 0 }}>
+              {sel.modes.length ? <>事件仿真里对应 {sel.modes.map((m) => m.name).join('、')}{sel.presets.length ? `，另有 ${sel.presets.length} 个组合场景` : ''}。{sel.driveNote ?? ''}</>
+                : <>跑不了：可用度模型里算了这一项，但故障模式库和事件仿真里没有这条故障。机制兜不兜得住，现在只有模型里的假设。</>}
             </p>
-          </>}
-        </div>
+          </div>
+        )}
       </div>
-
-      <h3>设计自检</h3>
-      <p className="hint">按现在选的措施逐条检查。有问题的可以直接回馈给分析环，由它决定要不要改模型或重排优先级。</p>
-      {cs.map((c) => (
-        <div key={c.id} className={'st-verdict ' + (c.bad ? 'no' : 'ok')}>
-          <b>{c.bad ? '要处理' : '没问题'}</b><span style={{ flex: 1 }}>{c.text}</span>
-          {c.fb && <button onClick={() => { add({ from: 'design', to: c.fb!.to, kind: c.fb!.kind, title: c.fb!.title, detail: c.fb!.detail, source: 'local' }); alert('已回馈给可靠性分析。'); }}>回馈给分析</button>}
-        </div>
-      ))}
-
-      <h3>收到的回馈</h3>
-      <Inbox stage="design" />
-
-      <h3>内网平台</h3>
-      <EmbedSlot stage="design" gen={gen} />
     </div>
   );
+}
+
+function Mechs({ gen, param }: { gen: GenId; param?: string }) {
+  const rs = useMemo(() => risks(gen), [gen]);
+  const list = useMemo(() => forGen(MECHANISMS, gen).map((m) => mechFor(m, gen)), [gen]);
+  const covers = (id: string) => rs.filter((r) => r.mechs.some((m) => m.id === id));
+  useEffect(() => { if (param) document.getElementById(`mech-${param}`)?.scrollIntoView({ block: 'center' }); }, [param]);
+  return (
+    <div className="st-page">
+      {MCLASS.map((C) => {
+        const ms = list.filter((m) => m.cls === C.id);
+        if (!ms.length) return null;
+        return (
+          <div key={C.id}>
+            <h3>{C.name} <span className="st-hint" style={{ fontWeight: 400, marginLeft: 8 }}>{C.note}</span></h3>
+            <div className="st-panel pad0">
+              <table>
+                <thead><tr><th style={{ width: 230 }}>机制</th><th>做什么</th><th style={{ width: 150 }}>成功率 / 耗时</th><th style={{ width: 230 }}>兜着的风险</th><th style={{ width: 70 }} /></tr></thead>
+                <tbody>{ms.map((m) => {
+                  const cv = covers(m.id), first = cv.find((r) => r.drive);
+                  return (
+                    <tr key={m.id} id={`mech-${m.id}`} style={param === m.id ? { background: 'var(--accent-soft)' } : undefined}>
+                      <td><b>{m.name}</b><div className="st-hint" style={{ margin: '2px 0 0' }}>{m.id} · {m.toggle ? '可开关' : '固有'}</div></td>
+                      <td style={{ color: 'var(--ink-2)' }}>{m.desc.length > 96 ? <span title={m.desc}>{m.desc.slice(0, 96)}…</span> : m.desc}</td>
+                      <td className="num">{m.p != null ? `${m.cls === 'detect' ? '检出' : '成功'} ${(m.p * 100).toFixed(m.p > 0.995 ? 2 : 0)}%` : '—'}{m.real != null && <div className="st-hint" style={{ margin: 0 }}>{fmtReal(m.real)}</div>}{m.src && <div className="st-hint st-src" title={m.src}>出处 ⓘ</div>}</td>
+                      <td>{cv.length ? <div className="st-tags">{cv.map((r) => <button key={r.id} className="st-tag" onClick={() => setSub('plan', r.id)} title="在方案页里看这条风险">{r.name}</button>)}</div> : <span className="st-hint">不在 top 风险的对应表里</span>}</td>
+                      <td>{first && m.toggle && <button className="go" title="到可靠性评测：开着跑一遍、关掉跑一遍" onClick={() => go({ view: 'stage', stage: 'verify', rest: ['cases', m.id] })}>评测</button>}</td>
+                    </tr>
+                  );
+                })}</tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })}
+      <p className="st-hint" style={{ marginTop: 16 }}>成功率和耗时取公开资料与 ReMAP 机制库，标"假设"的是本项目按公开描述估的。内网数据接进来后由数据源覆盖层替换（src/platform/source.ts）。</p>
+    </div>
+  );
+}
+
+function Checks({ gen }: { gen: GenId }) {
+  const d = useDesign();
+  const rs = useMemo(() => risks(gen), [gen]);
+  const b = useMemo(() => benefit(d), [d]);
+  const cs = checks(gen, rs, b, d.targetHours), bad = cs.filter((c) => c.bad).length;
+  return (
+    <div className="st-page narrow">
+      <div className="st-kpis">
+        <div className={'st-kpi ' + (bad ? 'bad' : 'good')}><span>要处理</span><b>{bad}<small>项</small></b></div>
+        <div className="st-kpi"><span>检查了</span><b>{cs.length}<small>项</small></b></div>
+        <div className="st-kpi"><span>现在的方案</span><b>{h2(b.hours)}<small>小时 / 年</small></b></div>
+        <div className="st-kpi"><span>目标</span><b>{h2(d.targetHours)}<small>小时 / 年</small></b></div>
+      </div>
+      <div style={{ marginTop: 14 }}>
+        {cs.map((c) => (
+          <div key={c.id} className={'st-verdict ' + (c.bad ? 'no' : 'ok')}>
+            <b>{c.bad ? '要处理' : '没问题'}</b><span>{c.text}</span>
+            {c.fb && <button onClick={() => { add({ from: 'design', to: c.fb!.to, kind: c.fb!.kind, title: c.fb!.title, detail: c.fb!.detail, source: 'local' }); toast('已回馈给可靠性分析', toAnalyzeInbox); }}>回馈给分析</button>}
+          </div>
+        ))}
+      </div>
+      <p className="st-hint">自检只看设计本身说不说得通；机制在故障下到底兜不兜得住，要到可靠性评测里跑。</p>
+    </div>
+  );
+}
+
+export function DesignStage({ gen, sub, param }: { gen: GenId; sub: string; param?: string }) {
+  return sub === 'mech' ? <Mechs gen={gen} param={param} /> : sub === 'check' ? <Checks gen={gen} /> : <Plan gen={gen} param={param} />;
 }

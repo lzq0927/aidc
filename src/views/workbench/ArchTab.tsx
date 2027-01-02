@@ -1,6 +1,7 @@
 // 总体架构：从最外层的园区一层一层讲到机柜，每一层有几个、多少卡、多少功率，供电和制冷在这一层长什么样。
 // 数量和位置取自 model/campus.ts（3D 的园区布局也用它），所以这张图和 3D 是同一个规模。
 // 园区有两种布局（src/sim/layout.js）：wuhu = 华为公开图纸的象限，pod = 本项目原来的 POD。③ 楼、④ 分区剖面和容量表按布局画；页面上可以切换（切换要重新加载）。
+import { switchScene } from '../shell/scene-switch.ts';
 import { CAMPUS, LAYOUTS, campusOf, type Layout, HV_SITES, capacity, groupOrigin, levels, DC_SITES, GEN_SITES } from '../../model/campus.ts';
 import { exportSvg } from './TopologyTab.tsx';
 import { Cite } from './Cite.tsx';
@@ -10,7 +11,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 const C = { A: '#d99a00', B: '#7a4fe0', mv: '#b98a12', hv: '#5b6570', chs: '#1490d6', chr: '#e8691c', cw: '#1fa870', bat: '#f08a00', ink: '#27313b', line: '#8a949e' };
 const num = (n: number) => n.toLocaleString('en-US');
 /** 换布局：写进本地存储后重新加载（布局在加载时定，仿真、3D、这些图一起换）。 */
-const switchLayout = (v: Layout) => { try { localStorage.setItem('aidc.layout', v); } catch { /* 存不了就不换 */ return; } location.reload(); };
+const switchLayout = (v: Layout) => switchScene('aidc.layout', v);
 /** N 台里留 1 台备用的说法：4 → “3 用 1 备”。 */
 const P0 = (n: number) => `${n - 1} 用 1 备`;
 const mwText = (mw: number) => (mw >= 1000 ? `${(mw / 1000).toFixed(2)} GW` : mw >= 10 ? `${Math.round(mw)} MW` : mw >= 1 ? `${mw.toFixed(1)} MW` : `${Math.round(mw * 1000)} kW`);

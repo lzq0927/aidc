@@ -1,169 +1,106 @@
-// 首页：压在 3D 场景上的一层。四个环节横着排成一条链，上面是往前走的箭头，下面是往回馈的弧线。
-// 上面的数是模型现算的，不是写死的字。
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+// 总览（首页）：压在 3D 场景上的一层，背景透明，底下的园区慢慢转。
+// 这一页只回答两件事：这个平台是干什么的、四个环节怎么连。不放任何分析结果——结果在各环节里看。
+// 四个环节排成一条轨：从左往右是"交给下一环"，轨上方的弧线是"回馈给前面的环节"（六条，见 platform/stages.ts）。
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './portal.css';
-import { FEEDBACK_EDGES, FORWARD_TEXT, STAGES, type StageId } from '../../platform/stages.ts';
+import { FEEDBACK_EDGES, FORWARD_TEXT, STAGE, STAGES, type StageId } from '../../platform/stages.ts';
 import { useFeedback } from '../../platform/feedback.ts';
-import { headline, risks } from '../../platform/risks.ts';
-import { facilityMeasures, type GenId } from '../../remap/aidc-scenario.ts';
-import { MECHANISMS, forGen } from '../../data/library.ts';
-import { TABS } from '../workbench/store.ts';
-import { CAMPUS } from '../../model/campus.ts';
 
-const GAP = 16;
+const ARC_H = 92;
+const idx = (s: StageId) => STAGES.findIndex((x) => x.id === s);
 
-/** 每张卡右下角的一行字：这一环现在有多少东西。 */
-function counts(gen: GenId) {
-  const mech = forGen(MECHANISMS, gen), ms = facilityMeasures(gen);
-  return {
-    analyze: `${TABS.length} 个子页 · ${risks(gen).length} 项设施风险`,
-    design: `${mech.filter((m) => m.toggle).length} 条可开关机制 · ${ms.length} 项措施`,
-    verify: `${mech.filter((m) => m.toggle).length} 条机制各跑开 / 关两遍`,
-    field: '示例数据（真数据在内网）',
-  } as Record<StageId, string>;
-}
-
+/** 轨上方的回馈弧线。跨得越远拱得越高；悬停某一环时只点亮和它相连的。 */
 function Arcs({ width, lit }: { width: number; lit: StageId | null }) {
-  if (width <= 0) return <svg className="pt-arcs" />;
-  const col = (width - GAP * 3) / 4;
-  const cx = (i: number) => i * (col + GAP) + col / 2;
-  const idx = (s: StageId) => STAGES.findIndex((x) => x.id === s);
-  const H = 132;
+  if (width <= 0) return <svg className="pt-arcs" height={ARC_H} />;
+  const col = width / 4, cx = (i: number) => i * col + col / 2;
+  const geo = FEEDBACK_EDGES.map((e) => {
+    const a = idx(e.from), b = idx(e.to), hop = a - b;
+    // 同一环上发出和收到的弧线错开一点，不叠在同一个点上
+    return { key: `${e.from}-${e.to}`, what: e.what, on: lit === e.from || lit === e.to,
+      x1: cx(a) - 10 - (hop - 1) * 9, x2: cx(b) + 10 + (hop - 1) * 9, top: ARC_H - 8 - hop * 26, y0: ARC_H - 3 };
+  });
   return (
-    <svg className="pt-arcs" width={width} height={H} viewBox={`0 0 ${width} ${H}`}>
+    <svg className={'pt-arcs' + (lit ? ' has-lit' : '')} width={width} height={ARC_H} viewBox={`0 0 ${width} ${ARC_H}`} aria-hidden="true">
       <defs>
-        <marker id="pt-head" viewBox="0 0 8 8" refX="4" refY="7" markerWidth="7" markerHeight="7" orient="auto">
-          <path d="M0.5 7.5 L4 1 L7.5 7.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+        <marker id="pt-head" viewBox="0 0 8 8" refX="4" refY="6.4" markerWidth="7" markerHeight="7" orient="auto">
+          <path d="M1 6.6 4 1.6 7 6.6" fill="none" stroke="context-stroke" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
         </marker>
       </defs>
-      {FEEDBACK_EDGES.map((e) => {
-        const a = idx(e.from), b = idx(e.to), hop = Math.abs(a - b);
-        const x1 = cx(a), x2 = cx(b), d = hop === 1 ? 36 : hop === 2 ? 76 : 116;
-        const on = lit === e.from || lit === e.to;
-        const cls = on ? 'lit' : '';
-        return (
-          <g key={`${e.from}-${e.to}`} style={{ color: 'var(--back)' }}>
-            <path className={cls} markerEnd="url(#pt-head)" d={`M ${x1} 2 C ${x1} ${d + 12}, ${x2} ${d + 12}, ${x2} 8`} />
-            <text className={cls} x={(x1 + x2) / 2} y={d + 4} textAnchor="middle">{e.what}</text>
-          </g>
-        );
-      })}
+      {/* 先画完所有弧线，再画说明文字：文字永远压在线上面 */}
+      {geo.map((g) => <path key={g.key} className={g.on ? 'lit' : ''} markerEnd="url(#pt-head)" d={`M ${g.x1} ${g.y0} C ${g.x1} ${g.top - 14}, ${g.x2} ${g.top - 14}, ${g.x2} ${g.y0 - 3}`} />)}
+      {geo.map((g) => <text key={g.key} className={g.on ? 'lit' : ''} x={(g.x1 + g.x2) / 2} y={g.top + 2} textAnchor="middle">{g.what}</text>)}
     </svg>
   );
 }
 
 function Portal({ onTwin, onStage }: { onTwin: () => void; onStage: (s: StageId, rest?: string[]) => void }) {
-  const gen: GenId = useMemo(() => { try { return localStorage.getItem('aidc.gen') === 'gen2' ? 'gen2' : 'gen1'; } catch { return 'gen1'; } }, []);
   const fb = useFeedback();
   const [lit, setLit] = useState<StageId | null>(null);
   const [w, setW] = useState(0);
-  const cards = useRef<HTMLDivElement>(null);
+  const rail = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const el = cards.current; if (!el) return;
+    const el = rail.current; if (!el) return;
     const ro = new ResizeObserver(() => setW(el.clientWidth));
     ro.observe(el); setW(el.clientWidth);
     return () => ro.disconnect();
   }, []);
   useEffect(() => { document.title = 'ReMAP-AIDC · AIDC 端到端可靠性平台'; }, []);
-
-  const h = headline(gen), c = counts(gen), genName = gen === 'gen2' ? '下一代' : '当前一代';
   const openOf = (s: StageId) => fb.filter((f) => f.to === s && f.status === 'open').length;
-  const col = w > 0 ? (w - GAP * 3) / 4 : 0;
+  const linked = (s: StageId) => lit != null && (lit === s || FEEDBACK_EDGES.some((e) => (e.from === lit && e.to === s) || (e.to === lit && e.from === s)));
+  const L = lit ? STAGE[lit] : null;
 
   return (
-    <>
-      <div className="pt-top">
-        <span className="pt-brand">
-          <svg className="pt-mark" viewBox="0 0 16 16" aria-hidden="true">
-            <circle cx="8" cy="8" r="6.4" fill="none" stroke="#e9b949" strokeWidth="1.1" strokeDasharray="26 6" strokeLinecap="round" />
-            <circle cx="8" cy="8" r="2.1" fill="#58cbe6" />
-          </svg>
-          <b>ReMAP-AIDC</b><i>AIDC 端到端可靠性平台</i>
-        </span>
-        <span className="grow" />
-        <nav>
-          <button className="pt-link" onClick={() => onStage('analyze', ['all', 'src'])} title="页面上每个数出自哪份公开资料、哪些是推算、哪些是假设">数据来源</button>
-          <button className="pt-link" onClick={() => onStage('analyze', ['all', 'arch'])}>分层架构</button>
-          <button className="pt-3d" onClick={onTwin} title="进入 3D 数字孪生：逐级进入园区、机房楼、分区、超节点、机柜，可以注入故障看过程">
-            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1.2 12.4 4.3v5.4L7 12.8 1.6 9.7V4.3Z" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" /><path d="M1.6 4.3 7 7.4l5.4-3.1M7 7.4v5.4" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" /></svg>
-            3D 数字孪生
+    <div className="pt">
+      <section className="pt-hero">
+        <p className="pt-eyebrow"><i />AIDC 端到端可靠性平台</p>
+        <h1>从风险到设计，<br />从验证到现网。</h1>
+        <p className="pt-sub">分析、设计、评测、现网运行连成一条闭环：每一环的结论都能回馈给前面的环节，保障 AIDC 的可靠性与 Safety 目标达成。</p>
+        <div className="pt-cta">
+          <button className="pt-primary" onClick={onTwin} title="逐级进入园区、机房楼、超节点、机柜，注入故障看过程">
+            进入 3D 孪生
+            <svg viewBox="0 0 16 10" aria-hidden="true"><path d="M0 5h14M10 1l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
           </button>
-        </nav>
-      </div>
-
-      <div className="pt-hero">
-        <span className="pt-eyebrow">园区按{CAMPUS.layoutName}口径 · {genName}设施</span>
-        <h1>保障 AIDC 端到端可靠性的<em>四步闭环</em>：分析、设计、评测、现网反馈。</h1>
-        <p className="pt-sub">
-          一座 AIDC 的可用度由计算、供电、制冷三部分共同决定。这个平台把"现在能做到多少、先改哪里、改完够不够、真上线以后对不对"串成一条闭环：
-          每一步的结论都能往回送，前一步据此重算。下面的数由模型现算，只看供电和制冷。
-        </p>
-        <div className="pt-stats">
-          <div className="pt-stat"><b>{(h.availability * 100).toFixed(3)}<small>%</small></b><span>设施侧可用度（{genName}）</span></div>
-          <div className="pt-stat"><b>{h.hours.toFixed(2)}<small> 小时 / 年</small></b><span>供电和制冷折合整个任务停多久</span></div>
-          <div className="pt-stat"><b>{Math.round(h.topShare * 100)}<small>%</small></b><span>前三项占的比重：{h.topNames.join('、')}</span></div>
+          <button className="pt-ghost" onClick={() => onStage('analyze')}>从可靠性分析开始</button>
         </div>
-      </div>
+      </section>
 
-      <div className="pt-flow">
-        <div ref={cards} className={'pt-cards' + (lit ? ' dim' : '')}>
-          {STAGES.map((s) => {
-            const n = openOf(s.id);
-            const on = lit != null && (lit === s.id || FEEDBACK_EDGES.some((e) => (e.from === lit && e.to === s.id) || (e.to === lit && e.from === s.id)));
+      <section className="pt-loop" onMouseLeave={() => setLit(null)}>
+        <Arcs width={w} lit={lit} />
+        <div ref={rail} className={'pt-rail' + (lit ? ' dim' : '')}>
+          {STAGES.map((s, i) => {
+            const n = openOf(s.id), next = STAGES[i + 1];
             return (
-              <button key={s.id} className={'pt-card' + (on ? ' lit' : '')} onClick={() => onStage(s.id)}
-                onMouseEnter={() => setLit(s.id)} onMouseLeave={() => setLit(null)} onFocus={() => setLit(s.id)} onBlur={() => setLit(null)}>
-                <div className="pt-card-h"><span className="pt-no">{s.no}</span><h2>{s.name}</h2><span className="pt-en">{s.en}</span></div>
-                <p className="pt-q">{s.question}</p>
-                <div className="pt-io">
-                  <div><b>要什么</b><span>{s.inputs.join('、')}</span></div>
-                  <div><b>给什么</b><span>{s.outputs.join('、')}</span></div>
-                </div>
-                <div className="pt-foot">
-                  <span className={'pt-tag ' + s.impl}>{s.impl === 'local' ? '本平台已实现' : s.impl === 'partial' ? '本平台做了一部分' : '等内网接入'}</span>
-                  <span className="pt-tag">{c[s.id]}</span>
-                  {n > 0 && <span className="pt-badge"><i />{n} 条回馈待处理</span>}
-                </div>
+              <button key={s.id} className={'pt-stage' + (linked(s.id) ? ' lit' : '') + (lit === s.id ? ' cur' : '')} onClick={() => onStage(s.id)}
+                onMouseEnter={() => setLit(s.id)} onFocus={() => setLit(s.id)} onBlur={() => setLit(null)}>
+                <span className="pt-no">{s.no}<em>{s.en}</em></span>
+                <span className="pt-name">{s.name}
+                  <svg viewBox="0 0 16 10" aria-hidden="true"><path d="M0 5h14M10 1l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                </span>
+                <span className="pt-brief">{s.brief}</span>
+                {n > 0 && <span className="pt-badge" title={`${n} 条回馈等这一环处理`}><i />{n} 条回馈待处理</span>}
+                {next && <span className="pt-next" title={`交给${next.name}：${FORWARD_TEXT[`${s.id}>${next.id}`] ?? ''}`} aria-hidden="true">
+                  <svg viewBox="0 0 8 12"><path d="M1.5 1.5 6 6l-4.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                </span>}
               </button>
             );
           })}
         </div>
-        <div className="pt-arrows">
-          {STAGES.slice(0, -1).map((s, i) => {
-            const on = lit === s.id || lit === STAGES[i + 1].id;
-            return (
-              <span key={s.id} className={'pt-arrow' + (on ? ' lit' : '')} style={{ left: col > 0 ? `${(i + 1) * (col + GAP) - GAP / 2}px` : `${(i + 1) * 25}%` }}
-                title={`${s.name} → ${STAGES[i + 1].name}：${FORWARD_TEXT[`${s.id}>${STAGES[i + 1].id}`] ?? ''}`}>
-                <svg width="22" height="9" viewBox="0 0 22 9" aria-hidden="true"><path d="M0 4.5h19M15.4 1 19 4.5 15.4 8" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>
-              </span>
-            );
-          })}
-        </div>
-        <Arcs width={w} lit={lit} />
-        <div className="pt-arcs-cap">
-          <span className="f"><i />往前一步交出去的：{Object.values(FORWARD_TEXT).join(' · ')}</span>
-          <span className="b"><i />往回馈的六条线：鼠标放到任一环上看它连着谁</span>
-        </div>
-        <div className="pt-story">
-          <b>一条真实的例子</b>
-          <p>
-            分析排出下一代设施侧的第二大项是<em>侧柜超级电容（CBU）</em>，一年折合停 {risks('gen2').find((r) => r.id === 'sn-cbu')?.hours.toFixed(2) ?? '0.35'} 小时 →
-            设计选"在线健康监测 + 分批更换"，算完发现离目标还差，回馈给分析重排优先级 →
-            评测把同一条故障开关削峰限频各跑一遍，关掉以后训练从“变慢”变成“中断”，回馈给设计说这条机制要算在“保住任务不断”里 →
-            现网反馈报来容量衰减比手册快，建议寿命按 8 年算，回馈给分析换取值重算。
-          </p>
-        </div>
-      </div>
-
-      <div className="pt-note">
-        <p>
-          <b>这些数怎么来的：</b>耗时和可用度是仿真和模型的估算，没有真机实测；故障率和修复时长取公开文献与厂商手册，不是数据中心专有的数，更不是现场实测；
-          台数和分区按公开图纸，图纸上没有的是本项目的假设，页面上逐条标了出处。下一代没有公开图纸，结构和取值都是假设。
-          可靠性设计、可靠性评测、现网反馈三环的完整能力在内网，本平台留了接口（iframe + 消息协议 + 数据源覆盖层），内网数据接进来后这里的数会跟着换。
+        <p className="pt-cap">
+          {L ? <>
+            <b>{L.name}</b>
+            {STAGES[idx(L.id) + 1] && <span><i className="f" />交给{STAGES[idx(L.id) + 1].name}：{FORWARD_TEXT[`${L.id}>${STAGES[idx(L.id) + 1].id}`]}</span>}
+            {L.feedback.length > 0 && <span><i className="b" />回馈给{L.feedback.map((t) => STAGE[t].name.replace('可靠性', '')).join('、')}</span>}
+            {L.feedback.length === 0 && <span><i className="b" />接收设计、评测、现网运行的回馈</span>}
+          </> : <>
+            <span><i className="f" />从左到右，交给下一环</span>
+            <span><i className="b" />弧线，回馈给前面的环节</span>
+            <span className="pt-tip">悬停任一环节查看它的联动</span>
+          </>}
+          <button className="pt-src" onClick={() => onStage('analyze', ['all', 'src'])} title="页面上每个数出自哪份公开资料、哪些是推算、哪些是假设">数据口径与来源</button>
         </p>
-      </div>
-    </>
+      </section>
+    </div>
   );
 }
 
@@ -172,8 +109,8 @@ export function mountPortal(host: HTMLElement, hooks: { onTwin: () => void; onSt
   const root = createRoot(host);
   let open = false;
   return {
-    open() { if (open) return; open = true; host.classList.remove('hidden'); document.body.classList.add('on-portal'); root.render(<Portal {...hooks} />); },
-    close() { if (!open) return; open = false; host.classList.add('hidden'); document.body.classList.remove('on-portal'); root.render(null); },
+    open() { if (open) return; open = true; host.classList.remove('hidden'); root.render(<Portal {...hooks} />); },
+    close() { if (!open) return; open = false; host.classList.add('hidden'); root.render(null); },
     get isOpen() { return open; },
   };
 }

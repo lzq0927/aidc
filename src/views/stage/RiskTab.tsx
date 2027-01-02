@@ -4,13 +4,13 @@ import { useMemo, useState } from 'react';
 import { gaps, risks } from '../../platform/risks.ts';
 import { go } from '../../platform/route.ts';
 import { set as setDesign } from '../../platform/design.ts';
-import { facilityLoss, type GenId } from '../../remap/aidc-scenario.ts';
+import { facilityLoss } from '../../remap/aidc-scenario.ts';
+import { genNow } from '../shell/scene-switch.ts';
 
 const h3 = (v: number) => v.toFixed(3);
-const genOf = (): GenId => { try { return localStorage.getItem('aidc.gen') === 'gen2' ? 'gen2' : 'gen1'; } catch { return 'gen1'; } };
 
 export function RiskTab() {
-  const gen = useMemo(genOf, []);
+  const gen = useMemo(genNow, []);
   const [n, setN] = useState(12);
   const rs = useMemo(() => risks(gen), [gen]);
   const loss = useMemo(() => facilityLoss(gen), [gen]);
@@ -54,14 +54,14 @@ export function RiskTab() {
                 {r.driveNote && <span className="wb-note"><br />压机制用的是 {r.drive!.startsWith('preset:') ? `组合场景 ${r.drive!.slice(7)}` : r.drive}</span>}
               </td>
               <td>{r.basis === 'drawing' ? '台数按图纸' : '台数是假设'}{r.novel ? ' · 新形态' : ''}</td>
-              <td><button onClick={() => { setDesign({ risk: r.id }); go({ view: 'stage', stage: 'design', rest: [] }); }}>拿去设计</button></td>
+              <td><button className="wb-go" onClick={() => { setDesign({ risk: r.id }); go({ view: 'stage', stage: 'design', rest: ['plan', r.id] }); }}>去设计</button></td>
             </tr>
           ))}
         </tbody>
       </table>
       {n < rs.length && <p><button onClick={() => setN(rs.length)}>把剩下的 {rs.length - n} 项也列出来</button></p>}
       <p className="wb-note">
-        "拿去设计"会把这一条带到可靠性设计环，在那里勾措施、实时看收益够不够目标。
+        "去设计"会把这一条带到可靠性设计，在那里勾措施、实时看收益够不够目标。
         这张表的数和"薄弱点排序"页同源，都是 facilityLoss 现算的；区别是那一页讲怎么拆出来的，这一页讲交给下一环要用的东西。
       </p>
     </div>

@@ -18,44 +18,16 @@ h4 small, summary small { font-weight: 400; color: var(--faint); margin-left: 4p
 .glass { position: absolute; z-index: 10; background: var(--glass); backdrop-filter: blur(14px) saturate(1.2); border: 1px solid rgba(255, 255, 255, 0.7); border-radius: 12px; box-shadow: var(--shadow); }
 .x { border: 0; padding: 0 6px; font-size: 17px; line-height: 1; color: var(--muted); }
 
-/* 首页打开时：3D 照常在后面跑，前台只留首页这一层 */
-body.on-portal #topbar, body.on-portal #scale, body.on-portal #guide, body.on-portal #lib,
-body.on-portal #drawer, body.on-portal #inspector, body.on-portal #story, body.on-portal #disp-menu { display: none !important; }
-body.on-portal .label-layer { display: none !important; }   /* 场景上的文字标注会透过首页显出来，首页上不要 */
-/* 顶栏左上角的品牌按钮兼作"回首页" */
-#topbar .home { font-size: 13px; letter-spacing: 0.1em; font-weight: 600; margin-right: 6px; padding: 5px 10px; }
 
 #view { position: absolute; inset: 0; }
 #view canvas { display: block; }
 .label-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 1; }
 
 /* ---------- 顶栏 ---------- */
-#topbar { top: 10px; left: 10px; right: 10px; height: 42px; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 14px; z-index: 12; }
-.brand { font-size: 13.5px; letter-spacing: 0.01em; margin-right: 8px; white-space: nowrap; }
-#crumbs { display: flex; align-items: center; gap: 2px; color: var(--faint); min-width: 0; overflow: hidden; }
-#crumbs button { border: 0; padding: 3px 7px; color: var(--muted); }
-#crumbs button.on { color: var(--ink); font-weight: 600; }
-#crumbs .up { border: 1px solid var(--line); color: var(--ink); margin-right: 6px; padding: 2px 9px; }
-.tb { border: 0; padding: 5px 11px; }
-.tb.on { background: var(--ink); color: #fff; }
-.tbseg { margin: 0 2px; flex: none; } .tbseg button { padding: 4px 9px; white-space: nowrap; }
-#status { display: flex; align-items: center; gap: 7px; border: 0; padding: 5px 11px; margin-right: 6px; color: var(--muted); font-variant-numeric: tabular-nums; }
-#status i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
-#status[data-st="warn"] { color: var(--ink); } #status[data-st="warn"] i { background: var(--warn); }
-#status[data-st="fault"] { color: var(--fault); font-weight: 600; } #status[data-st="fault"] i { background: var(--fault); box-shadow: 0 0 0 3px rgba(217, 58, 58, 0.2); }
 
-/* 规模标注：写在场景左上角，不加底板 */
-#scale { position: absolute; z-index: 9; top: 62px; left: 10px; max-width: min(820px, calc(100vw - 400px)); pointer-events: none; padding: 7px 14px 8px;
-  background: rgba(251, 252, 253, 0.78); backdrop-filter: blur(10px); border-radius: 10px; box-shadow: 0 2px 10px rgba(22, 32, 48, 0.1); }
-#scale b { display: block; font-size: 17px; font-weight: 600; letter-spacing: 0.01em; line-height: 1.3; }
-#scale span { display: block; margin-top: 2px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
-#scale em { font-style: normal; font-weight: 600; }
-#scale em { color: var(--ink); }
-#scale span { color: #3a434c; }
 
 /* ---------- 弹出菜单 ---------- */
 .pop { top: 58px; padding: 10px 12px 12px; z-index: 13; }
-#scn-menu { right: 132px; width: 300px; padding: 6px; }
 #disp-menu { right: 10px; width: 264px; }
 #disp-menu h4:first-child { margin-top: 2px; }
 .scn-group { padding: 8px 8px 3px; font-size: 11px; color: var(--faint); }
@@ -150,13 +122,11 @@ details summary { cursor: pointer; margin: 14px 0 6px; font-size: 11.5px; font-w
 #tip em { display: block; font-style: normal; color: rgba(255, 255, 255, 0.5); font-size: 11px; margin-top: 1px; }
 
 ::-webkit-scrollbar { width: 6px; } ::-webkit-scrollbar-thumb { background: rgba(20, 26, 34, 0.16); border-radius: 3px; }
-@media (max-width: 1100px) { #scale b { font-size: 16px; } }
 
 /* ---------- 左侧库抽屉：故障模式库 / 机制库 / 业务 ---------- */
 #lib { top: 62px; left: 10px; bottom: 10px; width: 372px; display: flex; flex-direction: column; z-index: 11; transform: translateX(calc(-100% - 24px)); transition: transform 0.28s cubic-bezier(0.3, 0.7, 0.2, 1); }
 #lib.open { transform: none; }
 #lib.open ~ #inspector { left: 392px; }
-body:has(#lib.open) #scale { left: 392px; }
 .lib-group { margin: 14px 0 5px; font-size: 11.5px; font-weight: 600; color: var(--muted); }
 .lib-group small { font-weight: 400; color: var(--faint); margin-left: 6px; }
 .ft { font-style: normal; font-size: 10.5px; padding: 0 6px; border-radius: 4px; margin-right: 7px; white-space: nowrap; background: rgba(217, 58, 58, 0.12); color: #b02a2a; }
@@ -198,7 +168,7 @@ body:has(#lib.open) #scale { left: 392px; }
 @keyframes breathe { from { box-shadow: 0 0 0 0 rgba(43, 127, 217, 0.35); } to { box-shadow: 0 0 0 5px rgba(43, 127, 217, 0); } }
 
 /* 选中对象：可注入的故障模式、业务的节点网格与恢复阶梯 */
-#inspector { max-height: calc(100vh - 150px); overflow-y: auto; width: 300px; }
+#inspector { max-height: calc(100vh - var(--top) - 78px); overflow-y: auto; width: 300px; }
 .insp-modes { margin-top: 2px; } .mbtn { display: block; width: 100%; text-align: left; border: 0; border-radius: 6px; padding: 3px 4px; white-space: normal; font-size: 12px; }
 .npugrid i[data-st="recover"] { background: var(--active); } .npugrid i[data-st="slow"] { background: var(--warn); } .npugrid i[data-st="sdc"] { background: #8a5cd6; } .npugrid i[data-st="iso"] { background: #b9c3cd; }
 .dpgrid { display: grid; grid-template-columns: repeat(16, 1fr); gap: 2px; margin-top: 4px; }
@@ -213,8 +183,7 @@ body:has(#lib.open) #scale { left: 392px; }
 body { --l: 10px; --r: 10px; --b: 10px; }
 body:has(#lib.open) { --l: 392px; }
 body:has(#story:not(.hidden)) { --r: 420px; }
-#scale, body:has(#lib.open) #scale { left: var(--l); max-width: min(820px, calc(100vw - var(--l) - var(--r) - 10px)); }
-#inspector, #lib.open ~ #inspector { left: var(--l); right: auto; bottom: var(--b); max-height: calc(100vh - 150px - var(--b)); }
+#inspector, #lib.open ~ #inspector { left: var(--l); right: auto; bottom: var(--b); max-height: calc(100vh - var(--top) - 68px - var(--b)); }
 #drawer { z-index: 14; }
 
 #story { top: 62px; right: 10px; bottom: 10px; width: 400px; padding: 10px 12px 10px 13px; display: flex; flex-direction: column; }
@@ -294,14 +263,6 @@ body:has(#story:not(.hidden)) { --r: 420px; }
 .story-tag[data-st="off"] { background: rgba(236, 239, 242, 0.96); } .story-tag[data-st="off"] b, .story-tag[data-st="off"] span { color: #6b747d; }
 /* ---------- Atlas 950 超节点详图：白底工程图，按需打开 ---------- */
 #sn950 { position: absolute; inset: 0; z-index: 30; background: #f3f5f7; display: flex; flex-direction: column; }
-#sn950 > header { display: flex; align-items: center; gap: 18px; padding: 10px 14px 10px 18px; background: #fff; border-bottom: 1px solid var(--line); }
-#sn950 > header div b { font-size: 15px; margin-right: 10px; } #sn950 > header div span { color: var(--muted); }
-#sn950 > header .x { font-size: 22px; padding: 0 10px; }
-#sn950 > header .stage-bar { margin-right: 4px; }
-.wb-inbox { display: inline-flex; align-items: center; gap: 6px; }
-.wb-inbox i { font-style: normal; font-size: 10px; min-width: 15px; height: 15px; line-height: 15px; text-align: center; padding: 0 3px;
-  border-radius: 8px; background: rgba(43, 127, 217, 0.16); color: #1c5fa8; font-variant-numeric: tabular-nums; }
-.wb-inbox.on { border-color: rgba(43, 127, 217, 0.4); }
 #sn950 .body { flex: 1; display: flex; min-height: 0; }
 #sn950 .stage { flex: 1; min-width: 0; overflow: auto; display: flex; padding: 6px 10px; }
 #sn950 .info { width: 348px; flex: none; background: #fff; border-left: 1px solid var(--line); padding: 16px 16px 24px; overflow: auto; }
@@ -381,15 +342,8 @@ body:has(#story:not(.hidden)) { --r: 420px; }
 .ck-par[data-mode="save"] :is(label, h4)[data-m="load"], .ck-par[data-mode="load"] :is(label, h4)[data-m="save"] { display: none; }
 
 /* ---------- 设计仿真工作台（React）：沿用上面 #sn950 的样式，下面是新增部分 ---------- */
-#sn950 > header { flex-wrap: wrap; gap: 8px 12px; } #sn950 > header button { padding: 4px 10px; }
-.wb-sel { display: flex; align-items: center; gap: 6px; color: var(--muted); } .wb-sel select, .wb-name { font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); }
-.wb-name { width: 130px; }
-.wb-chip { padding: 2px 10px; border-radius: 10px; background: rgba(217, 58, 58, 0.12); color: #a82424; white-space: nowrap; }
+.wb-sel { display: flex; align-items: center; gap: 6px; color: var(--muted); } .wb-sel select { font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); }
 #sn950 button.link { border: 0; padding: 0 2px; color: #1a5ba6; text-decoration: underline; background: none; }
-.wb-tabs { display: flex; align-items: center; gap: 2px; padding: 6px 14px 0; background: #fff; border-bottom: 1px solid var(--line); }
-.wb-tabs button { border: 0; border-radius: 7px 7px 0 0; padding: 6px 13px; color: var(--muted); border-bottom: 2px solid transparent; }
-.wb-tabs button.on { color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
-.wb-msg { margin-left: auto; padding: 3px 12px; border-radius: 8px; background: #eef4fb; color: #1a4b86; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wb-body { flex: 1; min-height: 0; display: flex; }
 .wb-body > .body, .wb-body .legacy { flex: 1; min-width: 0; min-height: 0; display: flex; } .wb-body .legacy > .body { flex: 1; }
 .wb-body .legacy.sim { overflow: hidden; }
@@ -536,11 +490,6 @@ body:has(#story:not(.hidden)) { --r: 420px; }
 .rl .ar-svg { max-width: none; width: 100%; height: auto; }
 .rl .rl-pick button.on { background: var(--ink); color: #fff; border-color: var(--ink); } .rl .rl-risk td { vertical-align: top; } .rl .rl-risk td.rl-n { max-width: 260px; }
 /* 工作台二级页签：主页签下面一行 */
-.wb-subtabs { display: flex; align-items: center; gap: 4px; padding: 6px 14px; background: #f6f8fa; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-.wb-subtabs button { border: 1px solid transparent; border-radius: 14px; padding: 3px 12px; color: var(--muted); background: none; }
-.wb-subtabs button.on { color: var(--ink); font-weight: 600; background: #fff; border-color: var(--line); }
-.wb-subtabs .wb-note { margin: 0 0 0 auto; font-size: 12px; }
-.wb-tabs button.next { margin-left: 18px; font-style: italic; }
 /* 出处角标：不显眼，悬停或点开看出处 */
 .cite { display: inline-block; position: relative; margin-left: 3px; padding: 0 3px; font-size: 9px; line-height: 13px; border-radius: 3px; color: #8a949e; border: 1px solid #d5dbe1; background: #fff; cursor: help; vertical-align: 2px; font-style: normal; font-weight: 400; user-select: none; }
 .cite:hover { color: #27313b; border-color: #8a949e; }
@@ -555,8 +504,6 @@ body:has(#story:not(.hidden)) { --r: 420px; }
 .gn .wb-chart text.gn-flag { paint-order: stroke; stroke: #fff; stroke-width: 5px; stroke-linejoin: round; font-weight: 600; }
 
 /* ── 工作台打磨（2D）：每页一句话、薄弱点排序、设施侧故障域 ── */
-.wb-lead { margin: 0; padding: 6px 16px 7px; background: #fff; border-bottom: 1px solid var(--line); color: #4a5560; font-size: 12.5px; line-height: 1.5; flex: none; }
-.wb-lead b { margin-right: 10px; color: var(--ink); font-weight: 600; }
 .wb-page .wb-note, .wb-main .wb-note { color: #4a5560; line-height: 1.65; margin: 6px 0 10px; max-width: 1180px; }
 .wk .wb-cards em.sm { font-size: 15px; line-height: 1.35; } .wk .wb-cards span { line-height: 1.5; display: block; }
 #sn950 .wk .wk-t td:first-child, #sn950 .fd .wb-t td:first-child { width: auto; white-space: nowrap; color: var(--ink); }
@@ -579,19 +526,11 @@ body:has(#story:not(.hidden)) { --r: 420px; }
 .ar .ar-svg, .gn .ar-svg, .pl .pl-svg, .fd .fd-svg { min-width: 1180px; }
 
 /* ---------- 加载提示、首次操作提示、管线图例 ---------- */
-#boot { position: absolute; inset: 0; z-index: 40; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: #e9edf0; color: var(--ink); transition: opacity 0.4s; }
-#boot b { font-size: 18px; font-weight: 600; } #boot span { font-size: 13px; color: var(--muted); }
-#boot.done { opacity: 0; pointer-events: none; }
 #guide { position: absolute; z-index: 11; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px 18px; flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 40px); padding: 8px 12px 8px 16px; font-size: 12.5px; color: #3a434c; transition: opacity 0.6s; }
 #guide b { font-weight: 600; color: var(--ink); margin-right: 3px; } #guide .x { margin-left: 4px; }
 #guide.fade { opacity: 0; pointer-events: none; }
 .legend.lines i { width: 16px; height: 4px; border-radius: 2px; vertical-align: middle; }
 /* 顶栏在窄窗口下：先收紧间距，再把状态文字缩成一个圆点，路径只留最后两级 */
-#topbar .brand, #topbar .tb, #status { white-space: nowrap; flex: none; }
-#crumbs { flex: 0 1 auto; white-space: nowrap; } #crumbs button { white-space: nowrap; }
-@media (max-width: 1500px) { #topbar { gap: 2px; } .tb { padding: 5px 7px; } .tbseg button { padding: 4px 6px; } #status span { max-width: 150px; overflow: hidden; text-overflow: ellipsis; } }
-@media (max-width: 1320px) { #status span { display: none; } #crumbs > :not(.up):not(:nth-last-child(-n+3)) { display: none; } }
-@media (max-width: 1100px) { #topbar .brand { display: none; } }
 .wb-two { min-width: 0; } .wb-body > * { min-width: 0; }
 .gn .gn-tab { table-layout: auto; } .gn .gn-tab td:first-child { white-space: normal; } .gn .gn-tab th { white-space: nowrap; }
 /* 指标抽屉和故障过程同时打开：宽屏并排（故障过程让到抽屉左边），窄屏抽屉盖在故障过程上面（关掉抽屉就回来）；标题条跟着让开 */
@@ -599,5 +538,3 @@ body:has(#story:not(.hidden)) { --r: 420px; }
 body:has(#drawer.open) { --r: 356px; }
 @media (min-width: 1500px) { body:has(#drawer.open):has(#story:not(.hidden)) { --r: 766px; } body:has(#drawer.open) #story { right: 356px; } }
 #sn950 .gn .gn-tab { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12px; } #sn950 .gn .gn-tab td:first-child { white-space: normal; color: var(--muted); } #sn950 .gn .gn-tab :is(th, td):not(:first-child) { width: 64px; text-align: right; padding-right: 0; } #sn950 .gn .gn-tab td { padding: 4px 0; border-top: 1px solid var(--line); vertical-align: top; }
-/* 顶栏：窄屏时副标题让出位置、方案名输入框变窄，按钮不折到第二行 */
-@media (max-width: 1440px) { #sn950 > header > div:first-child { flex: 1 1 0; min-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } #sn950 > header .grow { display: none; } #sn950 > header .wb-name { width: 96px; } #sn950 > header { gap: 8px 10px; } }

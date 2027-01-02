@@ -1,12 +1,17 @@
 import './style.css';
+import './chrome.css';
 import { Sim, PRESETS, PRESETS_GEN2, PODS, BUILDINGS, SN_PER_POD, RACKS_PER_SN, ICS_PER_SN, NPU_PER_RACK, UPS_CAP, UPS_PER_SIDE, STATUS_TEXT, LAYOUT, ZONE_WORD, zoneName } from '../../sim/sim.js';
 import { LAYERS, FTYPE, FAULT_MODES as ALL_MODES, MODE, MCLASS, MECHANISMS as ALL_MECHS, MECH as ALL_MECH, fmtReal, forGen, modeFor, mechFor, modeOfType } from '../../data/library.ts';
 import { CAMPUS, capacity, levels } from '../../model/campus.ts';
-import { mountWorkbench } from '../workbench/Workbench.tsx';
+import { mountWorkbench, leafOf } from '../workbench/Workbench.tsx';
 import { mountPortal } from '../portal/Portal.tsx';
 import { mountStages } from '../stage/Stage.tsx';
 import { parse as parseRoute, go as goRoute } from '../../platform/route.ts';
 import { init as initDesign } from '../../platform/design.ts';
+import { openCount, subscribe as onFeedback } from '../../platform/feedback.ts';
+import { initEmbeds } from '../../platform/bridge.ts';
+import { STAGES } from '../../platform/stages.ts';
+import { genNow, layoutNow, sceneLabel, switchScene } from './scene-switch.ts';
 import { mountServeHud, overlayAt } from '../workbench/ServeHud.tsx';
 import { parseUnit, JOB_STATE, NODES_PER_SN, CORES_PER_NPU, STEP_SEC } from '../../sim/workload.js';
 import { buildSteps } from '../../sim/story.ts';
@@ -23,7 +28,7 @@ const mw = (kw) => (kw / 1000).toFixed(1);
 const pct = (v) => `${Math.round(v * 100)}%`;
 
 // 设施架构（当前一代 / 下一代）记在本地，切换时重新加载：3D 场景只在启动时搭一次
-const GEN = (() => { try { return localStorage.getItem('aidc.gen') === 'gen2' ? 'gen2' : 'gen1'; } catch { return 'gen1'; } })();
+const GEN = genNow();
 const sim = new Sim(undefined, { gen: GEN });
 // 故障库和机制库按这一代设施取：只属于另一代的条目不列；两代共用的条目在下一代里换成那套设备的说法
 const FAULT_MODES = forGen(ALL_MODES, GEN).map((m) => modeFor(m, GEN));
@@ -62,40 +67,53 @@ function renderCrumbs() {
 }
 
 // ---------- 规模标注：随当前层级变化 ----------
+// 平时只显示标题和三四个数（facts）；其余说明（more）鼠标放上去才展开。
 const N = { pod: PODS.length, sn: PODS.length * SN_PER_POD };
 function scaleInfo() {
-  const v = view, racks = (sns) => `${num(sns * RACKS_PER_SN)} 计算柜 + ${num(sns * ICS_PER_SN)} 互联柜`, cards = (sns) => `<em>${num(sns * RACKS_PER_SN * NPU_PER_RACK)} 张 NPU 卡</em>`;
-  if (v.level === 'campus' && v.zone === 'park') { const L = Object.fromEntries(levels().map((l) => [l.id, l])), c = capacity(); return ['AIDC 园区（GW 级）', `${L.building.count} 栋机房楼（3 排 × 4 栋）+ ${CAMPUS.genBuildings} 栋柴发楼 · ${L.pod.count} 个 ${ZONE_WORD} · ${num(L.sn.count)} 个超节点 · <em>${num(L.campus.cards)} 张 NPU 卡</em> · 峰值 IT ${(c.itMw / 1000).toFixed(2)} GW · ${CAMPUS.hv.stations} 座 220kV 变电站。只有 ${LAYOUT === 'wuhu' ? '1 号楼' : '1 号组团里的 1 号楼和 2 号楼南排'}逐柜仿真，其余是同构的外观`]; }
-  if (v.level === 'campus' && LAYOUT === 'wuhu') return ['1 号楼', `逐柜仿真：1 号楼整栋（${N.pod} 个象限，每个象限 ${SN_PER_POD} 个超节点，按华为公开图纸）· ${N.sn} 个超节点 · ${racks(N.sn)} · ${cards(N.sn)} · IT 负载 ${mw(sim.kpi.itPower)} MW`];
-  if (v.level === 'campus') return ['1 号楼 + 2 号楼南排', `逐柜仿真：1 号楼整栋（三排 12 个 POD）和 2 号楼南排（4 个 POD）· ${N.pod} 个 POD · ${N.sn} 个超节点 · ${racks(N.sn)} · ${cards(N.sn)} · IT 负载 ${mw(sim.kpi.itPower)} MW`];
+  const v = view, racks = (sns) => `${num(sns * RACKS_PER_SN)} 计算柜 + ${num(sns * ICS_PER_SN)} 互联柜`, cards = (sns) => `<em>${num(sns * RACKS_PER_SN * NPU_PER_RACK)}</em> 卡`;
+  // 设备这一级的说明本来是一句用 · 分开的话：前三段当 facts，后面的收进 more
+  const brief = (t, text) => { const parts = String(text).split(' · '); return { t, facts: parts.slice(0, 3), more: parts.slice(3).join(' · ') }; };
+  if (v.level === 'campus' && v.zone === 'park') {
+    const L = Object.fromEntries(levels().map((l) => [l.id, l])), c = capacity();
+    return { t: 'AIDC 园区', facts: [`${L.building.count} 栋机房楼`, `${num(L.sn.count)} 超节点`, `<em>${num(L.campus.cards)}</em> 卡`, `峰值 IT ${(c.itMw / 1000).toFixed(2)} GW`],
+      more: `机房楼 3 排 × 4 栋，另有 ${CAMPUS.genBuildings} 栋柴发楼、${CAMPUS.hv.stations} 座 220kV 变电站；共 ${L.pod.count} 个 ${ZONE_WORD}。只有 ${LAYOUT === 'wuhu' ? '1 号楼' : '1 号组团里的 1 号楼和 2 号楼南排'}逐柜仿真，其余是同构的外观。` };
+  }
+  if (v.level === 'campus') return { t: LAYOUT === 'wuhu' ? '1 号楼' : '1 号楼 + 2 号楼南排', facts: [`${N.pod} 个 ${ZONE_WORD}`, `${N.sn} 超节点`, cards(N.sn), `IT ${mw(sim.kpi.itPower)} MW`],
+    more: LAYOUT === 'wuhu' ? `逐柜仿真的范围：1 号楼整栋，每个象限 ${SN_PER_POD} 个超节点（按华为公开图纸）。${racks(N.sn)}。` : `逐柜仿真的范围：1 号楼整栋（三排 12 个 POD）和 2 号楼南排（4 个 POD）。${racks(N.sn)}。` };
   if (v.level === 'building') {
     const b = WINGS.find((x) => x.id === v.bld), p = b.pods.reduce((s, x) => s + sim.pods[x].power, 0), n = b.pods.length * SN_PER_POD;
-    return [b.name, `${b.pods.length} 个 ${ZONE_WORD} · ${n} 个超节点 · ${racks(n)} · ${cards(n)} · IT 负载 ${mw(p)} MW`];
+    return { t: b.name, facts: [`${b.pods.length} 个 ${ZONE_WORD}`, `${n} 超节点`, cards(n), `IT ${mw(p)} MW`], more: racks(n) };
   }
   const pod = sim.pods[v.pod];
   if (v.level === 'pod') {
     // 供电按超节点分（一个超节点一个供电单元，A、B 两侧）：列出几个超节点双路 / 单路 / 失电；冷源按 POD 共用
     const n2 = pod.sns.filter((s) => s.feeds === 2).length, n1 = pod.sns.filter((s) => s.feeds === 1).length, n0 = pod.sns.length - n2 - n1;
     const feed = n2 === pod.sns.length ? `${n2} 个供电单元都是 A、B 双路` : [n2 && `${n2} 个双路`, n1 && `${n1} 个单路`, n0 && `${n0} 个失电`].filter(Boolean).join('、');
-    return [zoneName(v.pod), `${SN_PER_POD} 个超节点 · ${racks(SN_PER_POD)} · ${cards(SN_PER_POD)} · 4 存储柜 · ${mw(pod.power)} MW · 供电按超节点分：${feed} · 冷却 ${pod.coolRed}`];
+    return { t: zoneName(v.pod), facts: [`${SN_PER_POD} 超节点`, cards(SN_PER_POD), `${mw(pod.power)} MW`, `冷却 ${pod.coolRed}`], more: `${racks(SN_PER_POD)} · 4 存储柜。供电按超节点分：${feed}。` };
   }
   if (v.level === 'sn') {
     const sn = sim.sns[v.sn], j = sim.jobs.find((x) => x.sn === v.sn);
-    return [`超节点 ${v.sn}`, `${racks(1)} · ${cards(1)} · ${mw(sn.power)} MW · 供电 ${['失电', '单路', 'A、B 双路'][sn.feeds]} · ${j ? `承载 ${j.name}（${j.kind === 'train' ? `同步训练，${(NODES_PER_SN - sn.iso.size) * 8} rank` : `在线推理，${NODES_PER_SN - sn.iso.size} 组副本`}）` : '热备'}`];
+    return { t: `超节点 ${v.sn}`, facts: [cards(1), `${mw(sn.power)} MW`, `供电 ${['失电', '单路', 'A、B 双路'][sn.feeds]}`, j ? j.name : '热备'],
+      more: `${racks(1)}${j ? ` · ${j.kind === 'train' ? `同步训练，${(NODES_PER_SN - sn.iso.size) * 8} rank` : `在线推理，${NODES_PER_SN - sn.iso.size} 组副本`}` : ''}` };
   }
   const c = sim.comps[v.rack];
   if (c.type === 'rack') {
-    if (v.npu != null) return [`${c.short} · 节点 ${v.node + 1} · NPU ${v.npu + 1}`, `<em>${CORES_PER_NPU} 个 AICore</em> （2 个 AI Die）· 4 个片上内存模块 · 2 个 IO Die · 悬停看每个核的频率，点击可在核上注入故障`];
-    if (v.node != null) return [`${c.short} · 节点 ${v.node + 1}`, `NPU 刀片 <em>8 张昇腾 950DT</em>（冷板液冷）+ CPU 刀片 2 个鲲鹏 950 · 点击 NPU 可打开看到 AICore`];
-    return [c.name, `8 个计算节点 × 8 卡 = <em>${NPU_PER_RACK} 张 NPU 卡</em> · ${c.power.toFixed(0)} kW · 背部 4 块灵衢互联刀片（128 个 800G 光口）· 2 块 IO 转换刀片 · 点击节点可抽出`];
+    if (v.npu != null) return brief(`${c.short} · 节点 ${v.node + 1} · NPU ${v.npu + 1}`, `<em>${CORES_PER_NPU}</em> 个 AICore（2 个 AI Die） · 4 个片上内存模块 · 2 个 IO Die · 悬停看每个核的频率，点击可在核上注入故障`);
+    if (v.node != null) return brief(`${c.short} · 节点 ${v.node + 1}`, `NPU 刀片 <em>8</em> 张昇腾 950DT（冷板液冷） · CPU 刀片 2 个鲲鹏 950 · 点击 NPU 可打开看到 AICore`);
+    return brief(c.name, `8 节点 × 8 卡 = <em>${NPU_PER_RACK}</em> 卡 · ${c.power.toFixed(0)} kW · 点击节点可抽出 · 背部 4 块灵衢互联刀片（128 个 800G 光口） · 2 块 IO 转换刀片`);
   }
-  if (c.type === 'ic') return [c.name, `4 台灵衢互联设备（L2）· 每台 128 个 800G 光口 · 承载 2 个平面 · ${c.power.toFixed(0)} kW · 连接本超节点 ${RACKS_PER_SN} 个计算柜`];
-  if (c.type === 'cdu') { const ps = sim.sns[c.sn].pumps; return [c.name, ps.length > 2 ? `${ps.length} 台 TMU（每台自带板式换热器和循环泵）+ 公共集管 · 图纸每个供电单元 ${ps.length} 台，3 用 1 备是假设，内部布置是示意 · ${ps.filter((p) => !p.fault).length} 台在转 · 二次侧流量 ${pct(c.flow)}` : `冷量分配单元 · 板式换热器 + 双泵（1 用 1 备）· 二次侧流量 ${pct(c.flow)}`]; }
-  if (c.type === 'ups') return [c.name, `${UPS_PER_SIDE} 台 600kVA 并联（图纸）· 只带超节点 ${c.sn} · 负载 ${mw(c.load)} MW（${pct(c.load / UPS_CAP)}）· 每台配一个屋面电池柜，备电时间是假设`];
-  if (c.type === 'sto') return [c.name, `12 个存储节点 × 24 块 NVMe 盘 · 存放检查点和数据集 · 本${ZONE_WORD === 'POD' ? ' POD ' : '象限'}4 柜纠删码（容忍 1 柜）`];
-  return [c.name, ''];
+  if (c.type === 'ic') return brief(c.name, `4 台灵衢互联设备（L2） · 承载 2 个平面 · ${c.power.toFixed(0)} kW · 每台 128 个 800G 光口 · 连接本超节点 ${RACKS_PER_SN} 个计算柜`);
+  if (c.type === 'cdu') { const ps = sim.sns[c.sn].pumps; return ps.length > 2 ? brief(c.name, `${ps.length} 台 TMU · ${ps.filter((p) => !p.fault).length} 台在转 · 二次侧流量 ${pct(c.flow)} · 每台自带板式换热器和循环泵，接公共集管 · 图纸每个供电单元 ${ps.length} 台，3 用 1 备是假设，内部布置是示意`) : brief(c.name, `冷量分配单元 · 双泵 1 用 1 备 · 二次侧流量 ${pct(c.flow)} · 板式换热器`); }
+  if (c.type === 'ups') return brief(c.name, `${UPS_PER_SIDE} 台 600kVA 并联 · 负载 ${mw(c.load)} MW（${pct(c.load / UPS_CAP)}） · 只带超节点 ${c.sn} · 台数按图纸；每台配一个屋面电池柜，备电时间是假设`);
+  if (c.type === 'sto') return brief(c.name, `12 个存储节点 × 24 块 NVMe 盘 · 4 柜纠删码（容忍 1 柜） · 存放检查点和数据集`);
+  return { t: c.name, facts: [], more: '' };
 }
-function updateScale() { const [t, s] = scaleInfo(); $('#scale').innerHTML = `<b>${t}</b><span>${s}</span>`; }
+let scaleSig = '';
+function updateScale() {
+  const { t, facts, more } = scaleInfo(), html = `<b>${t}</b>${facts.length ? `<div class="facts">${facts.map((f) => `<span>${f}</span>`).join('')}</div>` : ''}<p class="more">${more || ''}</p>`;
+  if (html === scaleSig) return;
+  scaleSig = html; const box = $('#scale'); box.innerHTML = html; box.classList.toggle('has-more', !!more);
+}
 
 // ---------- 状态 + 指标抽屉 ----------
 const KPIS = [
@@ -176,7 +194,7 @@ $('#btn-top').onclick = () => { userMoved(); twin.setTop(!twin.top); };
 twin.onTop = (on) => $('#btn-top').classList.toggle('on', on);
 // Atlas 950 超节点详图
 const sn950 = mountWorkbench($('#sn950')); window.sn950 = sn950;
-sn950.onToggle = (on) => { $('#btn-950').classList.toggle('on', on); serveHud.cover(on); };
+sn950.onToggle = (on) => serveHud.cover(on);
 // 在工作台的组网图上点一个计算柜：回到 3D，定位到当前（或 1-1）超节点里的那个柜
 sn950.onLocate = (kind, i) => { sn950.close(); const sn = view.sn || '1-1', [p, k] = sn.split('-'); userMoved(); twin.focusSn(sn); twin.select(`${kind}_${p}_${k}_${i}`); };
 // 推理容错演示：工作台里点"在 3D 里看"，回到机柜内部，这个柜的卡按推理服务的引擎状态显示；播放进度和 2D 共用
@@ -210,41 +228,91 @@ sn950.plant = {
 };
 sn950.arch = (lv) => { sn950.close(); userMoved(); ({ park: () => twin.park(), group: () => twin.overview(), building: () => twin.building('1'), pod: () => twin.focusPod('1'), sn: () => twin.focusSn('1-1') })[lv](); };
 const openPlant = (sys, comp) => { const c = sim.comps[comp]; sn950.setState({ plant: { pod: c?.pod || view.pod || sn950.state.plant.pod, sel: comp } }); sn950.open(sys === 'power' ? 'power' : 'cool'); };
-// 在机柜内部打开时直接看计算柜内部那一页，其余层级看整机组网
-$('#btn-950').onclick = () => (sn950.isOpen ? sn950.close() : sn950.open(view.level === 'rack' && sim.comps[view.rack]?.type === 'rack' ? 'cab' : undefined));
 
-// ---------- 平台的四个环节和首页 ----------
-// 地址：#/ 首页（3D 在后面当背景）· #/twin 3D · #/analyze/… 可靠性分析（工作台，它自己接地址）· #/design、#/verify、#/field 另外三环
-initDesign(GEN);
+// ---------- 全站路由和常驻导航栏 ----------
+// 地址：#/ 总览（3D 在后面当背景）· #/twin 3D 孪生 · #/analyze/… 可靠性分析 · #/design、#/verify、#/field 另外三环。
+// 导航栏（index.html 的 #appbar）始终在同一个位置，换页只换它下面的内容；body[data-view] 决定哪一层可见。
+initDesign(GEN); initEmbeds();
 const stages = mountStages($('#stages'), GEN);
 const portal = mountPortal($('#portal'), {
   onTwin: () => goRoute({ view: 'twin', rest: [] }),
   onStage: (s, rest = []) => goRoute({ view: 'stage', stage: s, rest }),
 });
 window.portal = portal;
-/** 首页显示时让园区慢慢自转当背景；进 3D 以后停掉，镜头交还给人。 */
+let curView = '';
+/** 总览显示时让园区慢慢自转当背景，画面中心挪到右上（左边和下边是字）；进 3D 以后停掉，镜头交还给人。 */
 function cinematic(on) {
   twin.controls.autoRotate = on;
-  twin.controls.autoRotateSpeed = 0.16;
-  if (on) { follow = true; twin.park(); }
+  twin.controls.autoRotateSpeed = 0.14;
+  if (on) { follow = true; twin.select(null); twin.park(); }
 }
+const navBtns = [...$('#ab-nav').querySelectorAll('button')], navInd = $('#ab-ind');
+function syncNav() {
+  let on = null;
+  for (const b of navBtns) { const hit = b.dataset.to === curView; b.classList.toggle('on', hit); if (hit) on = b; }
+  navInd.style.opacity = on ? 1 : 0;
+  if (on) { navInd.style.width = `${on.offsetWidth - 24}px`; navInd.style.transform = `translateX(${on.offsetLeft + 12}px)`; }
+}
+function syncBadges() { for (const b of navBtns) { const em = b.querySelector('em'); if (em) { const n = openCount(b.dataset.to); em.textContent = n ? String(n) : ''; em.title = n ? `${n} 条回馈待处理` : ''; } } syncNav(); }
 function applyRoute() {
-  const r = parseRoute();
-  if (r.view === 'portal') { sn950.close(); stages.close(); portal.open(); cinematic(true); return; }
-  portal.close(); cinematic(false);
-  if (r.view === 'stage' && r.stage !== 'analyze') { sn950.close(); stages.open(r.stage); return; }
-  stages.close();
-  // 分析环（工作台）和 3D 由工作台自己的 hashchange 处理，这里只负责把另外两层收掉
+  const r = parseRoute(), v = r.view === 'stage' ? r.stage : r.view;
+  if (r.view === 'portal') { sn950.hide(); stages.close(); portal.open(); if (curView !== 'portal') cinematic(true); }
+  else {
+    portal.close(); if (curView === 'portal') cinematic(false);
+    if (r.view === 'stage' && r.stage === 'analyze') { stages.close(); sn950.show(leafOf(r.rest)); }
+    else if (r.view === 'stage') { sn950.hide(); stages.open(r.stage, r.rest); }
+    else { sn950.hide(); stages.close(); }
+  }
+  twin.asleep = r.view === 'stage';   // 环节页是实底，盖住了 3D：这时候不渲染，把显卡让出来
+  curView = v; document.body.dataset.view = v;
+  document.title = `${v === 'portal' ? '' : v === 'twin' ? '3D 孪生 · ' : `${STAGES.find((x) => x.id === v)?.name ?? ''} · `}ReMAP-AIDC`;
+  closeScene(); syncNav(); uiAcc = 1;
 }
+for (const b of navBtns) {
+  const to = b.dataset.to, st = STAGES.find((x) => x.id === to);
+  b.title = st ? `${st.no} ${st.name}：${st.brief}` : to === 'portal' ? '总览：四个环节和它们之间的联动' : '3D 数字孪生：逐级进入园区、机房楼、超节点、机柜，注入故障看过程';
+  b.onclick = () => goRoute(to === 'portal' ? { view: 'portal' } : to === 'twin' ? { view: 'twin', rest: [] } : { view: 'stage', stage: to, rest: [] });
+}
+$('#ab-brand').onclick = () => goRoute({ view: 'portal' });
+onFeedback(syncBadges);
+addEventListener('resize', syncNav);
+
+// 场景口径：园区布局（芜湖图纸 / POD）和设施架构（当前一代 / 下一代）。全站共用，都是页面加载时定的，
+// 换一个要重新加载——过渡由 scene-switch.ts 盖住（启动画面淡入 → 加载 → 淡出），中间不会露出没排版的页面。
+const sceneBtn = $('#ab-scene'), sceneMenu = $('#scene-menu');
+function closeScene() { sceneMenu.classList.add('hidden'); sceneBtn.classList.remove('on'); }
+sceneBtn.firstElementChild.textContent = sceneLabel();
+sceneBtn.onclick = (e) => { e.stopPropagation(); const open = sceneMenu.classList.toggle('hidden'); sceneBtn.classList.toggle('on', !open); };
+{
+  const pick = (sel, cur, key) => { for (const b of $(sel).children) { b.classList.toggle('on', b.dataset.v === cur); b.onclick = () => { if (b.dataset.v !== cur) { closeScene(); switchScene(key, b.dataset.v); } }; } };
+  pick('#seg-layout', layoutNow(), 'aidc.layout'); pick('#seg-gen', GEN, 'aidc.gen');
+  const h = $('#lv-hint'); if (h) h.textContent = `点击逐级进入：园区 → 机房楼 → ${ZONE_WORD} → 超节点 → 机柜 / 设备内部；Esc 返回上一级。`;
+  const pt = $('#podgrid-title'); if (pt) pt.textContent = `${ZONE_WORD} 状态 `;
+}
+addEventListener('pointerdown', (e) => { if (!e.target.closest('#scene-menu') && !e.target.closest('#ab-scene')) closeScene(); });
+
+// 场景里的文字标注：开 / 关（工具条上的"标注"，快捷键 L），以及密度（显示菜单里的 精简 / 完整）。故障始终会标。
+const labels = (() => { try { return { on: true, density: 'lite', ...JSON.parse(localStorage.getItem('aidc.labels') || '{}') }; } catch { return { on: true, density: 'lite' }; } })();
+function applyLabels() {
+  const layer = twin.labelRenderer.domElement;
+  layer.dataset.labels = labels.on ? 'on' : 'off'; layer.dataset.density = labels.density === 'full' ? 'full' : 'lite';
+  $('#btn-labels').classList.toggle('on', labels.on);
+  for (const b of $('#labelmode').children) b.classList.toggle('on', b.dataset.v === layer.dataset.density);
+  try { localStorage.setItem('aidc.labels', JSON.stringify(labels)); } catch { /* 存不了就只管这一次 */ }
+  twin.labelAcc = 1;
+}
+$('#btn-labels').onclick = () => { labels.on = !labels.on; applyLabels(); };
+for (const b of $('#labelmode').children) b.onclick = () => { labels.density = b.dataset.v; labels.on = true; applyLabels(); };
+applyLabels();
+
 addEventListener('hashchange', applyRoute);
-$('#btn-home').onclick = () => goRoute({ view: 'portal' });
-applyRoute();
 addEventListener('keydown', (e) => {
-  if (portal.isOpen) return;                                                      // 首页上不接快捷键
-  if (stages.current) { if (e.key === 'Escape') goRoute({ view: 'portal' }); return; }
-  if (sn950.isOpen) { if (e.key === 'Escape') sn950.close(); return; }
+  if (e.key === 'Escape' && !sceneMenu.classList.contains('hidden')) { closeScene(); return; }
+  if (curView !== 'twin') return;                                                 // 快捷键只在 3D 里生效
+  const typing = e.target.closest?.('input, select, textarea');
   if (e.key === 'Escape') { userMoved(); closePop(); twin.up(); }
-  else if ((e.key === 't' || e.key === 'T') && !e.ctrlKey && !e.metaKey && !e.target.closest?.('input')) { userMoved(); twin.setTop(!twin.top); }
+  else if ((e.key === 't' || e.key === 'T') && !e.ctrlKey && !e.metaKey && !typing) { userMoved(); twin.setTop(!twin.top); }
+  else if ((e.key === 'l' || e.key === 'L') && !e.ctrlKey && !e.metaKey && !typing) { labels.on = !labels.on; applyLabels(); }
   else if (e.key === ' ' && !e.target.closest?.('button, input')) { e.preventDefault(); togglePause(); }
 });
 
@@ -307,13 +375,6 @@ function buildFaultLib() {
     b.onclick = () => { sim.runPreset(p); setPaused(false); follow = true; focusKey = ''; twin.select(null); if (libTab) openLib(libTab); if (p.pod) twin.focusPod(p.pod, true); else twin.overview(); refresh(); };
     box.appendChild(b);
   }
-}
-// 顶栏两组切换：园区布局（芜湖图纸 / POD）和设施架构（当前一代 / 下一代）。都是页面加载时定的，切换就是记下选择后重新加载
-{
-  const pick = (sel, cur, key) => { for (const b of $(sel).children) { b.classList.toggle('on', b.dataset.v === cur); b.onclick = () => { if (b.dataset.v === cur) return; try { localStorage.setItem(key, b.dataset.v); } catch { /* 存不了就不切 */ } location.reload(); }; } };
-  pick('#seg-layout', LAYOUT, 'aidc.layout'); pick('#seg-gen', GEN, 'aidc.gen');
-  const h = $('#lv-hint'); if (h) h.textContent = `点击逐级进入：园区 → 机房楼 → ${ZONE_WORD} → 超节点 → 机柜 / 设备内部；Esc 返回上一级。`;
-  const pt = $('#podgrid-title'); if (pt) pt.textContent = `${ZONE_WORD} 状态 `;
 }
 $('#btn-random').onclick = () => { const r = sim.injectRandom(); if (r) { setPaused(false); follow = true; focusKey = ''; twin.select(r.path); if (libTab) openLib(libTab); } };
 $('#chk-random').onchange = (e) => { randomOn = e.target.checked; randomAcc = 0; };
@@ -759,8 +820,9 @@ function renderInspector(rebuild) {
 // ---------- 主循环 ----------
 function refresh() {
   updateKpis(); updateNav(); updateStory(); updateScale(); renderInspector(false); refreshLib(false);
-  // 右侧的过程面板和底部的曲线占掉一部分画面：3D 的画面中心相应移开
-  twin.setInset(0, $('#story').classList.contains('hidden') ? 0 : $('#story').offsetWidth + 10);
+  // 右侧的过程面板占掉一部分画面：3D 的画面中心相应移开。总览上字在左边和下边，画面中心挪到右上
+  if (curView === 'portal') twin.setInset(innerHeight * 0.2, -innerWidth * 0.3);
+  else twin.setInset(0, $('#story').classList.contains('hidden') ? 0 : $('#story').offsetWidth + 10);
   const open = $('#drawer').classList.contains('open');
   if (open) updateImpact();
   for (const c of charts) if (open || jobCharts.includes(c)) c.draw(sim.hist);
@@ -805,13 +867,18 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-// 场景已经生成：撤掉加载提示；第一次进来给一条操作提示，12 秒后淡出
-{ const bt = $('#boot'); if (bt) { bt.classList.add('done'); setTimeout(() => bt.remove(), 600); }
-  const gd = $('#guide'); let seen = false; try { seen = !!localStorage.getItem('aidc.guide'); } catch {}
+// 场景已经生成：先定下当前页，再让页面显形，画完头两帧后把启动画面淡出；第一次进 3D 给一条操作提示，12 秒后淡出
+applyRoute(); syncBadges();
+document.documentElement.classList.add('ready');
+requestAnimationFrame(() => requestAnimationFrame(() => { const bt = $('#boot'); bt.classList.remove('in'); bt.classList.add('done'); syncNav(); }));
+document.fonts?.ready?.then(syncNav);
+{ const gd = $('#guide'); let seen = false; try { seen = !!localStorage.getItem('aidc.guide'); } catch {}
   if (gd && !seen) {
     gd.classList.remove('hidden');
     const close = () => { gd.classList.add('fade'); setTimeout(() => gd.remove(), 700); try { localStorage.setItem('aidc.guide', '1'); } catch {} };
-    gd.querySelector('.x').onclick = close; setTimeout(close, 12000);
+    gd.querySelector('.x').onclick = close;
+    const arm = () => { if (curView === 'twin') setTimeout(close, 12000); else addEventListener('hashchange', arm, { once: true }); };
+    arm();
   } }
 // 调试辅助：按固定帧长推进 sec 秒的现实时间（浏览器标签页在后台被限速时使用）。和正常运行走同一条路径，逐步讲解的定格和快进都照常生效
 window.ff = (sec = 0) => { for (let i = 0, n = Math.round(sec / 0.05); i < n; i++) tick(0.05); refresh(); };

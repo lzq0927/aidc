@@ -3,34 +3,108 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light" />
   <title>ReMAP-AIDC · AIDC 端到端可靠性平台</title>
+  <!-- 首屏样式直接写在这里：脚本和样式表还没到的时候，页面上只有这一张启动画面，不会露出没排版的文字。
+       切换园区布局 / 设施架构要重新加载页面，重新加载前后盖的也是这一张，所以看起来是一次连续的过渡。 -->
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #eef1f4; }
+    html:not(.ready) body > :not(#boot) { visibility: hidden; }
+    #boot { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; visibility: visible !important;
+      background: radial-gradient(120% 90% at 50% 40%, #f7f9fb 0%, #e9edf1 70%, #e2e7ec 100%);
+      color: #12161b; font: 13px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+      -webkit-font-smoothing: antialiased; transition: opacity 0.5s ease, visibility 0s linear 0.5s; }
+    #boot.done { opacity: 0; visibility: hidden !important; pointer-events: none; }
+    #boot.in { animation: boot-in 0.22s ease both; }
+    @keyframes boot-in { from { opacity: 0; } to { opacity: 1; } }
+    #boot .bt { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+    #boot svg { width: 44px; height: 44px; animation: boot-spin 2.4s cubic-bezier(0.5, 0.1, 0.5, 0.9) infinite; }
+    @keyframes boot-spin { to { transform: rotate(360deg); } }
+    #boot b { font-size: 15px; font-weight: 600; letter-spacing: 0.22em; margin-right: -0.22em; }
+    #boot span { font-size: 12px; color: #8a929b; letter-spacing: 0.06em; min-height: 18px; }
+    #boot .bar { width: 132px; height: 2px; border-radius: 2px; background: rgba(18, 22, 27, 0.08); overflow: hidden; }
+    #boot .bar i { display: block; width: 40%; height: 100%; border-radius: 2px; background: #12161b; animation: boot-bar 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+    @keyframes boot-bar { from { transform: translateX(-110%); } to { transform: translateX(260%); } }
+    @media (prefers-reduced-motion: reduce) { #boot svg, #boot .bar i { animation: none; } }
+  </style>
 </head>
 <body>
-  <div id="view"></div>
-  <!-- 场景还在生成时的提示（app.js 跑起来以后移除） -->
-  <div id="boot"><b>ReMAP-AIDC</b><span>正在生成场景…</span></div>
-  <!-- 第一次进来的操作提示：几秒后自己淡出，或者点一下关掉 -->
-  <div id="guide" class="glass hidden"><span><b>点击</b>楼体 / 设备逐级进入</span><span><b>Esc</b> 返回上一级</span><span><b>左键拖动</b>旋转 · <b>右键拖动</b>平移 · <b>滚轮</b>缩放</span><span><b>T</b> 俯视</span><span>悬停看说明和数据来源</span><button class="x" title="知道了">×</button></div>
+  <!-- 启动画面：场景生成好以后淡出（app.js 末尾） -->
+  <div id="boot">
+    <div class="bt">
+      <svg viewBox="0 0 44 44" aria-hidden="true">
+        <circle cx="22" cy="22" r="17" fill="none" stroke="#12161b" stroke-opacity="0.16" stroke-width="2.4" stroke-dasharray="21.7 5" stroke-linecap="round" />
+        <circle cx="22" cy="22" r="17" fill="none" stroke="#2257e6" stroke-width="2.4" stroke-dasharray="21.7 85.1" stroke-linecap="round" />
+      </svg>
+      <b>ReMAP-AIDC</b>
+      <div class="bar"><i></i></div>
+      <span id="boot-text"></span>
+    </div>
+  </div>
+  <script>
+    // 带着"正在切换到 …"的提示进来的（见 src/views/shell/scene-switch.ts），读出来显示一次
+    try { var m = sessionStorage.getItem('aidc.boot'); if (m) { document.getElementById('boot-text').textContent = m; sessionStorage.removeItem('aidc.boot'); } } catch (e) {}
+  </script>
 
-  <!-- 顶栏：标题 · 层级路径 · 状态 · 三个按需弹出的入口 -->
-  <header id="topbar" class="glass">
-    <button id="btn-home" class="tb home" title="回首页：四个环节的总览">ReMAP-AIDC</button>
-    <nav id="crumbs"></nav>
+  <div id="view"></div>
+
+  <!-- 常驻导航栏：所有页面同一条，位置不变。首页和 3D 上是透明 / 玻璃的，进了各环节是实底 -->
+  <header id="appbar">
+    <button id="ab-brand" title="回到总览">
+      <svg viewBox="0 0 20 20" aria-hidden="true">
+        <circle cx="10" cy="10" r="7.4" fill="none" stroke="currentColor" stroke-opacity="0.28" stroke-width="1.7" stroke-dasharray="9.1 2.52" stroke-linecap="round" />
+        <circle cx="10" cy="10" r="7.4" fill="none" stroke="var(--accent)" stroke-width="1.7" stroke-dasharray="9.1 37.4" stroke-linecap="round" />
+      </svg>
+      <b>ReMAP-AIDC</b>
+    </button>
+    <nav id="ab-nav">
+      <button data-to="portal">总览</button>
+      <i class="sep"></i>
+      <button data-to="analyze">可靠性分析<em></em></button>
+      <button data-to="design">可靠性设计<em></em></button>
+      <button data-to="verify">可靠性评测<em></em></button>
+      <button data-to="field">现网运行<em></em></button>
+      <i class="sep"></i>
+      <button data-to="twin"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1.2 12.4 4.3v5.4L7 12.8 1.6 9.7V4.3Z M1.6 4.3 7 7.4l5.4-3.1M7 7.4v5.4" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round" /></svg>3D 孪生</button>
+      <u id="ab-ind"></u>
+    </nav>
     <span class="grow"></span>
     <button id="status" title="打开 / 收起运行指标"><i></i><span></span></button>
-    <button id="btn-top" class="tb" title="俯视 / 透视切换（T）：俯视时各楼层平铺展开，看整体布局">俯视</button>
-    <span id="seg-layout" class="seg tbseg" title="园区布局：芜湖图纸 = 按华为公开图纸，1 号楼 4 个象限、每个象限 13 个超节点；POD = 本项目原来的划分，一栋楼 12 个 POD、每个 POD 4 个超节点。切换会重新加载场景"><button data-v="wuhu">芜湖图纸</button><button data-v="pod">POD</button></span>
-    <span id="seg-gen" class="seg tbseg" title="设施架构：当前一代（交流 + UPS，水力模块 + 冷却塔 + TMU）/ 下一代（800V 直流 + 侧柜，空冷岛 + TMU）。切换会重新加载场景"><button data-v="gen1">当前一代</button><button data-v="gen2">下一代</button></span>
-    <button id="btn-950" class="tb" title="设计仿真工作台：组网详图、标失效、检查点流量、训练通信、备份容量、方案对比、导入导出 ReMAP">设计工作台</button>
-    <button id="btn-fault" class="tb">故障注入</button>
-    <button id="btn-mech" class="tb">机制库</button>
-    <button id="btn-job" class="tb">业务</button>
-    <button id="btn-metrics" class="tb">指标</button>
-    <button id="btn-disp" class="tb">显示</button>
+    <button id="ab-scene" title="园区布局和设施架构：全站共用，换了以后所有页面的数一起换"><span></span><svg viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
   </header>
 
-  <!-- 当前层级的规模标注 -->
-  <div id="scale"></div>
+  <!-- 场景口径（弹出）：园区布局 + 设施架构 -->
+  <div id="scene-menu" class="glass pop hidden">
+    <h4>园区布局</h4>
+    <div class="seg wide" id="seg-layout"><button data-v="wuhu">芜湖图纸</button><button data-v="pod">POD</button></div>
+    <p class="hint">芜湖图纸：按华为公开图纸，1 号楼 4 个象限、每象限 13 个超节点。POD：本项目原来的划分，一栋楼 12 个 POD、每个 4 个超节点。</p>
+    <h4>设施架构</h4>
+    <div class="seg wide" id="seg-gen"><button data-v="gen1">当前一代</button><button data-v="gen2">下一代</button></div>
+    <p class="hint">当前一代：交流 + UPS，水力模块 + 冷却塔 + TMU。下一代：800V 直流 + 侧柜，空冷岛 + TMU（没有公开图纸，结构和取值是假设）。</p>
+  </div>
+
+  <!-- 3D 孪生的界面层：只在 #/twin 下出现 -->
+  <div id="twin-ui">
+    <div id="twinbar">
+      <nav id="crumbs" class="float"></nav>
+      <span class="grow"></span>
+      <div id="tools" class="float">
+        <button id="btn-fault" class="tb">故障注入</button>
+        <button id="btn-mech" class="tb">机制库</button>
+        <button id="btn-job" class="tb">业务</button>
+        <button id="btn-metrics" class="tb">指标</button>
+        <i class="sep"></i>
+        <button id="btn-top" class="tb" title="俯视 / 透视切换（T）：俯视时各楼层平铺展开，看整体布局">俯视</button>
+        <button id="btn-labels" class="tb" title="显示 / 隐藏场景里的文字标注（L）。故障始终会标出来">标注</button>
+        <button id="btn-disp" class="tb">显示</button>
+      </div>
+    </div>
+
+    <!-- 当前层级的规模标注：平时只有标题和三四个数，鼠标放上去再展开说明 -->
+    <div id="scale"></div>
+
+    <!-- 第一次进来的操作提示：几秒后自己淡出，或者点一下关掉 -->
+    <div id="guide" class="glass hidden"><span><b>点击</b>逐级进入</span><span><b>Esc</b> 返回</span><span><b>拖动</b>旋转 · <b>右键</b>平移 · <b>滚轮</b>缩放</span><span>悬停看说明</span><button class="x" title="知道了">×</button></div>
 
   <!-- 左侧库抽屉：故障模式库 / 可靠性机制库 / 业务（默认收起） -->
   <aside id="lib" class="glass">
@@ -54,6 +128,8 @@
   <div id="disp-menu" class="glass pop hidden">
     <h4>系统图层</h4>
     <div id="layers" class="chips"></div>
+    <h4>场景标注</h4>
+    <div class="seg" id="labelmode"><button data-v="lite" class="on" title="只标名称，数字和说明在悬停时出现；柴发楼、变电站不单独标">精简</button><button data-v="full" title="名称后面带规模和状态">完整</button></div>
     <h4>机柜着色</h4>
     <div class="seg" id="viewmode"><button data-v="status" class="on">运行状态</button><button data-v="thermal">温度云图</button></div>
     <h4>画质</h4>
@@ -108,14 +184,19 @@
     <div id="events" class="hidden"></div>
   </section>
 
+  </div>
+
   <!-- 可靠性分析（原 2D 设计仿真工作台，React，地址 #/analyze/<主页签>/<子页>） -->
   <section id="sn950" class="hidden"></section>
 
-  <!-- 可靠性设计 / 评测 / 现网反馈（React，地址 #/design、#/verify、#/field） -->
+  <!-- 可靠性设计 / 评测 / 现网运行（React，地址 #/design、#/verify、#/field） -->
   <section id="stages" class="hidden"></section>
 
-  <!-- 首页：压在 3D 上的一层（地址 #/） -->
+  <!-- 总览（首页）：压在 3D 上的一层（地址 #/） -->
   <div id="portal" class="hidden"></div>
+
+  <!-- 轻提示 -->
+  <div id="toasts" aria-live="polite"></div>
 
   <script type="module" src="/src/main.ts"></script>
 </body>

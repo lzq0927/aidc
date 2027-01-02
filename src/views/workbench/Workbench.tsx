@@ -1,5 +1,7 @@
-// 可靠性分析（原 2D 设计仿真工作台）的外壳：顶栏（形态、失效、方案、导入导出）+ 页签。
-// 地址是 #/analyze/<主页签>/<子页>，可以直接打开和收藏；旧地址 #/workbench/… 仍然能打开。
+// 可靠性分析（原 2D 设计仿真工作台）的外壳。全站的导航栏在它上面（index.html 的 #appbar），这里只有两行：
+//   一行页内导航——左边六个分组，中间是这一组的子页，右边是"超节点方案"（规模、互联柜口径、保存、导入导出）；
+//   一行说明——这一页回答什么问题，以及分析这一环把什么交给下一环。
+// 地址是 #/analyze/<分组>/<子页>，可以直接打开和收藏；旧地址 #/workbench/… 仍然能打开。
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { derive } from '../../model/profile.ts';
@@ -20,8 +22,8 @@ import { SourcesTab } from './Cite.tsx';
 import { WeakTab } from './WeakTab.tsx';
 import { FaultDomainTab } from './FaultDomainTab.tsx';
 import { CAMPUS } from '../../model/campus.ts';
-import { parse, go } from '../../platform/route.ts';
-import { StageBar } from '../stage/StageBar.tsx';
+import { StageFlow } from '../stage/StageFlow.tsx';
+import { toast } from '../shared/toast.ts';
 import { Inbox } from '../stage/Inbox.tsx';
 import { useFeedback } from '../../platform/feedback.ts';
 import { RiskTab } from '../stage/RiskTab.tsx';
@@ -37,7 +39,7 @@ const LEAD: Record<Tab, string> = {
   sum: '把计算、供电、制冷放在一起算：一个训练任务在整座 AIDC 上的可用度是多少，达不达标。',
   weak: '把整座的故障损失拆到模块，从大到小排出来，回答“先改哪里”。',
   risk: '交给可靠性设计的那份清单：每条风险现在多少损失、有哪些机制兜着、有哪些措施可选、评测跑不跑得了。',
-  inbox: '设计、评测、现网反馈送回来的条目：要改什么、改成多少，由这一环决定采纳还是退回。',
+  inbox: '设计、评测、现网运行送回来的条目：要改什么、改成多少，由这一环决定采纳还是退回。',
   spec: 'Atlas 950 超节点的官方规格，以及每个数出自哪份公开资料、哪些是推算。',
   src: '页面上每个数的出处：华为公开图纸、官方资料、ReMAP、二手报道、推算还是假设。',
   rela: '把整座的可用度目标分四步（现状、分配、设计、验证）落到每一层、每个模块。',
@@ -66,49 +68,91 @@ const LEAD: Record<Tab, string> = {
   g2rel: '下一代整座的可靠性四步，算法和当前一代相同；新形态设备的取值更不可靠。',
 };
 
-function Workbench({ onClose }: { onClose: () => void }) {
-  const tab = useStore((s) => s.tab), group = groupOf(tab), cabinets = useStore((s) => s.cabinets), l2PerIcab = useStore((s) => s.l2PerIcab), failed = useStore((s) => s.failed), schemes = useStore((s) => s.schemes), remap = useStore((s) => s.remap);
-  const [name, setName] = useState(''), [msg, setMsg] = useState(''), file = useRef<HTMLInputElement>(null);
-  const openFb = useFeedback().filter((f) => f.to === 'analyze' && f.status === 'open').length;
+/** 子页签上显示的名字：下一代那一组里不再重复"下一代"三个字。 */
+const shortName = (id: Tab, name: string, inNext: boolean) => (inNext && id !== 'gen' ? name.replace(/^下一代/, '') : name);
+
+/** 超节点方案：规模、互联柜口径、保存成方案、导入导出。平时收在一个按钮里，不占导航的位置。 */
+function SchemeMenu() {
+  const cabinets = useStore((s) => s.cabinets), l2PerIcab = useStore((s) => s.l2PerIcab), schemes = useStore((s) => s.schemes), remap = useStore((s) => s.remap);
+  const [open, setOpen] = useState(false), [name, setName] = useState(''), file = useRef<HTMLInputElement>(null), box = useRef<HTMLDivElement>(null);
   const d = derive(profileOf(getState()));
-  const say = (t: string) => { setMsg(t); setTimeout(() => setMsg((m) => (m === t ? '' : m)), 6000); };
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
+    addEventListener('pointerdown', away); addEventListener('keydown', esc, true);
+    return () => { removeEventListener('pointerdown', away); removeEventListener('keydown', esc, true); };
+  }, [open]);
   const exportEvidence = async () => {
     const s = getState(), pkg = await buildEvidence({ schemeName: name.trim() || '当前方案', flow: { ...s.flow, cabs: s.cabinets }, comm: s.comm, failed: failedCount(s.failed) ? s.failed : undefined });
     const bad = validateEvidence(pkg);
-    if (bad.length) { say(`证据包没有通过 ReMAP 的定义检查：${bad[0]}`); return; }
+    if (bad.length) { toast(`证据包没有通过 ReMAP 的定义检查：${bad[0]}`); return; }
     (pkg as unknown as Record<string, unknown>).topology = topologyForRemap(profileOf(s));
     download(`aidc-evidence-${pkg.createdAt.slice(0, 10)}.json`, JSON.stringify(pkg, null, 2));
-    say('已导出证据包：1 条待启用的检查点措施，附超节点拓扑数量和训练通信的结论。全部记为"设计假设"。');
+    toast('已导出证据包：1 条待启用的检查点措施，附超节点拓扑数量和训练通信的结论，全部记为"设计假设"。');
   };
   const importRemap = async (f: File | undefined) => {
     if (!f) return;
-    try { const rep = importReport(parseRemapModel(await f.text()), FAULT_MODES); setState({ remap: rep, tab: 'compare' }); say(`已读入 ReMAP 模型"${rep.model}"：对上 ${rep.matched.length} 条故障模式，AIDC 独有 ${rep.aidcOnly.length} 条，ReMAP 独有 ${rep.remapOnly.length} 条。检查点的对照值已换成文件里的。`); }
-    catch (e) { say(String((e as Error).message || e)); }
+    try { const rep = importReport(parseRemapModel(await f.text()), FAULT_MODES); setState({ remap: rep, tab: 'compare' }); setOpen(false); toast(`已读入 ReMAP 模型"${rep.model}"：对上 ${rep.matched.length} 条故障模式，AIDC 独有 ${rep.aidcOnly.length} 条，ReMAP 独有 ${rep.remapOnly.length} 条。`); }
+    catch (e) { toast(String((e as Error).message || e)); }
     if (file.current) file.current.value = '';
   };
-  return <>
-    <header>
-      <StageBar cur="analyze" />
-      <div><b>01 可靠性分析</b><span>Atlas 950 SuperPoD · {d.npus} 卡 · {cabinets} 计算柜{d.interconnectCabinets ? ` + ${d.interconnectCabinets} 互联柜 · ${d.planes} 个超平面` : ''}</span></div>
-      <label className="wb-sel" title="超节点规模。官方支持 64 / 256 / 512 / 1024 卡，按柜扩展">规模
-        <select value={cabinets} onChange={(e) => setState({ cabinets: +e.target.value })}>{[16, 8, 4, 1].map((c) => <option key={c} value={c}>{c * 64} 卡</option>)}</select></label>
-      <label className="wb-sel" title="互联柜数量官方有两种说法：官网规格和两张图是每柜 4 台互联设备（1024 卡时 4 个互联柜）；华为云正文按每柜 8 台算（2 个互联柜）">互联柜
-        <select value={l2PerIcab} onChange={(e) => setState({ l2PerIcab: +e.target.value as 4 | 8, failed: {} })}><option value={4}>每柜 4 台设备</option><option value={8}>每柜 8 台设备</option></select></label>
-      {failedCount(failed) > 0 && <span className="wb-chip">已标失效 {failedCount(failed)} 项 <button className="link" onClick={() => setState({ failed: {} })}>清除</button></span>}
-      <span className="grow" />
-      <input className="wb-name" placeholder="方案名称" value={name} onChange={(e) => setName(e.target.value)} />
-      <button onClick={() => { const sc = saveScheme(name); setName(''); say(`已保存方案"${sc.name}"，在"方案对比"页里可以看到。`); }}>保存为方案{schemes.length ? `（已有 ${schemes.length} 套）` : ''}</button>
-      <button onClick={exportEvidence} title="把当前参数的仿真结果导出成 ReMAP 能读的文件">导出证据包</button>
-      <button onClick={() => file.current?.click()} title="读入 ReMAP 的统一模型文件（remap-core.v1），用它的取值做对照">{remap ? '重新导入 ReMAP 模型' : '导入 ReMAP 模型'}</button>
-      <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => importRemap(e.target.files?.[0])} />
-      <button className={'wb-inbox' + (openFb ? ' on' : '')} onClick={() => setState({ tab: 'inbox' })} title="设计、评测、现网反馈送过来的条目">
-        收到的回馈{openFb > 0 && <i>{openFb}</i>}
+  return (
+    <div className="pg-pop-wrap" ref={box}>
+      <button className={'pg-tool' + (open ? ' on' : '')} onClick={() => setOpen(!open)} title="Atlas 950 超节点的规模和互联柜口径；保存方案、导入导出 ReMAP">
+        超节点方案 · {d.npus} 卡
+        <svg viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>
       </button>
-      <button className="x" title="关闭回 3D（Esc）" onClick={onClose}>×</button>
-    </header>
-    <nav className="wb-tabs">{GROUPS.map(([id, n, subs]) => <button key={id} className={(group[0] === id ? 'on' : '') + (id === 'next' ? ' next' : '')} onClick={() => setState({ tab: subs[0] })}>{n}</button>)}{msg && <span className="wb-msg">{msg}</span>}</nav>
-    <nav className="wb-subtabs">{group[2].map((id) => <button key={id} className={tab === id ? 'on' : ''} onClick={() => setState({ tab: id })}>{TABS.find((t) => t[0] === id)![1]}</button>)}{group[0] !== 'next' && <span className="wb-note">这一页只讲当前一代；下一代在最后一个页签</span>}</nav>
-    <p className="wb-lead" data-tab={tab}><b>{TABS.find((t) => t[0] === tab)![1]}</b>{LEAD[tab]}</p>
+      {open && (
+        <div className="pg-pop">
+          <h5>ATLAS 950 SUPERPOD</h5>
+          <label title="超节点规模。官方支持 64 / 256 / 512 / 1024 卡，按柜扩展">规模
+            <select value={cabinets} onChange={(e) => setState({ cabinets: +e.target.value })}>{[16, 8, 4, 1].map((c) => <option key={c} value={c}>{c * 64} 卡 · {c} 个计算柜</option>)}</select></label>
+          <label title="互联柜数量官方有两种说法：官网规格和两张图是每柜 4 台互联设备（1024 卡时 4 个互联柜）；华为云正文按每柜 8 台算（2 个互联柜）">互联柜
+            <select value={l2PerIcab} onChange={(e) => setState({ l2PerIcab: +e.target.value as 4 | 8, failed: {} })}><option value={4}>每柜 4 台设备</option><option value={8}>每柜 8 台设备</option></select></label>
+          <p>{d.npus} 卡 · {cabinets} 个计算柜{d.interconnectCabinets ? ` + ${d.interconnectCabinets} 个互联柜 · ${d.planes} 个超平面` : ''}。只影响"计算"一组的页面。</p>
+          <h5>方案</h5>
+          <div className="row">
+            <input type="text" placeholder="方案名称" value={name} onChange={(e) => setName(e.target.value)} />
+            <button onClick={() => { const sc = saveScheme(name); setName(''); toast(`已保存方案"${sc.name}"`, { label: '去对比', run: () => setState({ tab: 'compare' }) }); }}>保存</button>
+          </div>
+          {schemes.length > 0 && <p>已保存 {schemes.length} 套，在"分解 › 方案对比"里并排比较。</p>}
+          <h5>REMAP</h5>
+          <div className="col">
+            <button onClick={exportEvidence} title="把当前参数的仿真结果导出成 ReMAP 能读的文件">导出证据包</button>
+            <button onClick={() => file.current?.click()} title="读入 ReMAP 的统一模型文件（remap-core.v1），用它的取值做对照">{remap ? '重新导入 ReMAP 模型' : '导入 ReMAP 模型'}</button>
+          </div>
+          <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => importRemap(e.target.files?.[0])} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Workbench() {
+  const tab = useStore((s) => s.tab), group = groupOf(tab), failed = useStore((s) => s.failed);
+  const openFb = useFeedback().filter((f) => f.to === 'analyze' && f.status === 'open').length;
+  const tabs = useRef<HTMLDivElement>(null);
+  // 当前子页签滚进可见范围（窄屏上"计算"一组有 9 个子页）
+  useEffect(() => { tabs.current?.querySelector('button.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [tab]);
+  const name = TABS.find((t) => t[0] === tab)![1];
+  return <>
+    <nav className="pg-nav">
+      <div className="pg-seg">{GROUPS.map(([id, n, subs]) => <button key={id} className={group[0] === id ? 'on' : ''} onClick={() => setState({ tab: subs[0] })}>{n}</button>)}</div>
+      <div className="pg-tabs" ref={tabs}>
+        {group[2].map((id) => (
+          <button key={id} className={tab === id ? 'on' : ''} onClick={() => setState({ tab: id })}>
+            {shortName(id, TABS.find((t) => t[0] === id)![1], group[0] === 'next')}{id === 'inbox' && openFb > 0 && <i>{openFb}</i>}
+          </button>
+        ))}
+      </div>
+      <span className="grow" />
+      <div className="pg-tools">
+        {failedCount(failed) > 0 && <span className="pg-chip">已标失效 {failedCount(failed)} 项 <button onClick={() => setState({ failed: {} })}>清除</button></span>}
+        <SchemeMenu />
+      </div>
+    </nav>
+    <p className="pg-lead" data-tab={tab}><b>{name}</b><span title={LEAD[tab]}>{LEAD[tab]}</span><StageFlow stage="analyze" /></p>
     <div className="wb-body" data-tab={tab}>
       {tab === 'arch' ? <ArchTab gen="gen1" key="a1" /> : tab === 'g2arch' ? <ArchTab gen="gen2" key="a2" /> : tab === 'gen' ? <GenTab />
         : tab === 'sum' ? <RelTab scope="aidc" view="summary" key="s" /> : tab === 'rela' ? <RelTab scope="aidc" view="steps" key="a" /> : tab === 'relc' ? <RelTab scope="compute" key="c" />
@@ -121,14 +165,28 @@ function Workbench({ onClose }: { onClose: () => void }) {
   </>;
 }
 
-/** 把工作台挂到 host 上。返回 open / close / isOpen；地址栏的 #/workbench/<页签> 和它双向同步。 */
+const IDS = TABS.map((t) => t[0]) as readonly string[];
+/** 地址里 #/analyze 后面的部分 → 子页。可以是 <子页>、<分组>/<子页>，只写分组时进它的第一个子页。 */
+export const leafOf = (rest: string[]): Tab | undefined => {
+  const [a, b] = rest;
+  return (IDS.includes(b) ? b : IDS.includes(a) ? a : GROUPS.find((g) => g[0] === a)?.[2][0]) as Tab | undefined;
+};
+
+/**
+ * 把工作台挂到 host 上。
+ * show / hide 只管显示，由外壳的路由调；open / close 是给"从别处跳进来 / 跳回 3D"用的，会同时改地址。
+ */
 export function mountWorkbench(host: HTMLElement) {
   const root = createRoot(host);
   let open = false, onToggle: ((on: boolean) => void) | null = null;
-  const ids = TABS.map((t) => t[0]) as readonly string[];
   const api = {
-    open(tab?: Tab) { if (tab) setState({ tab }); open = true; host.classList.remove('hidden'); root.render(<Sync onClose={api.close} />); if (parse().view !== 'stage') history.replaceState(null, '', pathOf(getState().tab)); onToggle?.(true); },
-    close() { open = false; host.classList.add('hidden'); root.render(null); if (parse().view === 'stage') history.replaceState(null, '', location.pathname + location.search + '#/twin'); onToggle?.(false); },
+    show(tab?: Tab) {
+      if (tab) setState({ tab });
+      if (!open) { open = true; host.classList.remove('hidden'); root.render(<Sync />); onToggle?.(true); }
+    },
+    hide() { if (!open) return; open = false; host.classList.add('hidden'); root.render(null); onToggle?.(false); },
+    open(tab?: Tab) { api.show(tab); const h = pathOf(getState().tab); if (location.hash !== h) location.hash = h; },
+    close() { api.hide(); if (location.hash.startsWith('#/analyze') || location.hash.startsWith('#/workbench')) location.hash = '#/twin'; },
     get isOpen() { return open; },
     set onToggle(f: ((on: boolean) => void) | null) { onToggle = f; },
     set onLocate(f: null | ((kind: 'rack' | 'ic', index: number) => void)) { hooks.locate = f; },
@@ -138,18 +196,11 @@ export function mountWorkbench(host: HTMLElement) {
     set arch(f: typeof hooks.arch) { hooks.arch = f; },
     get state() { return getState(); }, setState,
   };
-  // 地址可以是 #/analyze/<子页> 或 #/analyze/<主页签>/<子页>；只写主页签时进它的第一个子页。别的环节和首页由外壳管。
-  const fromHash = () => {
-    const r = parse();
-    if (r.view === 'stage' && r.stage === 'analyze') { const [a, b] = r.rest; const leaf = ids.includes(b) ? b : ids.includes(a) ? a : GROUPS.find((g) => g[0] === a)?.[2][0]; api.open(leaf as Tab | undefined); }
-    else if (open) api.close();
-  };
-  addEventListener('hashchange', fromHash); fromHash();
   return api;
 }
-// 页签变化时把地址栏跟上
-function Sync({ onClose }: { onClose: () => void }) {
+// 页签变化时把地址栏跟上（不往历史里压：页签之间来回切不该把"后退"塞满）
+function Sync() {
   const tab = useStore((s) => s.tab);
   useEffect(() => { if (location.hash !== pathOf(tab)) history.replaceState(null, '', pathOf(tab)); }, [tab]);
-  return <Workbench onClose={onClose} />;
+  return <Workbench />;
 }

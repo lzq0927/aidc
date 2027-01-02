@@ -288,13 +288,13 @@ export const siteMethods = {
     }
     // 柴发楼：南端 4 栋、北端 4 栋，长方形，各对着一列 DC。南端西边两栋（G1、G2）在 1 号组团的场景里已经画了
     for (const gb of GEN_SITES) {
-      if (gb.south && gb.x <= CAMPUS.dcX[1]) { this.groupTags.push(this.tag(this.croot.g, 'bld-tag grp-tag', `<b>柴发楼 G${gb.id}</b><span>${CAMPUS.genSetsPerBuilding} 组并机组 · 2 组逐台仿真</span>`, gb.x, 16, gb.z)); continue; }
+      if (gb.south && gb.x <= CAMPUS.dcX[1]) { this.groupTags.push(this.tag(this.croot.g, 'bld-tag grp-tag aux', `<b>柴发楼 G${gb.id}</b><span>${CAMPUS.genSetsPerBuilding} 组并机组 · 2 组逐台仿真</span>`, gb.x, 16, gb.z)); continue; }
       const W = CAMPUS.genBldW, D = CAMPUS.genBldD, h = 7.5;
       box(m.white, W, h, D, gb.x, 0, gb.z); box(m.dark, W + 0.8, 0.4, D + 0.8, gb.x, h, gb.z);
       for (const s of [-1, 1]) box(m.dark, W - 6, 1.8, 0.3, gb.x, 2.2, gb.z + s * (D / 2 + 0.1));
       for (const rz of GEN_ROW_Z) for (let i = 0; i < CAMPUS.gens.perSet; i++) cyl(m.steel, 0.35, 2.4, gb.x + (i - 5.5) * 4.8, h, gb.z + rz, { seg: 8 });   // 每台机组一根排烟管
       this.hint(S, `柴发楼 G${gb.id}`, `${CAMPUS.genSetsPerBuilding} 组 × ${CAMPUS.gens.perSet} 台柴发并机组。只画了外观，不参与仿真`, gb.x, 0, gb.z, W, h + 2, D);
-      this.groupTags.push(this.tag(this.croot.g, 'bld-tag grp-tag', `<b>柴发楼 G${gb.id}</b><span>${CAMPUS.genSetsPerBuilding} 组 × ${CAMPUS.gens.perSet} 台</span>`, gb.x, 16, gb.z));
+      this.groupTags.push(this.tag(this.croot.g, 'bld-tag grp-tag aux', `<b>柴发楼 G${gb.id}</b><span>${CAMPUS.genSetsPerBuilding} 组 × ${CAMPUS.gens.perSet} 台</span>`, gb.x, 16, gb.z));
     }
     this.group1Tag = this.tag(this.croot.g, 'bld-tag grp-tag', `<b>${WUHU ? '1 号楼' : '1 号楼 + 2 号楼南排'}</b><span>${num(CAMPUS.simulatedPods * L.pod.cards)} 卡 · 逐柜仿真，点击进入</span>`, WUHU ? 0 : 80, 62, 0, () => { this.onUser(); this.overview(); });
     // 园区主干道：每两排 DC 之间一条东西向的路
@@ -318,7 +318,7 @@ export const siteMethods = {
       for (const dx of [-52, -40]) box(m.steel, 0.5, 0.5, 105, sx + dx, 16, sz);
       for (const [dx, dz] of [[-72, -62], [-72, 62], [72, -62], [72, 62]]) cyl(m.steel, 0.14, 30, sx + dx, 0, sz + dz, { rt: 0.03, seg: 6 });
       this.hint(S, `220kV 变电站 ${st.id}`, `${CAMPUS.hv.txPerStation} 台 ${CAMPUS.hv.txMva}MVA 主变，降到 110kV 送各组团的降压站。三座合计 ${CAMPUS.hv.stations * CAMPUS.hv.txPerStation * CAMPUS.hv.txMva}MVA。只画了外观，不参与仿真`, sx, 0, sz, 150, 18, 130);
-      this.groupTags.push(this.tag(this.croot.g, 'bld-tag grp-tag', `<b>220kV 变电站 ${st.id}</b><span>${CAMPUS.hv.txPerStation} × ${CAMPUS.hv.txMva} MVA</span>`, sx, 30, sz));
+      this.groupTags.push(this.tag(this.croot.g, 'bld-tag grp-tag aux', `<b>220kV 变电站 ${st.id}</b><span>${CAMPUS.hv.txPerStation} × ${CAMPUS.hv.txMva} MVA</span>`, sx, 30, sz));
     }
   },
 

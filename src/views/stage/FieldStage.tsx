@@ -1,13 +1,14 @@
-// 04 现网反馈：现网真发生了什么、实测的数和模型里差多少，每一条都能往前面三环送。
+// 04 现网运行：现网真发生了什么、实测的数和模型里差多少，每一条都能往前面三环送。
 import type { GenId } from '../../remap/aidc-scenario.ts';
 import { INCIDENTS, RATES, incidentsOf, ratesOf, type FieldRate, type Incident } from '../../platform/field.ts';
 import { risks } from '../../platform/risks.ts';
 import { add } from '../../platform/feedback.ts';
 import { MODE } from '../../data/library.ts';
-import { Inbox } from './Inbox.tsx';
-import { EmbedSlot } from './Embed.tsx';
+import { go } from '../../platform/route.ts';
+import { toast } from '../shared/toast.ts';
 
-const say = (t: string) => alert(t);
+const NAME = { analyze: '可靠性分析', design: '可靠性设计', verify: '可靠性评测' } as const;
+const say = (to: keyof typeof NAME) => toast(`已回馈给${NAME[to]}`, { label: '去看', run: () => go({ view: 'stage', stage: to, rest: to === 'analyze' ? ['all', 'inbox'] : ['inbox'] }) });
 
 function IncidentRow({ i, gen }: { i: Incident; gen: GenId }) {
   const r = risks(gen).find((x) => x.id === i.facility);
@@ -16,20 +17,22 @@ function IncidentRow({ i, gen }: { i: Incident; gen: GenId }) {
     if (to === 'analyze') add({ ...common, to, kind: i.mode ? 'rate' : 'mode', title: i.mode ? `现网发生过：${i.title}` : `现网这条故障库里没有：${i.title}`, detail: `${i.at} ${i.site}。${i.what} ${i.impact} ${i.handled} 从发现到恢复 ${i.hours} 小时。${i.mode ? `对应故障模式 ${i.mode}，请核对故障率和修复时长。` : '故障模式库里没有对得上的条目，建议补一条，并看看可用度模型里要不要加这一项。'}` });
     if (to === 'design') add({ ...common, to, kind: 'defect', title: `现网这起事件说明措施没覆盖到：${i.title}`, detail: `${i.at} ${i.site}。${i.what} ${i.impact} 现在选的措施里没有挡住它的，请看要不要加。` });
     if (to === 'verify') add({ ...common, to, kind: 'scenario', title: `要求还原现网场景：${i.title}`, detail: `${i.at} ${i.site}。${i.what} ${i.impact} 请在评测里按这个过程跑一遍，看机制的动作顺序和时间对不对得上。` });
-    say(`已回馈给${to === 'analyze' ? '可靠性分析' : to === 'design' ? '可靠性设计' : '可靠性评测'}。`);
+    say(to);
   };
   return (
     <tr>
       <td className="num">{i.at}</td>
       <td>{i.site}</td>
-      <td><b>{i.title}</b><div className="hint">{i.what}</div></td>
-      <td>{i.impact}<div className="hint">{i.handled}</div></td>
+      <td><b>{i.title}</b><div className="st-hint">{i.what}</div></td>
+      <td>{i.impact}<div className="st-hint">{i.handled}</div></td>
       <td className="num">{i.hours ? `${i.hours} 小时` : '没有中断'}</td>
-      <td>{i.facility ? (r?.name ?? i.facility) : <span className="hint">模型里没有对应项</span>}<div className="hint">{i.mode ? `故障码 ${i.mode}（${MODE[i.mode]?.name ?? ''}）` : '故障库里没有这条'}</div></td>
+      <td>{i.facility ? (r?.name ?? i.facility) : <span className="st-tag w">模型里没有对应项</span>}<div className="st-hint">{i.mode ? `${MODE[i.mode]?.name ?? i.mode}` : '故障库里没有这条'}</div></td>
       <td>
-        <button onClick={() => push('analyze')}>→ 分析</button>{' '}
-        <button onClick={() => push('design')}>→ 设计</button>{' '}
-        <button onClick={() => push('verify')}>→ 评测</button>
+        <div className="st-tags">
+          <button className="go" onClick={() => push('analyze')} title={i.mode ? '请分析核对这条故障的故障率和修复时长' : '请分析把这条故障模式补进库里'}>分析</button>
+          <button className="go" onClick={() => push('design')} title="告诉设计：现在的措施没覆盖到这起事件">设计</button>
+          <button className="go" onClick={() => push('verify')} title="请评测按这个过程还原一遍">评测</button>
+        </div>
       </td>
     </tr>
   );
@@ -43,64 +46,57 @@ function RateRow({ r, gen }: { r: FieldRate; gen: GenId }) {
       detail: `${r.note} 样本：${r.samples}。`,
       target: { kind: 'risk', id: r.facility, name: risk?.name ?? r.facility },
       change: { field: r.label, was: r.model, now: r.field } });
-    say('已回馈给可靠性分析。');
+    say('analyze');
   };
   return (
     <tr>
       <td>{risk?.name ?? r.facility}</td>
-      <td><b>{r.label}</b><div className="hint">{r.note}</div></td>
-      <td className="num">{r.model}</td>
-      <td className="num">{r.field}</td>
-      <td className="hint">{r.samples}</td>
-      <td><button onClick={push}>→ 分析</button></td>
+      <td><b>{r.label}</b><div className="st-hint">{r.note}</div></td>
+      <td>{r.model}</td>
+      <td><b>{r.field}</b></td>
+      <td className="st-hint">{r.samples}</td>
+      <td><button className="go" onClick={push} title="请分析按实测值换取值重算">分析</button></td>
     </tr>
   );
 }
 
-export function FieldStage({ gen }: { gen: GenId }) {
+export function FieldStage({ gen, sub }: { gen: GenId; sub: string }) {
   const inc = incidentsOf(gen), rates = ratesOf(gen);
   const genName = gen === 'gen2' ? '下一代' : '当前一代';
+  const unmapped = inc.filter((i) => !i.mode).length, down = inc.reduce((a, i) => a + i.hours, 0);
   return (
-    <div className="page">
-      <p className="lead">
-        前面三环算的、设计的、评测的，都要拿现网校一次：真发生过什么、实测的故障率和修复时长是多少、有没有库里没有的故障模式。
-        每一条都能往前面三环送——给分析换取值或补故障模式，给设计说措施没覆盖到，给评测要求还原这个场景。
-      </p>
-      <div className="st-verdict wait">
-        <b>示例数据</b>
-        <span style={{ flex: 1 }}>
-          下面两张表是<b>示例</b>，照着模型里真有的设施项编的，用来把闭环走通时看得明白，<b>不是现网数据</b>。
-          真数据在内网，接进来有两条路：页面底下的 iframe 接入，或者把内网的故障率作为覆盖层注册进数据源（src/platform/source.ts），
-          接进来之后分析环的取值和这里的对照都会跟着换。
-        </span>
+    <div className="st-page">
+      <div className="st-kpis">
+        <div className="st-kpi"><span>故障事件</span><b>{inc.length}<small>起</small></b><em>{genName} · 共 {INCIDENTS.length} 起</em></div>
+        <div className={'st-kpi ' + (unmapped ? 'bad' : '')}><span>库里没有的故障</span><b>{unmapped}<small>起</small></b><em>要回馈给分析补故障模式</em></div>
+        <div className="st-kpi"><span>累计恢复用时</span><b>{down.toFixed(1)}<small>小时</small></b><em>从发现到恢复</em></div>
+        <div className="st-kpi"><span>实测对照</span><b>{rates.length}<small>条</small></b><em>{genName} · 共 {RATES.length} 条</em></div>
       </div>
 
-      <h3>现网故障事件（{genName} · {inc.length} 起）</h3>
-      {inc.length === 0 ? <p className="hint">这一代还没有现网事件。{gen === 'gen2' ? '下一代设施还没有投运，示例只放了试点侧柜的实测数。' : ''}</p> : (
-        <table>
-          <thead><tr><th style={{ width: 86 }}>时间</th><th style={{ width: 130 }}>位置</th><th>发生了什么</th><th>影响和处置</th><th style={{ width: 82 }}>恢复用时</th><th style={{ width: 160 }}>对应模型里的</th><th style={{ width: 172 }}>回馈给</th></tr></thead>
-          <tbody>{inc.map((i) => <IncidentRow key={i.id} i={i} gen={gen} />)}</tbody>
-        </table>
+      {sub === 'rates' ? (
+        <div className="st-panel pad0" style={{ marginTop: 14 }}>
+          {rates.length === 0 ? <div className="st-empty" style={{ margin: '14px 0', border: 0 }}>这一代还没有实测对照。</div> : (
+            <table>
+              <thead><tr><th style={{ width: 150 }}>设施项</th><th>看的是什么</th><th style={{ width: 210 }}>模型里现在用的</th><th style={{ width: 170 }}>现网实测</th><th style={{ width: 190 }}>样本</th><th style={{ width: 70 }}>回馈给</th></tr></thead>
+              <tbody>{rates.map((r) => <RateRow key={r.id} r={r} gen={gen} />)}</tbody>
+            </table>
+          )}
+        </div>
+      ) : (
+        <div className="st-panel pad0" style={{ marginTop: 14 }}>
+          {inc.length === 0 ? <div className="st-empty" style={{ margin: '14px 0', border: 0 }}>这一代还没有现网事件。{gen === 'gen2' ? '下一代设施还没有投运，示例只放了试点侧柜的实测数（见"实测对照"）。' : ''}</div> : (
+            <table>
+              <thead><tr><th style={{ width: 86 }}>时间</th><th style={{ width: 140 }}>位置</th><th>发生了什么</th><th>影响和处置</th><th style={{ width: 82 }}>恢复用时</th><th style={{ width: 170 }}>对应模型里的</th><th style={{ width: 170 }}>回馈给</th></tr></thead>
+              <tbody>{inc.map((i) => <IncidentRow key={i.id} i={i} gen={gen} />)}</tbody>
+            </table>
+          )}
+        </div>
       )}
-
-      <h3>实测取值和模型取值的对照（{genName} · {rates.length} 条）</h3>
-      {rates.length === 0 ? <p className="hint">这一代还没有实测对照。</p> : (
-        <table>
-          <thead><tr><th style={{ width: 150 }}>设施项</th><th>看的是什么</th><th style={{ width: 190 }}>模型里现在用的</th><th style={{ width: 160 }}>现网实测</th><th style={{ width: 200 }}>样本</th><th style={{ width: 80 }}>回馈给</th></tr></thead>
-          <tbody>{rates.map((r) => <RateRow key={r.id} r={r} gen={gen} />)}</tbody>
-        </table>
-      )}
-
-      <p className="hint">
-        另一代的示例在切换设施架构以后看（现在是{genName}；一共 {INCIDENTS.length} 起事件、{RATES.length} 条对照）。
-        对照的时候最要紧的是先对齐口径：现网记的"渗漏次数"里包含滴漏阶段就处理掉的，模型里算的是"发展成停柜"的，两个数不能直接比。
+      <p className="st-hint" style={{ marginTop: 14 }}>
+        {sub === 'rates' ? '对照时先对齐口径：现网记的"渗漏次数"里包含滴漏阶段就处理掉的，模型里算的是"发展成停柜"的，两个数不能直接比。'
+          : '每起事件都能往前三环送：给分析核对取值或补故障模式，给设计说措施没覆盖到，给评测要求还原这个场景。'}
+        这两张表是<b>示例</b>，照着模型里真有的设施项编的；真数据在内网，通过"内网平台"页签或数据源覆盖层接入后替换。另一代的示例在右上角切换设施架构后看。
       </p>
-
-      <h3>收到的回馈</h3>
-      <Inbox stage="field" />
-
-      <h3>内网平台</h3>
-      <EmbedSlot stage="field" gen={gen} />
     </div>
   );
 }

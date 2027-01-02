@@ -946,11 +946,13 @@ export class Twin {
   setInset(px, right = 0) { this.insetT = px; this.insetRT = right; }
   applyInset() {
     const w = this.container.clientWidth, h = this.container.clientHeight, y = Math.round(this.inset || 0), x = Math.round(this.insetR || 0);
-    if (y > 1 || x > 1) this.camera.setViewOffset(w, h, x / 2, y / 2, w, h); else { this.camera.clearViewOffset(); this.camera.updateProjectionMatrix(); }
+    if (Math.abs(y) > 1 || Math.abs(x) > 1) this.camera.setViewOffset(w, h, x / 2, y / 2, w, h); else { this.camera.clearViewOffset(); this.camera.updateProjectionMatrix(); }
   }
 
   // ---------- 每帧更新 ----------
   update(dt) {
+    // 被实底的页面盖住时（asleep）整帧跳过：不更新、不渲染，回来时从原地接着走
+    if (this.asleep) { this.ftLast = performance.now(); return; }
     // 帧时间的滑动平均（页面在后台时不算）
     const nowMs = performance.now(), wall = nowMs - this.ftLast; this.ftLast = nowMs;
     if (!document.hidden && wall < 500) {

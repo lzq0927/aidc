@@ -1,5 +1,5 @@
 // 内网平台的接入契约。
-// 可靠性设计、可靠性评测、现网反馈三环在内网另有平台，这里约定怎么把它们嵌进来：
+// 可靠性设计、可靠性评测、现网运行三环在内网另有平台，这里约定怎么把它们嵌进来：
 //   1. 在 embeds 配置里给出这一环的地址和 origin；
 //   2. 本平台用 iframe 打开它，并通过 postMessage 把上下文（哪一代、哪个布局、top 风险、设计方案、目标）送过去；
 //   3. 对方把回馈条目、跳转请求、需要的高度送回来。
@@ -45,25 +45,50 @@ export type GuestMsg =
 
 const KEY = 'remap-aidc.embeds.v1';
 
-/** 读接入配置：先看本地存的（页面上可以填），再看部署时放的 /config/embeds.json。 */
+/** 校验一条配置：地址要能解析，origin 不写就取地址的，'*' 不接受。不合格的返回 null。 */
+export function normalize(e: Partial<Embed> | null | undefined): Embed | null {
+  if (!e || typeof e.url !== 'string' || !e.stage) return null;
+  if (!['analyze', 'design', 'verify', 'field'].includes(e.stage)) return null;
+  let origin = '';
+  try { const u = new URL(e.url, typeof location === 'undefined' ? 'http://localhost' : location.href); if (!/^https?:$/.test(u.protocol)) return null; origin = u.origin; } catch { return null; }
+  if (e.origin && e.origin !== '*') origin = e.origin;
+  return { stage: e.stage, url: e.url, origin, title: e.title || '内网平台', note: e.note };
+}
+
+/** 本人在页面上填的（存在浏览器里）。 */
 export function loadEmbeds(): Embed[] {
   try {
     const v: unknown = JSON.parse(localStorage.getItem(KEY) || '[]');
-    return Array.isArray(v) ? (v as Embed[]) : [];
+    return Array.isArray(v) ? (v as Embed[]).map(normalize).filter((e): e is Embed => !!e) : [];
   } catch { return []; }
 }
-export function saveEmbeds(list: Embed[]) { try { localStorage.setItem(KEY, JSON.stringify(list)); } catch { /* 忽略 */ } }
-export const embedOf = (stage: StageId) => loadEmbeds().find((e) => e.stage === stage && e.url);
+/** 部署时在站点根目录 config/embeds.json 里统一配的。启动时读一次（initEmbeds）。 */
+let site: Embed[] = [];
+const subs = new Set<() => void>();
+let version = 0;
+const fire = () => { version++; subs.forEach((f) => f()); };
 
-/** 部署时在站点根下放 config/embeds.json 也能配，省得每个人自己填。启动时读一次。 */
+export function saveEmbeds(list: Embed[]) { try { localStorage.setItem(KEY, JSON.stringify(list)); } catch { /* 忽略 */ } fire(); }
+/** 某一环现在接的是谁：本人填的优先，其次是站点统一配的。from 说明是哪来的。 */
+export const embedOf = (stage: StageId): (Embed & { from: 'local' | 'site' }) | undefined => {
+  const mine = loadEmbeds().find((e) => e.stage === stage);
+  if (mine) return { ...mine, from: 'local' };
+  const s = site.find((e) => e.stage === stage);
+  return s ? { ...s, from: 'site' } : undefined;
+};
+export const subscribeEmbeds = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
+export const embedsVersion = () => version;
+
+/** 读站点统一配置。文件不存在、格式不对都当作没配，不报错。 */
 export async function fetchEmbedConfig(): Promise<Embed[]> {
   try {
     const r = await fetch('config/embeds.json', { cache: 'no-store' });
-    if (!r.ok) return [];
+    if (!r.ok || !(r.headers.get('content-type') ?? '').includes('json')) return [];
     const v: unknown = await r.json();
-    return Array.isArray(v) ? (v as Embed[]) : [];
+    return Array.isArray(v) ? (v as Embed[]).map(normalize).filter((e): e is Embed => !!e) : [];
   } catch { return []; }
 }
+export async function initEmbeds() { site = await fetchEmbedConfig(); if (site.length) fire(); }
 
 export interface BridgeHandlers {
   onReady?: (name: string, version: string) => void;
