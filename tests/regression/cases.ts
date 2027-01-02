@@ -50,7 +50,7 @@ export function faultRegression(repair: boolean, gen: GenId = 'gen1') {
   const CASES = casesOf(gen), G2 = gen === 'gen2';
   describe(`故障回归 · ${G2 ? '下一代 · ' : ''}${repair ? '启用现场更换' : '不启用现场更换'}`, () => {
     if (G2) it('用例数 = 这一代适用的故障模式 + 不改气温的组合', () => expect(CASES).toHaveLength(forGen(FAULT_MODES, 'gen2').length + (PRESETS_GEN2 as any[]).filter((p) => p.ambient == null).length));
-    else it('用例数 = 46 条故障模式 + 5 组组合', () => expect(CASES).toHaveLength(51));
+    else it('用例数 = 48 条故障模式 + 5 组组合', () => expect(CASES).toHaveLength(53));
     it.each(CASES)('%s', (_name, inject) => {
       // 补水中断不修的话，蓄水 12 小时（假设）放空后全园区冷源失效，那不是“处置完成”；下一代的二次侧漏液同理（补液箱 4 小时，假设）。这里只看还撑着的阶段
       const { sim, summary } = runCase(inject, repair, SEED, !repair && HOLD_ONLY[_name] ? HOLD_ONLY[_name] * 3600 : HORIZON, gen);

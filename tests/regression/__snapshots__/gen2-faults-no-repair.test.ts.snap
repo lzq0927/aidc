@@ -462,6 +462,21 @@ exports[`故障回归 · 下一代 · 不启用现场更换 > POWER-hard 1`] = `
 }
 `;
 
+exports[`故障回归 · 下一代 · 不启用现场更换 > RISER-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 0,
+  "events": 3,
+  "mechs": [
+    "C-RISER",
+    "D-FAC",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
 exports[`故障回归 · 下一代 · 不启用现场更换 > SECLEAK-hard 1`] = `
 {
   "alarms": 1,

@@ -15,7 +15,7 @@ describe('设施可靠性数据表', () => {
       if (r.level === 'derived') expect(r.note.length, r.id).toBeGreaterThan(6);
       expect(r.ratePerYear != null || r.failOnDemand != null, r.id).toBe(true);
       if (r.ratePerYear != null) { expect(r.ratePerYear).toBeGreaterThan(0); expect(r.ratePerYear).toBeLessThan(5); }
-      if (r.failOnDemand != null) { expect(r.failOnDemand).toBeGreaterThan(0); expect(r.failOnDemand).toBeLessThan(0.1); }
+      if (r.failOnDemand != null) { expect(r.failOnDemand).toBeGreaterThan(0); expect(r.failOnDemand).toBeLessThanOrEqual(0.1); }   // 最大的是立管互带（0.1，假设）
       expect(citeOf(r.id)).toContain(r.level === 'assumed' ? '假设' : '公开');
     }
   });

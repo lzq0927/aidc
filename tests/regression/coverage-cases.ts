@@ -59,6 +59,8 @@ const FAULT_EXPECT: Record<string, (s: S, t: string) => void> = {
   'TOWER-hard': (s) => { expect(s.comps.ct_1_1.mode).toBe('fault'); expect(s.pods['1'].capacity).toBeGreaterThan(s.pods['1'].heat); },
   'CUPS-hard': (s) => { expect(s.comps.cups_1.mode).toBe('bypass'); expect(s.pods['1'].coolOn).toBe(true); expect(s.pods['1'].tfws).toBeLessThan(25.8); },
   'FANWALL-hard': (s) => { expect(s.comps.fw_1_1.mode).toBe('fault'); expect(s.comps[`fw_1_${N_FW}`].mode).toBe('running'); expect(s.pods['1'].tair).toBeLessThan(26); },
+  'CABLEAK-hard': (s, t) => { const c = s.comps[t], sn = s.sns['1-1']; expect(c.cut).toBe(true); expect(c.leak.cut).toBe(true); expect(sn.racks.filter((r: S) => !r.powered)).toHaveLength(1); expect(sn.cdu.flow).toBeGreaterThan(0.9); expect(c.level).toBeGreaterThan(0.8); expect(s.mstat['C-LEAK']).toMatchObject({ n: 1, ok: 1 }); },
+  'RISER-hard': (s, t) => { expect(s.comps[t].absorbed).toBe(true); expect(s.pods['1'].riserLost).toBe(0); expect(s.pods['1'].capacity).toBeGreaterThan(s.pods['1'].heat); expect(s.pods['1'].tfws).toBeLessThan(25.8); expect(s.mstat['C-RISER']).toMatchObject({ n: 1, ok: 1 }); },
   'WATER-hard': (s) => { expect(s.comps.water.level).toBeLessThan(1); expect(s.comps.water.level).toBeGreaterThan(0.99); expect(s.pods['1'].capacity).toBeGreaterThan(s.pods['1'].heat); },
 };
 
@@ -83,6 +85,11 @@ const TOGGLES: Record<string, Toggle> = {
     see: (s) => ({ 冷源在转: s.pods['1'].coolOn, 二次侧有流量: s.comps.cdu_1_1.flow > 0.9, 机柜过温: s.sns['1-1'].temp > 85 }), on: { 冷源在转: true, 二次侧有流量: true, 机柜过温: false }, off: { 冷源在转: false, 二次侧有流量: false, 机柜过温: true } },
   'C-FW': { scene: '一台风墙故障，15 分钟后', run: (s) => { inj(s, 'FANWALL-hard'); s.advance(900); },
     see: (s) => ({ 备机在转: s.comps[`fw_1_${N_FW}`].mode === 'running', 送风超过35度: s.pods['1'].tair > 35 }), on: { 备机在转: true, 送风超过35度: false }, off: { 备机在转: false, 送风超过35度: true } },
+  'C-LEAK': { scene: '一台计算柜二次侧漏液，5 分钟后', mech: { 'R-MIGRATE': false }, run: (s) => { inj(s, 'CABLEAK-hard'); s.advance(300); },
+    see: (s) => ({ 关断下电的柜数: s.sns['1-1'].racks.filter((r: S) => r.cut).length, 二次侧有流量: s.comps.cdu_1_1.flow > 0.9, 机柜全部下电: s.sns['1-1'].racks.every((r: S) => r.off) }),
+    on: { 关断下电的柜数: 1, 二次侧有流量: true, 机柜全部下电: false }, off: { 关断下电的柜数: 0, 二次侧有流量: false, 机柜全部下电: true } },
+  'C-RISER': { scene: '一对立管退出，2 分钟后（互带这一次带不带得动是抽样的，固定种子下是带得动）', run: (s) => { inj(s, 'RISER-hard'); s.advance(120); },
+    see: (s) => ({ 其余立管带住: s.comps.riser_1_1.absorbed, 分区能力少了几对: s.pods['1'].riserLost }), on: { 其余立管带住: true, 分区能力少了几对: 0 }, off: { 其余立管带住: false, 分区能力少了几对: 1 } },
   'I-THERM': { scene: '一个超节点的 TMU 坏 3 台（流量剩三分之一），5 分钟后', run: (s) => { for (const n of [1, 2, 3]) s.inject(`cdu_1_1_p${n}`); s.advance(300); },
     see: (s) => ({ 降频过: hit(s, 'I-THERM') > 0, 机柜全部下电: s.sns['1-1'].racks.every((r: S) => r.off) }), on: { 降频过: true, 机柜全部下电: false }, off: { 降频过: false, 机柜全部下电: true } },
   // ---- 网络 ----
@@ -173,8 +180,8 @@ const STRUCT: Record<string, { scene: string; check: () => void }> = {
 export function coverage() {
   describe(`覆盖检查（${LAYOUT} 布局）· 故障模式`, () => {
     const modes = forGen(FAULT_MODES, 'gen1');
-    it('当前一代适用 46 条；设施类（供电 / 冷却）的每一条都列了后果断言', () => {
-      expect(modes).toHaveLength(46);
+    it('当前一代适用 48 条；设施类（供电 / 冷却）的每一条都列了后果断言', () => {
+      expect(modes).toHaveLength(48);
       const fac = modes.filter((m) => (m.layer === 'power' && m.at !== 'rack') || m.layer === 'cooling').map((m) => m.id).sort();
       expect(Object.keys(FAULT_EXPECT).sort()).toEqual(fac);
     });
@@ -237,7 +244,7 @@ export function coverage() {
       expect(s.gens.flatMap((g: S) => g.zones).sort()).toEqual([...PODS].sort());
       expect(s.comps.gen1.zones).toEqual(LAYOUT === 'wuhu' ? ['1'] : ['1', '2', '3', '4']);
       // 新部件在详情面板里都读得出来
-      for (const id of ['mvf_1_1_A', 'mvb_1_1_A', 'mvt_1_1', 'lvt_1_1', 'bw_1_1_A', 'bat_1_1_A', 'gen1', 'genbus1', 'cups_1', 'fw_1_1', 'water', 'cdu_1_1', 'cdu_1_1_p4']) expect(s.describe(id).rows.length, id).toBeGreaterThan(1);
+      for (const id of ['mvf_1_1_A', 'mvb_1_1_A', 'mvt_1_1', 'lvt_1_1', 'bw_1_1_A', 'bat_1_1_A', 'gen1', 'genbus1', 'cups_1', 'fw_1_1', 'water', 'cdu_1_1', 'cdu_1_1_p4', 'sec_1_1', 'riser_1_1', 'riser_1_8']) expect(s.describe(id).rows.length, id).toBeGreaterThan(1);
       expect(s.kpi.alarms).toBe(0); expect(s.kpi.podOk).toBe(PODS.length);
     });
 
@@ -344,6 +351,39 @@ export function coverage() {
       s.repair('water'); s.advance(60);
       for (const p of PODS) expect(s.pods[p].capacity).toBeGreaterThan(0);
       expect(s.comps.water.level).toBeGreaterThan(0);
+    });
+
+    it('计算柜漏液：约 30 秒（假设）关断这一台，别的柜和别的超节点不受影响；修好以后这台柜重新上电', () => {
+      const s = run((x) => { inj(x, 'CABLEAK-hard'); x.advance(20); }), c = s.comps.sec_1_1, sn = s.sns['1-1'];
+      expect(c.cut).toBe(false); expect(c.level).toBeLessThan(1); expect(sn.racks.every((r: S) => r.powered)).toBe(true);   // 还没检出：在漏，液位在降
+      s.advance(20);
+      expect(c.cut).toBe(true); expect(sn.racks.filter((r: S) => !r.powered).map((r: S) => r.id)).toEqual([c.leak.id]);
+      expect(s.events.some((e: S) => e.mech === 'C-LEAK' && e.comp === c.leak.id && e.msg.includes('约 30 秒，假设'))).toBe(true);
+      s.advance(120); expect(c.level).toBe(1); expect(sn.cdu.flow).toBeGreaterThan(0.9); expect(s.sns['1-2'].racks.every((r: S) => r.powered)).toBe(true);
+      const lk = c.leak; s.repair('sec_1_1'); s.advance(10);
+      expect(lk.cut).toBe(false); expect(lk.powered).toBe(true); expect(c.leak).toBeNull();
+    });
+
+    it('计算柜漏液、检测关断关掉：约 3 分钟（假设）液位到保护线，TMU 停泵，整个超节点断流；别的超节点不受影响', () => {
+      const s = run((x) => { inj(x, 'CABLEAK-hard'); x.advance(170); }, { 'C-LEAK': false, 'R-MIGRATE': false }), c = s.comps.sec_1_1;
+      expect(c.dry).toBeFalsy(); expect(c.level).toBeLessThan(0.1); expect(s.comps.cdu_1_1.flow).toBeGreaterThan(0.9);
+      s.advance(20);
+      expect(c.dry).toBe(true); expect(s.comps.cdu_1_1.flow).toBeLessThan(0.1); expect(s.events.some((e: S) => e.comp === 'sec_1_1' && e.msg.includes('停泵保护'))).toBe(true);
+      s.advance(300); expect(s.sns['1-1'].racks.every((r: S) => r.off)).toBe(true); expect(s.comps.cdu_1_2.flow).toBeGreaterThan(0.9); expect(s.sns['1-2'].temp).toBeLessThan(85);
+      expect(hit(s, 'C-LEAK')).toBe(0);
+    });
+
+    it('立管：互带这一次没带得动，或者已经有一对靠互带顶着时再坏一对，分区能带走的热量少八分之一；修好后恢复，别的分区不受影响', () => {
+      const cap0 = run(() => {}).pods['1'].capacity;
+      const f = run((x) => { x.forceFail('C-RISER'); inj(x, 'RISER-hard'); x.advance(60); });
+      expect(f.comps.riser_1_1.absorbed).toBe(false); expect(f.pods['1'].riserLost).toBe(1); expect(f.mstat['C-RISER']).toMatchObject({ n: 1, ok: 0 });
+      expect(f.pods['1'].capacity).toBeLessThan(cap0); expect(f.pods['2'].riserLost).toBe(0); expect(f.pods['2'].capacity).toBe(cap0);
+      expect(f.events.some((e: S) => e.mech === 'C-RISER' && e.ok === false && e.msg.includes('没有带得动'))).toBe(true);
+      f.repair('riser_1_1'); f.advance(10); expect(f.pods['1'].riserLost).toBe(0); expect(f.pods['1'].capacity).toBe(cap0);
+      const two = run((x) => { x.inject('riser_1_1'); x.advance(10); x.inject('riser_1_2'); x.advance(60); });
+      expect(two.comps.riser_1_1.absorbed).toBe(true); expect(two.comps.riser_1_2.absorbed).toBe(false); expect(two.pods['1'].riserLost).toBe(1);
+      expect(two.mstat['C-RISER']).toMatchObject({ n: 1, ok: 1 });   // 第二对没有再抽样：互带只够顶一对（假设）
+      expect(two.events.some((e: S) => e.comp === 'riser_1_2' && e.msg.includes('互带只够顶一对'))).toBe(true);
     });
 
     it('柴发机组数：每组 9 台，坏完为止', () => {

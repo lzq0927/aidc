@@ -44,6 +44,20 @@ exports[`故障回归 · 不启用现场更换 > BUSWAY-hard 1`] = `
 }
 `;
 
+exports[`故障回归 · 不启用现场更换 > CABLEAK-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 0,
+  "events": 2,
+  "mechs": [
+    "C-LEAK",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
 exports[`故障回归 · 不启用现场更换 > CDU-hard 1`] = `
 {
   "alarms": 1,
@@ -503,6 +517,21 @@ exports[`故障回归 · 不启用现场更换 > PUMP-hard 1`] = `
   "events": 5,
   "mechs": [
     "C-PUMP",
+    "D-FAC",
+  ],
+  "podOk": 15,
+  "recovered": null,
+  "state": "contained",
+}
+`;
+
+exports[`故障回归 · 不启用现场更换 > RISER-hard 1`] = `
+{
+  "alarms": 1,
+  "contained": 0,
+  "events": 3,
+  "mechs": [
+    "C-RISER",
     "D-FAC",
   ],
   "podOk": 15,

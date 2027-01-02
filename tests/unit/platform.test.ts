@@ -93,16 +93,20 @@ describe('top 风险清单', () => {
     });
   }
 
-  it('当前一代最大的一项是二次侧管路，而且它在事件仿真里还没有对应故障（这是个已知缺口）', () => {
+  it('当前一代最大的一项是二次侧管路，事件仿真里对应的是计算柜漏液和漏液检测关断', () => {
     const top = risks('gen1')[0];
     expect(top.id).toBe('cool-loop');
-    expect(top.modes).toHaveLength(0);
-    expect(gaps('gen1').map((r) => r.id)).toContain('cool-loop');
+    expect(top.modes.map((m) => m.id)).toEqual(['CABLEAK-hard']);
+    expect(top.mechs.map((m) => m.id)).toEqual(['C-LEAK']);
   });
 
-  it('下一代的二次侧有对应故障，缺口比当前一代少', () => {
+  it('两代的二次侧和立管都有对应故障；可用度模型里算了损失的设施项，仿真里没有一项是缺的', () => {
     expect(risks('gen2').find((r) => r.id === 'cool-loop')!.modes.map((m) => m.id)).toEqual(['SECLEAK-hard']);
-    expect(gaps('gen2').length).toBeLessThan(gaps('gen1').length);
+    for (const g of ['gen1', 'gen2'] as const) {
+      const r = risks(g).find((x) => x.id === 'cool-riser')!;
+      expect(r.modes.map((m) => m.id)).toEqual(['RISER-hard']); expect(r.mechs.map((m) => m.id)).toEqual(['C-RISER']);
+      expect(gaps(g)).toHaveLength(0);
+    }
   });
 
   it('一句话结论和模型对得上', () => {

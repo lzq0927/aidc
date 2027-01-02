@@ -49,6 +49,7 @@ const FAULT_EXPECT: Record<string, (s: S, t: string) => void> = {
   'HMP-hard': (s) => { expect(s.comps.hm_1_1.mode).toBe('fault'); expect(s.comps[`hm_1_${N_HM}`].mode).toBe('running'); expect(s.pods['1'].tfws).toBeLessThan(26.5); },
   'TMU-hard': (s) => { expect(s.comps.cdu_1_1.absorbed).toBe(true); expect(s.comps.cdu_1_1.flow).toBeGreaterThan(0.9); expect(s.mstat['C-TMU2N']).toMatchObject({ n: 1, ok: 1 }); expect(s.sns['1-1'].temp).toBeLessThan(85); },
   'TMUPUMP-hard': (s) => { const sn = s.sns['1-1']; expect(sn.pumps).toHaveLength(2); expect(sn.cdu.flow).toBeGreaterThan(0.97); expect(sn.pumps[1].boosted).toBe(true); expect(sn.temp).toBeLessThan(85); },
+  'RISER-hard': (s, t) => { expect(s.comps[t].absorbed).toBe(true); expect(s.pods['1'].riserLost).toBe(0); expect(s.pods['1'].tfws).toBeLessThan(25.8); expect(s.comps.tes_1.out).toBe(0); expect(s.mstat['C-RISER']).toMatchObject({ n: 1, ok: 1 }); },
   'SECLEAK-hard': (s) => { const c = s.comps.sec_1_1; expect(c.level).toBe(1); expect(c.reserve).toBeLessThan(1); expect(c.reserve).toBeGreaterThan(0.98); expect(s.comps.cdu_1_1.flow).toBeGreaterThan(0.9); expect(hit(s, 'C-REFILL')).toBe(1); },
 };
 
@@ -75,6 +76,8 @@ const TOGGLES: Record<string, Toggle> = {
   'C-TRIM': { scene: '室外 40°C，1 小时后', run: (s) => { s.heatWave(40); s.advance(3600); },
     see: (s) => ({ 补冷冷机在转: s.pods['1'].chillers.some((c: S) => c.mode === 'running'), 蓄冷罐放空: s.comps.tes_1.level <= 0, 供水超过27度: s.pods['1'].tfws > 27 }),
     on: { 补冷冷机在转: true, 蓄冷罐放空: false, 供水超过27度: false }, off: { 补冷冷机在转: false, 蓄冷罐放空: true, 供水超过27度: true } },
+  'C-RISER': { scene: '一对一次侧立管退出，2 分钟后（互带这一次带不带得动是抽样的，固定种子下是带得动）', run: (s) => { inj(s, 'RISER-hard'); s.advance(120); },
+    see: (s) => ({ 其余立管带住: s.comps.riser_1_1.absorbed, 分区能力少了几对: s.pods['1'].riserLost }), on: { 其余立管带住: true, 分区能力少了几对: 0 }, off: { 其余立管带住: false, 分区能力少了几对: 1 } },
   'C-TMU2N': { scene: 'TMU 主控制器故障，30 秒后', run: (s) => { inj(s, 'TMU-hard'); s.advance(30); }, see: (s) => s.comps.cdu_1_1.flow > 0.9, on: true, off: false },
   'C-REFILL': { scene: '二次侧漏液，10 分钟后', run: (s) => { inj(s, 'SECLEAK-hard'); s.advance(600); },
     see: (s) => ({ 液位正常: s.comps.sec_1_1.level > 0.99, 二次侧有流量: s.comps.cdu_1_1.flow > 0.9 }), on: { 液位正常: true, 二次侧有流量: true }, off: { 液位正常: false, 二次侧有流量: false } },
@@ -133,7 +136,8 @@ export function coverageGen2() {
     it('下一代专有的故障，在当前一代里注入不了（那些部件没有建）；点设备注入时用的默认故障模式按代际取', () => {
       const g1: S = new (Sim as any)(SEED);
       for (const m of FAULT_MODES.filter((x) => x.gen === 'gen2')) { const t = g1.pickTarget(m.id, { pod: '1' }); expect(t && g1.inject(t, m.id), m.id).toBeFalsy(); }
-      for (const id of ['bess', 'cbu_1_1_A', 'scb_1_1_A_1', 'spray_1', 'tes_1', 'hm_1_1', 'sec_1_1']) expect(g1.comps[id], id).toBeUndefined();
+      for (const id of ['bess', 'cbu_1_1_A', 'scb_1_1_A_1', 'spray_1', 'tes_1', 'hm_1_1']) expect(g1.comps[id], id).toBeUndefined();
+      expect(g1.comps.sec_1_1.type).toBe('sec'); expect(modeOfType('sec', 'gen1')).toBe('CABLEAK-hard'); expect(modeOfType('sec', 'gen2')).toBe('SECLEAK-hard');   // 二次侧环路两代都建，漏液是各自的一条
       const g2: S = new (Sim as any)(SEED, { gen: 'gen2' });
       for (const c of Object.values(g2.comps) as S[]) {
         const id = modeOfType(c.type, 'gen2');
